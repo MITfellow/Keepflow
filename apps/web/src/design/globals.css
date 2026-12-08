@@ -244,6 +244,14 @@ p {
 .console-col {
   max-width: 720px;
 }
+.workflow-h {
+  height: 280px;
+}
+@media (min-width: 768px) {
+  .workflow-h {
+    height: 360px;
+  }
+}
 .runs-day-header {
   top: 41px;
 }
