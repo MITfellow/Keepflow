@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { CaretRight } from "phosphor-react";
 import { cn } from "@/lib/cn";
 
@@ -14,6 +17,7 @@ export function SectionHeader({
   seeAllHref?: string;
   first?: boolean;
 }) {
+  const t = useTranslations("common");
   return (
     <div
       className={cn(
@@ -32,7 +36,7 @@ export function SectionHeader({
           href={seeAllHref}
           className="type-subhead inline-flex shrink-0 items-center gap-0.5 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
         >
-          See All
+          {t("seeAll")}
           <CaretRight size={14} weight="bold" aria-hidden />
         </Link>
       ) : null}
