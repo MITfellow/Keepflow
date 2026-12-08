@@ -2,4 +2,6 @@ node_modules/
 .next/
 storybook-static/
 dist/
+test-results/
+playwright-report/
 .env*.local

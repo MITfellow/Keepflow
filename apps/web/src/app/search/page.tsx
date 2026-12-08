@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, TrendUp, Warning, X } from "phosphor-react";
 import { PageHeader } from "@/components/shell/AppShell";
@@ -52,6 +53,7 @@ const TRY_ASKING = [
 
 export default function SearchPage() {
   const router = useRouter();
+  const ts = useTranslations("searchPage");
   const searchParams = useSearchParams();
   const q = searchParams.get("q") ?? "";
   const type = (searchParams.get("type") as SearchParams["type"]) ?? "all";
@@ -167,14 +169,14 @@ export default function SearchPage() {
         <p className="type-footnote mt-4 text-ink-2" aria-live="polite">
           {results.isFetching && !data
             ? "Searching…"
-            : `${formatNumber(data?.total ?? 0)} results for “${q}”`}
+            : ts("resultsFor", { count: data?.total ?? 0, q })}
         </p>
 
         {results.isError ? (
           <StateBlock
             icon={<Warning size={64} weight="light" aria-hidden />}
-            title="Search failed"
-            body="Something interrupted the search. Your query and filters are still here."
+            title={ts("searchFailedTitle")}
+            body={ts("searchFailedBody")}
             action={<Button variant="tonal" onClick={() => void results.refetch()}>Retry</Button>}
           />
         ) : results.isLoading && !data ? (
@@ -192,8 +194,8 @@ export default function SearchPage() {
         ) : agentsShown.length === 0 && (data?.teams.length ?? 0) === 0 && (data?.tools.length ?? 0) === 0 ? (
           <StateBlock
             icon={<Warning size={64} weight="light" aria-hidden />}
-            title={`No results for “${q}”`}
-            body="Check the spelling, remove a filter, or browse use cases instead."
+            title={ts("noResultsTitle", { q })}
+            body={ts("noResultsBody")}
             action={
               <span className="flex gap-2">
                 <Button variant="tonal" onClick={() => setParam({ pricing: null, minRating: null, verified: null, autonomy: null, integration: null, tier: null, maxCost: null, maxSecs: null })}>
@@ -311,13 +313,13 @@ export default function SearchPage() {
       {recents.length > 0 ? (
         <section aria-label="Recent searches" className="mt-8">
           <div className="flex items-center justify-between">
-            <h2 className="type-title-3">Recent</h2>
+            <h2 className="type-title-3">{ts("recent")}</h2>
             <button
               type="button"
               onClick={clearRecents}
               className="type-subhead font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
             >
-              Clear
+              {ts("clear")}
             </button>
           </div>
           <ul className="mt-2 divide-y divide-line">
@@ -345,9 +347,9 @@ export default function SearchPage() {
         </section>
       ) : null}
 
-      <section aria-label="Trending" className="mt-10">
+      <section aria-label={ts("trending")} className="mt-10">
         <h2 className="type-title-3 flex items-center gap-2">
-          <TrendUp size={20} aria-hidden className="text-ink-2" /> Trending
+          <TrendUp size={20} aria-hidden className="text-ink-2" /> {ts("trending")}
         </h2>
         <ol className="mt-3 flex flex-col divide-y divide-line">
           {(trending.data?.items ?? []).map((agent, i) => (
@@ -362,8 +364,8 @@ export default function SearchPage() {
       </section>
 
       <section aria-label="Try asking" className="mt-10">
-        <h2 className="type-title-3">Try asking</h2>
-        <p className="type-subhead mt-1 text-ink-2">Tap one to run it as a search.</p>
+        <h2 className="type-title-3">{ts("tryAsking")}</h2>
+        <p className="type-subhead mt-1 text-ink-2">{ts("tryAskingSub")}</p>
         <div className="mt-3 flex flex-col gap-2">
           {TRY_ASKING.map((example) => (
             <button

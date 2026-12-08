@@ -19,6 +19,7 @@ import { useStoryTone } from "@/components/domain/AgentArt";
  */
 export default function TeamsPage() {
   const t = useTranslations("nav");
+  const tt = useTranslations("teamsPage");
   const teams = useTeams();
   const tone = useStoryTone(220);
   const list = teams.data?.items ?? [];
@@ -34,10 +35,9 @@ export default function TeamsPage() {
           className="rounded-xl p-6 md:p-10"
           style={{ background: tone.bg, color: tone.glyph }}
         >
-          <h2 className="type-display max-w-2xl">Agents that work together</h2>
+          <h2 className="type-display max-w-2xl">{tt("heroTitle")}</h2>
           <p className="type-body mt-3 max-w-xl opacity-90">
-            A team chains agents so each hands a tidy artefact to the next — research to
-            writing, drafting to checking — with a human checkpoint where it matters.
+            {tt("heroBody")}
           </p>
           {heroTeam ? (
             <div className="mt-6 flex items-center gap-2" aria-hidden>
@@ -63,7 +63,7 @@ export default function TeamsPage() {
       ) : (
         <>
           <section aria-label="All teams" className="mt-10">
-            <SectionHeader title="All teams" description={`${teams.data?.total ?? list.length} teams, ready to add.`} first />
+            <SectionHeader title={tt("allTeams")} description={tt("teamsCount", { count: teams.data?.total ?? list.length })} first />
             <Shelf label="All teams">
               {list.map((team) => (
                 <TeamCard key={team.id} team={team} />
@@ -71,7 +71,7 @@ export default function TeamsPage() {
             </Shelf>
           </section>
           <section aria-label="Top rated teams" className="mt-10">
-            <SectionHeader title="Top rated" />
+            <SectionHeader title={tt("topRated")} />
             <Shelf label="Top rated teams">
               {[...list]
                 .sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1))

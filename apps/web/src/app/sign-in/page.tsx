@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { Fingerprint } from "phosphor-react";
 import { AppLogo } from "@/components/ui/AppLogo";
 import { Button } from "@/components/ui/Button";
@@ -16,6 +17,7 @@ import { useToast } from "@/components/ui/Feedback";
  */
 export default function SignInPage() {
   const router = useRouter();
+  const ta = useTranslations("authPage");
   const { toast } = useToast();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -66,8 +68,8 @@ export default function SignInPage() {
   return (
     <div className="auth-col mx-auto flex w-full flex-col items-center px-4 pt-16 pb-16">
       <AppLogo size={56} />
-      <h1 className="type-large-title mt-5">Sign in</h1>
-      <p className="type-subhead mt-1 text-ink-2">To your AgentStore workspace</p>
+      <h1 className="type-large-title mt-5">{ta("signIn")}</h1>
+      <p className="type-subhead mt-1 text-ink-2">{ta("signInSub")}</p>
 
       <form onSubmit={submit} className="mt-8 flex w-full flex-col gap-4" noValidate>
         {passkeySupported ? (
@@ -79,12 +81,12 @@ export default function SignInPage() {
             loading={passkeyBusy}
             onClick={() => void passkey()}
           >
-            <Fingerprint size={18} aria-hidden /> Continue with a passkey
+            <Fingerprint size={18} aria-hidden /> {ta("continueWithPasskey")}
           </Button>
         ) : null}
 
         <TextField
-          label="Email"
+          label={ta("email")}
           type="email"
           autoComplete="email"
           value={email}
@@ -92,7 +94,7 @@ export default function SignInPage() {
           placeholder="you@example.com"
         />
         <TextField
-          label="Password"
+          label={ta("password")}
           type="password"
           autoComplete="current-password"
           value={password}
@@ -101,18 +103,18 @@ export default function SignInPage() {
         />
 
         <Button type="submit" variant={passkeySupported ? "tonal" : "primary"} size="large" className="w-full" loading={busy}>
-          Continue
+          {ta("continue")}
         </Button>
       </form>
 
       <div className="type-subhead mt-6 flex flex-col items-center gap-2 text-ink-2">
         <a href="/forgot" className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
-          Forgot password?
+          {ta("forgotPassword")}
         </a>
         <span>
-          New here?{" "}
+          {ta("newHere")}{" "}
           <a href="/sign-up" className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
-            Create an account
+            {ta("createAccount")}
           </a>
         </span>
       </div>

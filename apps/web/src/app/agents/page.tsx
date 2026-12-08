@@ -18,6 +18,8 @@ import { Button } from "@/components/ui/Button";
 import type { AgentSummary } from "@/lib/api/contract";
 import { formatNumber } from "@/lib/format";
 
+type FilterLabelKey = "verified" | "free" | "payPerRun" | "subscription" | "autonomous" | "asksBeforeActing" | "usesBrowser" | "runsCode";
+
 type FilterKey =
   | "verified"
   | "free"
@@ -28,15 +30,15 @@ type FilterKey =
   | "browser"
   | "code";
 
-const FILTERS: Array<{ key: FilterKey; en: string }> = [
-  { key: "verified", en: "Verified" },
-  { key: "free", en: "Free" },
-  { key: "per_run", en: "Pay per run" },
-  { key: "subscription", en: "Subscription" },
-  { key: "autonomous", en: "Autonomous" },
-  { key: "asks", en: "Asks before acting" },
-  { key: "browser", en: "Uses the browser" },
-  { key: "code", en: "Runs code" },
+const FILTERS: Array<{ key: FilterKey; labelKey: FilterLabelKey }> = [
+  { key: "verified", labelKey: "verified" },
+  { key: "free", labelKey: "free" },
+  { key: "per_run", labelKey: "payPerRun" },
+  { key: "subscription", labelKey: "subscription" },
+  { key: "autonomous", labelKey: "autonomous" },
+  { key: "asks", labelKey: "asksBeforeActing" },
+  { key: "browser", labelKey: "usesBrowser" },
+  { key: "code", labelKey: "runsCode" },
 ];
 
 function matches(agent: AgentSummary, active: Set<FilterKey>): boolean {
@@ -74,6 +76,7 @@ function matches(agent: AgentSummary, active: Set<FilterKey>): boolean {
 export default function AgentsPage() {
   const t = useTranslations("nav");
   const a = useTranslations("agents");
+  const ta = useTranslations("agentsPage");
   const [active, setActive] = React.useState<Set<FilterKey>>(new Set());
   const agents = useAgents({ limit: 50 });
   const list = React.useMemo(() => agents.data?.items ?? [], [agents.data]);
@@ -150,7 +153,7 @@ export default function AgentsPage() {
         <div className="shelf-scroll flex gap-2 overflow-x-auto pb-0.5" role="group" aria-label="Agent filters">
           {visibleFilters.map((f) => (
             <Chip key={f.key} selected={active.has(f.key)} onSelect={() => toggle(f.key)}>
-              {f.en}
+              {ta(f.labelKey)}
             </Chip>
           ))}
         </div>
@@ -166,14 +169,14 @@ export default function AgentsPage() {
       ) : filtering ? (
         <section aria-label="Filtered agents" className="mt-6">
           <p className="type-subhead text-ink-2">
-            {formatNumber(filtered.length)} {filtered.length === 1 ? "agent" : "agents"}
+            {ta("agentsCount", { count: filtered.length })}
           </p>
           {filtered.length === 0 ? (
             <StateBlock
               icon={<Warning size={64} weight="light" aria-hidden />}
-              title="No agents match those filters"
-              body="Try removing one filter — combinations can be narrower than the catalog."
-              action={<Button variant="tonal" onClick={() => setActive(new Set())}>Clear filters</Button>}
+              title={ta("noMatchTitle")}
+              body={ta("noMatchBody")}
+              action={<Button variant="tonal" onClick={() => setActive(new Set())}>{ta("clearFilters")}</Button>}
             />
           ) : (
             <div className="mt-2 grid gap-x-8 md:grid-cols-2">

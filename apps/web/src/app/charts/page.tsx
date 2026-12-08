@@ -31,6 +31,7 @@ type Entity = "agents" | "teams" | "tools";
 /** Top Charts (brief §9.14): kind segmented control, entity toggle, ranked rows. */
 export default function ChartsPage() {
   const t = useTranslations("nav");
+  const tc = useTranslations("chartsPage");
   const [kind, setKind] = React.useState<ChartKind>("trending");
   const [entity, setEntity] = React.useState<Entity>("agents");
   const [visible, setVisible] = React.useState(24);
@@ -76,7 +77,7 @@ export default function ChartsPage() {
 
   return (
     <>
-      <PageHeader title="Top Charts" />
+      <PageHeader title={tc("topCharts")} />
       <div className="flex flex-wrap items-center gap-3">
         <SegmentedControl
           label="Chart"

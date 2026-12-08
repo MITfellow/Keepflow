@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useQueries } from "@tanstack/react-query";
 import { Check, Minus, Plus, Warning } from "phosphor-react";
 import { useAgent } from "@/lib/api/hooks";
@@ -36,6 +37,7 @@ export default function ComparePage() {
 
 function CompareInner() {
   const searchParams = useSearchParams();
+  const tcp = useTranslations("comparePage");
   const ids = (searchParams.get("ids") ?? "")
     .split(",")
     .map((s) => s.trim())
@@ -46,11 +48,11 @@ function CompareInner() {
   if (ids.length === 0) {
     return (
       <>
-        <PageHeader title="Compare" />
+        <PageHeader title={tcp("comparePageTitle")} />
         <StateBlock
           icon={<Warning size={64} weight="light" aria-hidden />}
-          title="Nothing to compare yet"
-          body="Add agents with Compare from any agent page — up to three side by side."
+          title={tcp("nothingTitle")}
+          body={tcp("nothingBody")}
           action={
             <Button asChild variant="tonal">
               <Link href="/agents">Browse agents</Link>
@@ -63,7 +65,7 @@ function CompareInner() {
 
   return (
     <>
-      <PageHeader title="Compare" />
+      <PageHeader title={tcp("comparePageTitle")} />
       <CompareTable slugs={ids} onAddAnother={() => setPickerOpen(true)} />
       <AddAgentSheet open={pickerOpen} onClose={() => setPickerOpen(false)} current={ids} />
     </>
@@ -110,6 +112,7 @@ function bestFlags(values: Array<number | null>, higherBetter: boolean): boolean
 }
 
 function CompareTable({ slugs, onAddAnother }: { slugs: string[]; onAddAnother: () => void }) {
+  const tcp = useTranslations("comparePage");
   const queries = useQueries({
     queries: slugs.map((slug) => ({
       queryKey: ["agent", slug],
@@ -171,7 +174,7 @@ function CompareTable({ slugs, onAddAnother }: { slugs: string[]; onAddAnother: 
                     onClick={onAddAnother}
                     className="flex h-28 w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong type-subhead font-medium text-accent-text transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
                   >
-                    <Plus size={20} aria-hidden /> Add another
+                    <Plus size={20} aria-hidden /> {tcp("addAnother")}
                   </button>
                 </th>
               ) : null}
@@ -256,11 +259,12 @@ function AddAgentSheet({
   onClose: () => void;
   current: string[];
 }) {
+  const tcp = useTranslations("comparePage");
   const [q, setQ] = React.useState("");
   const agents = useAgents({ q: q || undefined, limit: 12 });
 
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()} title="Add an agent">
+    <Sheet open={open} onOpenChange={(o) => !o && onClose()} title={tcp("addAgentTitle")}>
       <SearchField label="Search agents to compare" value={q} onChange={setQ} onCancel={() => setQ("")} placeholder="Search by name" />
       <ul className="mt-4 flex flex-col divide-y divide-line">
         {(agents.data?.items ?? []).map((agent) => {

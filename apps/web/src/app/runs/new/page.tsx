@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Paperclip, Warning } from "phosphor-react";
@@ -19,6 +20,7 @@ import { cn } from "@/lib/cn";
  * attach menu, Run button, cost estimate footnote.
  */
 function Composer() {
+  const tr = useTranslations("runsPage");
   const searchParams = useSearchParams();
   const slug = searchParams.get("agent") ?? "";
   const router = useRouter();
@@ -49,7 +51,7 @@ function Composer() {
   if (!slug) {
     return (
       <>
-        <PageHeader title="New run" />
+        <PageHeader title={tr("newRun")} />
         <StateBlock
           icon={<Warning size={64} weight="light" aria-hidden />}
           title="Choose an agent first"
@@ -67,7 +69,7 @@ function Composer() {
   if (agent.isLoading) {
     return (
       <>
-        <PageHeader title="New run" />
+        <PageHeader title={tr("newRun")} />
         <div aria-hidden className="flex flex-col gap-4">
           <Skeleton className="h-24 w-full rounded-lg" />
           <Skeleton className="h-28 w-full rounded-lg" />
@@ -79,7 +81,7 @@ function Composer() {
   if (!a) {
     return (
       <>
-        <PageHeader title="New run" />
+        <PageHeader title={tr("newRun")} />
         <StateBlock
           icon={<Warning size={64} weight="light" aria-hidden />}
           title="We can't find that agent"
@@ -96,7 +98,7 @@ function Composer() {
 
   return (
     <>
-      <PageHeader title="New run" />
+      <PageHeader title={tr("newRun")} />
       <div className="flex items-center gap-3">
         <AgentAvatar agentId={a.avatarSeed} size={40} />
         <div>
@@ -107,14 +109,14 @@ function Composer() {
 
       <div className="console-col mx-auto mt-8">
         <label htmlFor="task-input" className="type-subhead font-medium">
-          What should {a.name.split(" ")[0]} do?
+          {tr("whatShould", { name: a.name.split(" ")[0] ?? a.name })}
         </label>
         <textarea
           id="task-input"
           value={task}
           onChange={(e) => setTask(e.target.value)}
           rows={5}
-          placeholder="Describe the task in plain words…"
+          placeholder={tr("taskPlaceholder")}
           className="type-body mt-2 w-full resize-none rounded-lg bg-surface-2 px-4 py-3 placeholder:text-ink-3 focus:outline-none focus:ring-2 focus:ring-accent"
         />
 
@@ -184,10 +186,10 @@ function Composer() {
         </div>
         <p className={cn("type-footnote mt-3 text-ink-2 tabular-nums")} aria-live="polite">
           {a.pricing.model === "free"
-            ? "Free runs"
+            ? tr("freeRuns")
             : typicalMinor > 0 && typicalMinor !== capMinor
-              ? `Estimated ${formatMoney(typicalMinor, a.pricing.currency ?? "USD")}, capped at ${formatMoney(capMinor, a.pricing.currency ?? "USD")}`
-              : `Capped at ${formatMoney(capMinor, a.pricing.currency ?? "USD")}`}
+              ? tr("estimatedCap", { typical: formatMoney(typicalMinor, a.pricing.currency ?? "USD"), cap: formatMoney(capMinor, a.pricing.currency ?? "USD") })
+              : tr("cappedAt", { cap: formatMoney(capMinor, a.pricing.currency ?? "USD") })}
         </p>
       </div>
     </>

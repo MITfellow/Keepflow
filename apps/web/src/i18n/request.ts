@@ -1,18 +1,14 @@
 import { getRequestConfig } from "next-intl/server";
-import { cookies } from "next/headers";
 
-const SUPPORTED = ["en", "hi"] as const;
-export type Locale = (typeof SUPPORTED)[number];
-
+/**
+ * Locale config. English only per owner direction (2026-12-08):
+ * Hindi was dropped ("we not need") — all UI strings live in
+ * messages/en.json behind next-intl so a second locale can return
+ * later without component changes.
+ */
 export default getRequestConfig(async () => {
-  const store = await cookies();
-  const pref = store.get("locale")?.value;
-  const locale: Locale = (SUPPORTED as readonly string[]).includes(pref ?? "")
-    ? (pref as Locale)
-    : "en";
-
   return {
-    locale,
-    messages: (await import(`../messages/${locale}.json`)).default,
+    locale: "en",
+    messages: (await import("../messages/en.json")).default,
   };
 });

@@ -30,6 +30,7 @@ const TYPE_FILTERS: Array<{ value: ToolType | "all"; label: string }> = [
 
 export default function ToolsPage() {
   const t = useTranslations("nav");
+  const tt = useTranslations("toolsPage");
   const queryClient = useQueryClient();
   const [type, setType] = React.useState<ToolType | "all">("all");
   const [connectTool, setConnectTool] = React.useState<Tool | null>(null);
@@ -51,7 +52,7 @@ export default function ToolsPage() {
     <>
       <PageHeader title={t("tools")} />
       <p className="type-subhead text-ink-2">
-        Tools agents can connect to — scoped, revocable, and logged.
+        {tt("intro")}
       </p>
 
       <div className="shelf-scroll -mx-4 mt-5 overflow-x-auto px-4 pb-1 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">

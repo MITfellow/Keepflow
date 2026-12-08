@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { ArrowSquareOut, ShieldCheck, Warning } from "phosphor-react";
 import { usePublisher } from "@/lib/api/hooks";
 import { PageHeader } from "@/components/shell/AppShell";
@@ -20,6 +21,7 @@ export default function PublisherPage() {
   const params = useParams<{ slug: string }>();
   const slug = params.slug ?? "";
   const publisher = usePublisher(slug);
+  const tp = useTranslations("publisherPage");
   const p = publisher.data;
 
   if (publisher.isLoading) {
@@ -41,8 +43,8 @@ export default function PublisherPage() {
         <PageHeader title="Publisher" />
         <StateBlock
           icon={<Warning size={64} weight="light" aria-hidden />}
-          title="We can't find that publisher"
-          body="It may have been removed. Browse agents to find something similar."
+          title={tp("notFoundTitle")}
+          body={tp("notFoundBody")}
           action={
             <Link href="/agents" className="type-subhead font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
               Browse agents
@@ -66,8 +68,8 @@ export default function PublisherPage() {
             {p.verified ? (
               <TrustBadge
                 icon={<ShieldCheck size={15} weight="fill" aria-hidden />}
-                label="Verified"
-                explanation="We confirmed this publisher's identity and contact details through onboarding checks."
+                label={tp("verified")}
+                explanation={tp("verifiedWhy")}
               />
             ) : null}
           </h1>
@@ -80,7 +82,7 @@ export default function PublisherPage() {
                 rel="noopener noreferrer"
                 className="type-subhead inline-flex items-center gap-1 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
               >
-                Website <ArrowSquareOut size={14} aria-hidden />
+                {tp("website")} <ArrowSquareOut size={14} aria-hidden />
               </a>
             </p>
           ) : null}
@@ -109,13 +111,13 @@ export default function PublisherPage() {
 
       {agents.length > 0 ? (
         <section aria-label={`Agents by ${p.name}`} className="mt-10">
-          <h2 className="type-title-2">Agents by {p.name}</h2>
+          <h2 className="type-title-2">{tp("agentsBy", { name: p.name })}</h2>
           <div className="mt-4">
             <RowShelf label={`Agents by ${p.name}`} agents={agents} />
           </div>
         </section>
       ) : (
-        <p className="type-body mt-10 text-ink-2">No published agents yet.</p>
+        <p className="type-body mt-10 text-ink-2">{tp("noAgents")}</p>
       )}
     </>
   );

@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { useLocale } from "next-intl";
 import { PageHeader } from "@/components/shell/AppShell";
 import { SegmentedControl, Switch } from "@/components/ui/Controls";
 import { Button } from "@/components/ui/Button";
@@ -47,7 +46,6 @@ function loadPrefs(): Prefs {
 /** Settings (brief §9.18): appearance, language, defaults, motion, shortcuts. */
 export default function SettingsPage() {
   const { pref: themePref, setPref: setThemePref } = useTheme();
-  const locale = useLocale();
   const { toast } = useToast();
   const [prefs, setPrefs] = React.useState<Prefs>(DEFAULTS);
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
@@ -70,11 +68,6 @@ export default function SettingsPage() {
       return next;
     });
     toast("Saved.");
-  };
-
-  const setLanguage = (lang: "en" | "hi") => {
-    document.cookie = `locale=${lang}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
-    window.location.reload();
   };
 
   return (
@@ -103,19 +96,8 @@ export default function SettingsPage() {
 
         <section aria-label="Language">
           <h2 className="type-title-3">Language</h2>
-          <div className="mt-3">
-            <SegmentedControl
-              label="Language"
-              options={[
-                { value: "en", label: "English" },
-                { value: "hi", label: "हिंदी (Hindi)" },
-              ]}
-              value={locale === "hi" ? "hi" : "en"}
-              onChange={(v) => setLanguage(v as "en" | "hi")}
-            />
-          </div>
-          <p className="type-footnote mt-2 text-ink-2">
-            Hindi is complete for everything shipped so far; new screens join each phase.
+          <p className="type-subhead mt-2 text-ink-2">
+            English. Additional languages can be added later — every string is already externalized.
           </p>
         </section>
 
