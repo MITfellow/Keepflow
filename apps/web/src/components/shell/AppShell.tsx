@@ -6,9 +6,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
   Compass,
+  Cpu,
   Robot,
   UsersThree,
-  Wrench,
+  PuzzlePiece,
   MagnifyingGlass,
   Heart,
   Play,
@@ -45,9 +46,9 @@ interface NavItem {
 
 const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", key: "discover", icon: Compass },
-  { href: "/agents", key: "agents", icon: Robot },
+  { href: "/agents", key: "agents", icon: Cpu },
   { href: "/teams", key: "teams", icon: UsersThree },
-  { href: "/tools", key: "tools", icon: Wrench },
+  { href: "/tools", key: "tools", icon: PuzzlePiece },
   { href: "/search", key: "search", icon: MagnifyingGlass },
 ];
 
@@ -141,13 +142,13 @@ function Sidebar() {
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex h-9 items-center gap-3 rounded-md px-3 type-subhead transition-colors duration-fast",
+                  "flex h-10 items-center gap-3 rounded-md px-3 type-subhead transition-colors duration-fast",
                   active
-                    ? "bg-surface-3 font-semibold text-ink"
-                    : "text-ink hover:bg-surface-2",
+                    ? "bg-accent-tint font-semibold text-accent-text"
+                    : "text-ink-2 hover:bg-surface-2 hover:text-ink",
                 )}
               >
-                <Icon size={20} weight={active ? "fill" : "regular"} aria-hidden />
+                <Icon size={24} weight={active ? "fill" : "regular"} aria-hidden />
                 {t(item.key)}
               </Link>
             );
@@ -164,9 +165,9 @@ function Sidebar() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className="flex h-9 items-center gap-3 rounded-md px-3 type-subhead text-ink transition-colors duration-fast hover:bg-surface-2"
+                  className="flex h-10 items-center gap-3 rounded-md px-3 type-subhead text-ink-2 transition-colors duration-fast hover:bg-surface-2 hover:text-ink"
                 >
-                  <Icon size={20} aria-hidden />
+                  <Icon size={24} aria-hidden />
                   <span className="flex-1">{item.label}</span>
                   {count ? (
                     <span className="rounded-pill bg-accent px-1.5 type-caption text-white tabular-nums">
@@ -210,7 +211,7 @@ function Sidebar() {
                   aria-current={active ? "page" : undefined}
                   className={cn(
                     "flex h-11 w-11 items-center justify-center rounded-md transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent",
-                    active ? "bg-surface-3 text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink",
+                    active ? "bg-accent-tint text-accent-text" : "text-ink-2 hover:bg-surface-2 hover:text-ink",
                   )}
                 >
                   <Icon size={24} weight={active ? "fill" : "regular"} aria-hidden />

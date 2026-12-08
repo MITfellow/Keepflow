@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -82,6 +83,7 @@ export default function AgentDetailPage() {
   const router = useRouter();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const td = useTranslations("detail");
 
   const agent = useAgent(slug);
   const reviews = useAgentReviews(slug, "most_helpful");
@@ -414,7 +416,7 @@ export default function AgentDetailPage() {
 
       {/* 4. Preview */}
       <section aria-label="Preview" className="mt-12 md:mt-16">
-        <SectionHeader title="Preview" description="What using it feels like. Simulated in your browser." />
+        <SectionHeader title={td("preview")} description={td("previewSub")} />
         <Shelf label="Agent preview">
           {[0, 1, 2].map((i) => (
             <button
@@ -435,7 +437,7 @@ export default function AgentDetailPage() {
 
       {/* 6. Description */}
       <section aria-label="Description" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
-        <h2 className="type-title-2">About</h2>
+        <h2 className="type-title-2">{td("about")}</h2>
         <p className={cn("type-body mt-3 max-w-3xl", !descOpen && "line-clamp-6")}>{a.description}</p>
         <button
           type="button"
@@ -450,7 +452,7 @@ export default function AgentDetailPage() {
 
       {/* 7. Can do + tools */}
       <section aria-label="Capabilities" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
-        <h2 className="type-title-2">What it can do</h2>
+        <h2 className="type-title-2">{td("whatItCanDo")}</h2>
         <ul className="mt-4 grid gap-x-8 gap-y-2 md:grid-cols-2">
           {a.canDo.map((c) => (
             <li key={c} className="type-body flex items-start gap-2">
@@ -461,7 +463,7 @@ export default function AgentDetailPage() {
         </ul>
         {usedTools.length > 0 ? (
           <>
-            <h3 className="type-title-3 mt-8">Tools it uses</h3>
+            <h3 className="type-title-3 mt-8">{td("toolsItUses")}</h3>
             <div className="mt-3 grid gap-2 md:grid-cols-2">
               {usedTools.map((t) => (
                 <Link
@@ -485,7 +487,7 @@ export default function AgentDetailPage() {
 
       {/* 8. Permissions and data */}
       <section aria-label="Permissions and data" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
-        <h2 className="type-title-2">Permissions and data</h2>
+        <h2 className="type-title-2">{td("permissionsAndData")}</h2>
         <p className="type-body mt-3 max-w-2xl">{summarizePermissions(a.permissions)}</p>
         <div className="mt-4">
           <PermissionGroups
@@ -508,20 +510,20 @@ export default function AgentDetailPage() {
           href={`/agents/${a.slug}/permissions`}
           className="type-subhead mt-3 inline-block font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
         >
-          See full permission details
+          {td("seeFullPermissions")}
         </Link>
       </section>
 
       {/* 9. Benchmarks */}
       <section aria-label="Benchmarks and evaluations" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
         <div className="flex items-end justify-between gap-4">
-          <h2 className="type-title-2">Benchmarks and evals</h2>
+          <h2 className="type-title-2">{td("benchmarks")}</h2>
           <button
             type="button"
             onClick={() => setMeasureOpen(true)}
             className="type-subhead shrink-0 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
           >
-            How we measure
+            {td("howWeMeasure")}
           </button>
         </div>
         {a.successRate !== null && a.successSample >= 20 ? (
@@ -577,7 +579,7 @@ export default function AgentDetailPage() {
 
       {/* 10. Sample runs */}
       <section aria-label="Sample runs" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
-        <h2 className="type-title-2">Sample runs</h2>
+        <h2 className="type-title-2">{td("sampleRuns")}</h2>
         <div className="mt-4 grid gap-3 md:grid-cols-3">
           {a.canDo.slice(0, 3).map((task, i) => {
             const rng = mulberry32(hashId(a.slug) + i * 97);
@@ -603,7 +605,7 @@ export default function AgentDetailPage() {
 
       {/* 11. What’s new */}
       <section aria-label="What’s new" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
-        <h2 className="type-title-2">What’s new</h2>
+        <h2 className="type-title-2">{td("whatsNew")}</h2>
         <p className="type-subhead mt-3">
           <span className="font-semibold">Version {a.version}</span>{" "}
           <span className="text-ink-2">· {formatRelative(a.updatedAt)}</span>
@@ -613,7 +615,7 @@ export default function AgentDetailPage() {
           href={`/agents/${a.slug}/versions`}
           className="type-subhead mt-2 inline-block font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
         >
-          Version history
+          {td("versionHistory")}
         </Link>
       </section>
 
@@ -651,7 +653,7 @@ export default function AgentDetailPage() {
 
       {/* 13. Pricing plans */}
       <section aria-label="Pricing" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
-        <h2 className="type-title-2">Pricing</h2>
+        <h2 className="type-title-2">{td("pricing")}</h2>
         <div className="mt-5 grid gap-3 md:grid-cols-3">
           {a.pricing.trialRunCount && a.pricing.trialRunCount > 0 ? (
             <PlanCard
@@ -692,7 +694,7 @@ export default function AgentDetailPage() {
 
       {/* 14. Information */}
       <section aria-label="Information" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
-        <h2 className="type-title-2">Information</h2>
+        <h2 className="type-title-2">{td("information")}</h2>
         <dl className="mt-4 divide-y divide-line rounded-lg border border-line">
           {[
             ["Publisher", a.publisher.name],
@@ -734,19 +736,19 @@ export default function AgentDetailPage() {
       <div className="mt-12 md:mt-16">
         {moreByPublisher.length > 0 ? (
           <section aria-label="More by this publisher" className="mt-10">
-            <SectionHeader title="More by this publisher" />
+            <SectionHeader title={td("moreByPublisher")} />
             <RowShelf label="More by this publisher" agents={moreByPublisher} />
           </section>
         ) : null}
         {youMightLike.length > 0 ? (
           <section aria-label="You might also like" className="mt-10">
-            <SectionHeader title="You Might Also Like" />
+            <SectionHeader title={td("youMightLike")} />
             <RowShelf label="You might also like" agents={youMightLike} />
           </section>
         ) : null}
         {oftenTogether.length > 0 ? (
           <section aria-label="Frequently added together" className="mt-10">
-            <SectionHeader title="Frequently Added Together" />
+            <SectionHeader title={td("oftenTogether")} />
             <RowShelf label="Frequently added together" agents={oftenTogether} />
           </section>
         ) : null}
@@ -759,8 +761,7 @@ export default function AgentDetailPage() {
         <div className="mt-6 flex items-start gap-3 rounded-lg bg-surface-2 p-4" role="status">
           <Warning size={20} weight="fill" aria-hidden className="mt-0.5 shrink-0 text-warning" />
           <p className="type-subhead">
-            This agent is no longer available. Its publisher removed it, or it was taken down after review.
-            Agents you already added keep working until their current version expires.
+            {td("noLongerAvailable")} {td("noLongerBody")}
           </p>
         </div>
       ) : null}
@@ -786,7 +787,7 @@ export default function AgentDetailPage() {
       <Sheet
         open={measureOpen}
         onOpenChange={setMeasureOpen}
-        title="How we measure"
+        title={td("howWeMeasure")}
         footer={
           <div className="flex justify-end">
             <Button variant="primary" onClick={() => setMeasureOpen(false)}>Done</Button>

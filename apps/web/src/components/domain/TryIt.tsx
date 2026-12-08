@@ -9,6 +9,7 @@ import { RunTimeline } from "./RunTimeline";
 import { AddButton } from "@/components/ui/AddButton";
 import { idleLabelFor } from "./AgentRow";
 import { useToast } from "@/components/ui/Feedback";
+import { useTranslations } from "next-intl";
 import { cn } from "@/lib/cn";
 
 /**
@@ -26,6 +27,7 @@ export function TryIt({
   onAdd: () => void;
 }) {
   const { toast } = useToast();
+  const td = useTranslations("detail");
   const [prompt, setPrompt] = React.useState("");
   const [runId, setRunId] = React.useState<string | null>(null);
   const [starting, setStarting] = React.useState(false);
@@ -54,13 +56,13 @@ export function TryIt({
 
   return (
     <section aria-label="Try it" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
-      <h2 className="type-title-2">Try it</h2>
+      <h2 className="type-title-2">{td("tryIt")}</h2>
       <p className="type-subhead mt-1 text-ink-2">
-        A sandbox run with sample tools. Nothing here touches your real accounts or data.
+        {td("tryItSub")}
       </p>
       <div className="mt-4 rounded-lg bg-surface-2 px-4 py-3">
         <p className="type-subhead">
-          Sandbox. Nothing here touches your real accounts or data.
+          {td("sandboxBanner")}
         </p>
       </div>
 
@@ -70,13 +72,13 @@ export function TryIt({
             <RunTimeline state={state} onDecide={decide} compact />
             {!exhausted ? (
               <p className="type-footnote text-ink-2">
-                {left} of {total} trial runs left
+                {td("trialsLeft", { left, total })}
               </p>
             ) : null}
           </div>
         ) : exhausted ? (
           <div className="flex flex-col items-start gap-3">
-            <p className="type-body">You have used your free trial runs.</p>
+            <p className="type-body">{td("trialsUsedUp")}</p>
             <AddButton
               agentId={agent.id}
               idleLabel={idleLabelFor(agent)}
@@ -130,7 +132,7 @@ export function TryIt({
             </form>
             {total > 0 ? (
               <p className="type-footnote text-ink-2">
-                {left} of {total} trial runs left
+                {td("trialsLeft", { left, total })}
               </p>
             ) : (
               <p className="type-footnote text-ink-2">No free trial runs for this agent.</p>

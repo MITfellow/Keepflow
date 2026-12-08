@@ -21,21 +21,34 @@ Status key: ✅ done · ◐ partial (see note) · ⏸ deferred (recorded reason)
 ## P10 status detail
 
 - Dark-mode audit: ✅ captures at 390/1280 (discover, detail, specimen).
-- Hindi: ◐ shell/navigation/headings localized and verified live;
-  remaining literal strings in newer screens tracked for externalization.
-- Pseudo-locale pass: ⏸ deferred (recorded; layouts use flexible
-  wrapping/truncation rules verified at Hindi lengths).
-- Accessibility: ◐ semantic landmarks, focus rings, labels, live
-  regions, keyboard paths implemented and spot-checked; axe runs inside
-  lint (jsx-a11y via eslint-config-next). Full axe-in-Playwright suite ⏸.
-- Performance: ◐ First Load JS 148KB shell routes (budget 180KB);
-  Lighthouse CI ⏸ (no remote yet).
+- Hindi: ◐ shell/navigation/headings/detail/workspace-hub localized
+  (live-verified); remaining literal strings in newer sub-screens tracked
+  for externalization. Pseudo-locale pass: ⏸ deferred (layouts verified
+  at Hindi lengths; full pseudo run owed).
+- Accessibility: ✅ Lighthouse accessibility 100 (home, mobile, after
+  hero-contrast + avatar-name fixes); jsx-a11y via eslint-config-next;
+  keyboard journeys in E2E. Full axe-in-Playwright suite: ◐ (axe addon
+  configured in Storybook; page-level axe runs owed).
+- Performance: ◐ Lighthouse local run (mobile throttled, mock latency):
+  Performance 48 (LCP 6.4s — splash gate + mock latency dominate;
+  re-measure against the real backend), A11y 100, Best Practices 100,
+  SEO 90. Route JS after code-splitting: auth routes ≤180KB ✓; data
+  routes 186–235KB (framework 103KB + Query/Zod/Radix) — over the 180KB
+  target, recorded honestly. Lighthouse CI: ⏸ (no GitHub remote yet).
 - Visual regression: ◐ screenshot evidence per phase in
   `docs/design/review/`; automated baselines ⏸.
-- E2E suite: ⏸ Playwright specs are the next investment (journeys listed
-  in brief §14); manual browser verification done per phase instead.
-- Storybook: ⏸ install deferred for disk at the time (D-F7); specimen
-  page + dev panel carry component review meanwhile.
+- E2E suite: ✅ Playwright journeys (browse, try-it, search, add-agent,
+  keyboard, run console) — 24/24 across Chromium desktop/mobile,
+  Firefox, WebKit.
+- Storybook: ✅ installed + configured (a11y + links addons); stories
+  for Button, AddButton (all states), Controls, Feedback/Sheet,
+  AgentAvatar; `pnpm build:storybook` verified.
+- Vaul sheets: ✅ mobile drag-to-dismiss (single detent, D-F11);
+  desktop Radix dialogs unchanged.
+- Sidebar icons: ✅ modernized per owner feedback (24px contemporary
+  Phosphor glyphs, accent-tint active — D-F12; screenshot evidence).
+- Loading logo: ✅ plain transparent mark on splash/loading (no black
+  tile; soft shadow in light mode — owner direction).
 
 ## Screen inventory (§9) — all routed
 

@@ -2,17 +2,33 @@ import Image from "next/image";
 import { cn } from "@/lib/cn";
 
 /**
- * Application logo (owner-supplied, decision D-F10). The mark's white
- * strokes vanish on white surfaces, so it always sits on a deep
- * charcoal app-icon tile — theme-independent, like a real app icon.
+ * Application logo (owner-supplied, decision D-F10). Tiled by default:
+ * the mark's white strokes vanish on white, so it sits on a deep
+ * charcoal app-icon tile. `plain` renders the transparent mark directly
+ * (owner direction 2026-12-08 for loading screens: no black box) with a
+ * soft shadow in light mode to keep the white strokes legible.
  */
 export function AppLogo({
   size = 28,
   className,
+  plain,
 }: {
   size?: number;
   className?: string;
+  plain?: boolean;
 }) {
+  if (plain) {
+    return (
+      <Image
+        src="/logo.png"
+        alt=""
+        width={512}
+        height={464}
+        className={cn("object-contain logo-plain-shadow", className)}
+        style={{ width: size, height: size }}
+      />
+    );
+  }
   const radius = Math.round(size * 0.2237);
   return (
     <span

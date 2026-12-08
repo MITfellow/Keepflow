@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import {
   Bell,
   Coin,
@@ -35,6 +36,8 @@ import { formatMoney } from "@/lib/format";
 export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
   const router = useRouter();
   const { toast } = useToast();
+  const th = useTranslations("hub");
+  const tn = useTranslations("nav");
   const me = useMe();
   const updates = useUpdates();
   const approvals = useApprovals();
@@ -63,7 +66,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
   };
 
   const user = me.data;
-  const planLabel = user?.plan === "plus" ? "Plus" : user?.plan === "pro" ? "Pro" : user?.plan === "team" ? "Team" : "Free plan";
+  const planLabel = user?.plan === "plus" ? "Plus" : user?.plan === "pro" ? "Pro" : user?.plan === "team" ? "Team" : th("freePlan");
 
   return (
     <div className="flex flex-col gap-8">
@@ -88,7 +91,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
           <p className="type-title-1 tabular-nums">
             {user ? formatMoney(user.creditsMinor, user.countryRegion === "IN" ? "INR" : "USD") : "…"}
           </p>
-          <p className="type-footnote text-ink-2">credits</p>
+          <p className="type-footnote text-ink-2">{th("credits")}</p>
           <Button
             variant="tonal"
             size="small"
@@ -103,7 +106,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
               }
             }}
           >
-            Add credits
+            {th("addCredits")}
           </Button>
         </div>
       </header>
@@ -113,7 +116,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
         <section aria-label="Updates available" className="rounded-xl border border-line p-4">
           <div className="flex items-center justify-between gap-3">
             <h3 className="type-title-3">
-              {updateList.length} {updateList.length === 1 ? "update" : "updates"} available
+              {th("updatesAvailable", { count: updateList.length })}
             </h3>
             <Button
               variant="primary"
@@ -123,7 +126,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
                 toast("Updated. New permissions need review first where they widened.");
               }}
             >
-              Update all
+              {th("updateAll")}
             </Button>
           </div>
           <ul className="mt-3 flex flex-col divide-y divide-line">
@@ -140,7 +143,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
                   </button>
                   {(u.newScopes ?? []).length > 0 ? (
                     <Button variant="tonal" size="small" onClick={() => setReviewOpen(true)}>
-                      Review new permissions
+                      {th("reviewNewPermissions")}
                     </Button>
                   ) : null}
                 </div>
@@ -157,16 +160,16 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
         </section>
       ) : null}
 
-      <GroupedList label="Agents">
+      <GroupedList label={th("agentsGroup")}>
         <GroupedRows>
-          <ListRow icon={<Robot size={17} aria-hidden />} title="My Agents" onClick={nav("/workspace/agents")} />
-          <ListRow icon={<Play size={17} aria-hidden />} title="Runs" onClick={nav("/workspace/runs")} />
-          <ListRow icon={<ListChecks size={17} aria-hidden />} title="Pending approvals" onClick={nav("/workspace/approvals")} badge={pendingCount} />
-          <ListRow icon={<Wrench size={17} aria-hidden />} title="Connected tools" onClick={nav("/tools")} />
-          <ListRow icon={<Heart size={17} aria-hidden />} title="Wishlist" onClick={nav("/workspace/wishlist")} />
+          <ListRow icon={<Robot size={17} aria-hidden />} title={tn("myAgents")} onClick={nav("/workspace/agents")} />
+          <ListRow icon={<Play size={17} aria-hidden />} title={tn("runs")} onClick={nav("/workspace/runs")} />
+          <ListRow icon={<ListChecks size={17} aria-hidden />} title={tn("approvals")} onClick={nav("/workspace/approvals")} badge={pendingCount} />
+          <ListRow icon={<Wrench size={17} aria-hidden />} title={th("connectedTools")} onClick={nav("/tools")} />
+          <ListRow icon={<Heart size={17} aria-hidden />} title={tn("wishlist")} onClick={nav("/workspace/wishlist")} />
           <ListRow
             icon={<Shield size={17} aria-hidden />}
-            title="Stop all agents"
+            title={th("stopAllAgents")}
             destructive
             onClick={() => setStopAllOpen(true)}
             trailing={null}
@@ -174,28 +177,28 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
         </GroupedRows>
       </GroupedList>
 
-      <GroupedList label="Billing">
+      <GroupedList label={th("billingGroup")}>
         <GroupedRows>
-          <ListRow icon={<Coin size={17} aria-hidden />} title="Usage and billing" onClick={nav("/workspace/billing")} />
-          <ListRow icon={<CreditCard size={17} aria-hidden />} title="Subscriptions" onClick={nav("/workspace/billing/subscriptions")} />
-          <ListRow icon={<CreditCard size={17} aria-hidden />} title="Payment methods" onClick={nav("/workspace/billing/payment-methods")} />
-          <ListRow icon={<Ticket size={17} aria-hidden />} title="Redeem code" onClick={() => setRedeemOpen(true)} />
+          <ListRow icon={<Coin size={17} aria-hidden />} title={th("usageBilling")} onClick={nav("/workspace/billing")} />
+          <ListRow icon={<CreditCard size={17} aria-hidden />} title={th("subscriptions")} onClick={nav("/workspace/billing/subscriptions")} />
+          <ListRow icon={<CreditCard size={17} aria-hidden />} title={th("paymentMethods")} onClick={nav("/workspace/billing/payment-methods")} />
+          <ListRow icon={<Ticket size={17} aria-hidden />} title={th("redeemCode")} onClick={() => setRedeemOpen(true)} />
         </GroupedRows>
       </GroupedList>
 
-      <GroupedList label="Workspace">
+      <GroupedList label={tn("workspace")}>
         <GroupedRows>
-          <ListRow icon={<UsersThree size={17} aria-hidden />} title="Team members" onClick={nav("/workspace/team")} />
-          <ListRow icon={<ListChecks size={17} aria-hidden />} title="Audit log" onClick={nav("/workspace/audit")} />
-          <ListRow icon={<Lock size={17} aria-hidden />} title="Privacy and data" onClick={nav("/workspace/privacy")} />
+          <ListRow icon={<UsersThree size={17} aria-hidden />} title={th("teamMembers")} onClick={nav("/workspace/team")} />
+          <ListRow icon={<ListChecks size={17} aria-hidden />} title={th("auditLog")} onClick={nav("/workspace/audit")} />
+          <ListRow icon={<Lock size={17} aria-hidden />} title={th("privacyData")} onClick={nav("/workspace/privacy")} />
         </GroupedRows>
       </GroupedList>
 
-      <GroupedList label="App">
+      <GroupedList label={th("appGroup")}>
         <GroupedRows>
-          <ListRow icon={<Bell size={17} aria-hidden />} title="Notifications" onClick={nav("/workspace/notifications")} />
-          <ListRow icon={<Gear size={17} aria-hidden />} title="Settings" onClick={nav("/workspace/settings")} />
-          <ListRow icon={<Globe size={17} aria-hidden />} title="Country and region" value={user?.countryRegion ?? "—"} onClick={nav("/workspace/settings")} />
+          <ListRow icon={<Bell size={17} aria-hidden />} title={th("notifications")} onClick={nav("/workspace/notifications")} />
+          <ListRow icon={<Gear size={17} aria-hidden />} title={th("settings")} onClick={nav("/workspace/settings")} />
+          <ListRow icon={<Globe size={17} aria-hidden />} title={th("countryRegion")} value={user?.countryRegion ?? "—"} onClick={nav("/workspace/settings")} />
         </GroupedRows>
       </GroupedList>
 
@@ -204,7 +207,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
         onClick={() => setSignOutOpen(true)}
         className="type-subhead inline-flex items-center gap-2 self-start px-1 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
       >
-        <SignOut size={17} aria-hidden /> Sign out
+        <SignOut size={17} aria-hidden /> {th("signOut")}
       </button>
 
       <RedeemSheet open={redeemOpen} onClose={() => setRedeemOpen(false)} />

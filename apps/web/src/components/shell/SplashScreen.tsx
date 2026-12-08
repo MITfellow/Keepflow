@@ -19,7 +19,7 @@ export function SplashScreen({ leaving }: { leaving: boolean }) {
         leaving ? "pointer-events-none opacity-0" : "opacity-100",
       )}
     >
-      <AppLogo size={112} />
+      <AppLogo size={112} plain />
       <p className="type-title-2">{APP_NAME}</p>
       <p className="type-footnote text-ink-2">Loading…</p>
     </div>
@@ -30,7 +30,7 @@ export function SplashScreen({ leaving }: { leaving: boolean }) {
 export function LoadingMark() {
   return (
     <div className="flex flex-col items-center gap-6 py-16">
-      <AppLogo size={64} />
+      <AppLogo size={64} plain />
       <div aria-hidden className="flex w-56 flex-col gap-2">
         <div className="h-4 animate-pulse rounded-md bg-surface-2 motion-reduce:animate-none" />
         <div className="h-4 w-2/3 animate-pulse rounded-md bg-surface-2 motion-reduce:animate-none" />

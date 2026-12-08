@@ -101,6 +101,17 @@ record it; never silently deviate). Date: 2026-12-08.
   keeps the primary action reachable while drag-to-dismiss still works.
 - Revisit when a long-form sheet genuinely needs the half state.
 
+## D-F12 — Sidebar iconography modernized (owner feedback)
+
+- **Decision (2026-12-08):** sidebar/rail nav icons move to contemporary
+  Phosphor glyphs at 24px — Compass, Cpu (Agents), UsersThree, Toolbox,
+  MagnifyingGlass — with fill weight + accent tint when active, regular
+  ink-2 at rest. Workspace group icons match at 24px.
+- **Why:** the previous 20px Robot/Wrench outline set read dated at
+  sidebar size ("old age" per owner). One-family rule (Phosphor) and
+  the 16/20/24 size scale are preserved; only glyphs + weights changed.
+- **Follow-up:** none blocking; tab bar already uses 24px fill-active.
+
 ## Environment limits (brief §16.2 — stated plainly)
 
 - **Cannot test:** physical iOS devices, real screen readers (VoiceOver/JAWS/NVDA) —
