@@ -110,7 +110,7 @@ export const TextArea = React.forwardRef<HTMLTextAreaElement, TextAreaProps>(
           {...props}
         />
         {showCounter && maxLength ? (
-          <p className="type-footnote self-end text-ink-3 tabular-nums">
+          <p className="type-footnote self-end text-ink-2 tabular-nums">
             {count} / {maxLength}
           </p>
         ) : helperText && !error ? (

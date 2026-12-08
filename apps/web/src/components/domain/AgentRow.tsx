@@ -50,23 +50,23 @@ export function AgentRow({
   const { toast } = useToast();
   return (
     <div className={cn("group relative", className)}>
-      <div className="row-min-h flex items-center gap-4 py-2">
+      <div className="row-min-h flex items-center gap-4 py-3">
         <AgentAvatar agentId={agent.avatarSeed} size={64} />
         <div className="min-w-0 flex-1">
           <p className="type-headline truncate">{agent.name}</p>
-          <p className="type-subhead truncate text-ink-2">{agent.tagline}</p>
+          <p className="type-subhead row-tagline line-clamp-2 text-ink-2">{agent.tagline}</p>
           <p className="type-footnote flex items-center gap-1 text-ink-2">
             {agent.rating !== null ? (
-              <>
+              <span className="inline-flex shrink-0 items-center gap-1">
                 <Star size={12} weight="fill" aria-hidden className="text-ink" />
                 <span className="tabular-nums">{formatRating(agent.rating)}</span>
                 <span aria-hidden>·</span>
                 <span className="tabular-nums">{formatCount(agent.ratingCount)}</span>
                 <span aria-hidden>·</span>
-              </>
+              </span>
             ) : null}
-            <span className="truncate">{agent.categories[0]}</span>
-            <span aria-hidden>·</span>
+            <span className="min-w-0 truncate">{agent.categories[0]}</span>
+            <span aria-hidden className="shrink-0">·</span>
             <span className="shrink-0">{agent.pricing.displayText}</span>
           </p>
         </div>

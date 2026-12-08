@@ -21,10 +21,10 @@ Status key: ✅ done · ◐ partial (see note) · ⏸ deferred (recorded reason)
 ## P10 status detail
 
 - Dark-mode audit: ✅ captures at 390/1280 (discover, detail, specimen).
-- Hindi: ◐ shell/navigation/headings/detail/workspace-hub localized
-  (live-verified); remaining literal strings in newer sub-screens tracked
-  for externalization. Pseudo-locale pass: ⏸ deferred (layouts verified
-  at Hindi lengths; full pseudo run owed).
+- Hindi: **removed per owner direction (2026-12-08)** — UI is English-only;
+  all externalized strings live in `messages/en.json` behind next-intl so a
+  locale can return without component changes. Pseudo-locale pass dropped
+  with it (was for Hindi-length verification).
 - Accessibility: ✅ Lighthouse accessibility 100 (home, mobile, after
   hero-contrast + avatar-name fixes); jsx-a11y via eslint-config-next;
   keyboard journeys in E2E. Full axe-in-Playwright suite: ◐ (axe addon

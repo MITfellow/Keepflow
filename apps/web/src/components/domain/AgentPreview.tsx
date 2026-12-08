@@ -17,6 +17,30 @@ function sceneFor(seed: string): Scene {
   return SCENES[hashId(seed) % SCENES.length] ?? "conversation";
 }
 
+/**
+ * Visible words inside each scene, exported so interactive wrappers
+ * (preview buttons) can include them in their accessible name
+ * (WCAG 2.5.3 label-in-name) while also describing the mock.
+ */
+export function previewSceneWords(seed: string): string[] {
+  switch (sceneFor(seed)) {
+    case "conversation":
+      return ["Tuesday 9:00", "Summarize this week's inbox, please.", "Done — 14 threads, 3 need you."];
+    case "report":
+      return ["Weekly brief", "Sources cited · 12"];
+    case "table":
+      return [
+        "Comparison",
+        "Vendor A $1,240 Ready",
+        "Vendor B $1,490 Ready",
+        "Vendor C $980 Check",
+        "Best value highlighted by the agent",
+      ];
+    case "timeline":
+      return ["Planning", "Searching the web", "Reading 3 pages", "Drafting now"];
+  }
+}
+
 function ConversationScene() {
   return (
     <div className="flex h-full flex-col gap-2 p-3">
@@ -127,6 +151,7 @@ export function AgentPreview({
   return (
     <div
       aria-hidden
+      inert
       className={cn(
         "relative overflow-hidden border border-line bg-surface shadow-e1",
         shape === "phone" ? "preview-phone w-44" : "preview-desktop w-full rounded-lg",

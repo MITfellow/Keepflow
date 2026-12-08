@@ -331,14 +331,14 @@ export function PageHeader({
               <button
                 type="button"
                 onClick={() => setWsOpen(true)}
-                aria-label="Open workspace (AK)"
+                aria-label="Open workspace AK"
                 className="rounded-full focus-visible:outline-2 focus-visible:outline-accent md:hidden"
               >
                 <ProfileAvatar size={36} />
               </button>
               <Link
                 href="/workspace"
-                aria-label="Workspace (AK)"
+                aria-label="Workspace AK"
                 className="hidden rounded-full focus-visible:outline-2 focus-visible:outline-accent md:block"
               >
                 <ProfileAvatar size={36} />

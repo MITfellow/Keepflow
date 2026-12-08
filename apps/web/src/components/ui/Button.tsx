@@ -72,13 +72,16 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={asChild ? undefined : isDisabled}
         aria-disabled={isDisabled || undefined}
         aria-busy={loading || undefined}
+        aria-label={
+          loading && typeof children === "string" && !props["aria-label"]
+            ? children
+            : props["aria-label"]
+        }
         {...props}
       >
         {loading ? (
           <>
-            <span aria-hidden className="invisible">
-              {children}
-            </span>
+            <span className="invisible">{children}</span>
             <span
               aria-hidden
               className="absolute inset-0 flex items-center justify-center"

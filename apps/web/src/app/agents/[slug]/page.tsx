@@ -33,7 +33,7 @@ import { Shelf } from "@/components/patterns/Shelf";
 import { HBars, LineChart } from "@/components/patterns/Charts";
 import { AgentRow, idleLabelFor } from "@/components/domain/AgentRow";
 import { RowShelf } from "@/components/domain/RowShelf";
-import { AgentPreview } from "@/components/domain/AgentPreview";
+import { AgentPreview, previewSceneWords } from "@/components/domain/AgentPreview";
 import { TryIt } from "@/components/domain/TryIt";
 import { PermissionGroups } from "@/components/domain/Permissions";
 import dynamic from "next/dynamic";
@@ -293,6 +293,7 @@ export default function AgentDetailPage() {
       {/* Compact header (§8.5) when primary button scrolls away */}
       <div
         aria-hidden={!actionHidden}
+        inert={!actionHidden}
         className={cn(
           "fixed inset-x-0 top-[41px] z-sticky flex items-center justify-between gap-3 border-b border-line bg-bar px-4 py-2 backdrop-blur-xl transition-opacity duration-fast md:px-6 lg:px-10",
           actionHidden ? "opacity-100" : "pointer-events-none opacity-0",
@@ -423,7 +424,7 @@ export default function AgentDetailPage() {
               key={i}
               type="button"
               onClick={() => setPreviewOpen(true)}
-              aria-label={`Open preview ${i + 1}`}
+              aria-label={`${previewSceneWords(`${a.avatarSeed}-${i}`).join(" ")} — open preview ${i + 1}`}
               className="preview-frame-radius shrink-0 snap-start transition-transform duration-card ease-standard hover:scale-102 focus-visible:outline-2 focus-visible:outline-accent"
             >
               <AgentPreview seed={`${a.avatarSeed}-${i}`} />

@@ -46,9 +46,14 @@ record it; never silently deviate). Date: 2026-12-08.
 - **Reason:** One package, no CDN, no manual file management; `font-display: swap` +
   size-adjusted fallback metrics at P10 if CLS budget demands.
 
-## D-F6 — i18n: next-intl now, Hindi for shipped strings only
+## D-F6 — i18n: next-intl english-only (superseded)
 
-- **Decision:** `next-intl` wired at P0 with `en` complete and `hi` translated for every
+- **Decision (2026-12-08, owner):** Hindi dropped ("we not need").
+  `messages/hi.json` removed; request config always resolves `en`;
+  Settings language section reduced to a note. All strings remain
+  externalized in `en.json`, so re-adding a locale needs no component
+  changes. Original decision below kept for history.
+- **Original decision:** `next-intl` wired at P0 with `en` complete and `hi` translated for every
   string shipped so far (shell labels, specimen). Missing key = CI failure (R-193
   progressive completeness, as fixed in the hostile review).
 - **Reason:** Matches backend R-193 as reconciled (per-milestone completeness for shipped

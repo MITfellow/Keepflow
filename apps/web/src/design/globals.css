@@ -201,6 +201,9 @@ html.reduce-motion *::after {
 .row-min-h {
   min-height: 72px;
 }
+.row-tagline {
+  min-height: 40px;
+}
 .aspect-card-media {
   aspect-ratio: 16 / 10;
 }

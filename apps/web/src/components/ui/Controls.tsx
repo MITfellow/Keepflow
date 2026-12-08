@@ -75,7 +75,11 @@ export function Slider({
         <RadixSlider.Track className="relative h-1 flex-1 rounded-pill bg-surface-3">
           <RadixSlider.Range className="absolute h-full rounded-pill bg-accent" />
         </RadixSlider.Track>
-        <RadixSlider.Thumb className="block h-7 w-7 rounded-full bg-white shadow-e1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" />
+        <RadixSlider.Thumb
+          aria-label={label}
+          aria-valuetext={formatValue ? formatValue(value) : undefined}
+          className="block h-7 w-7 rounded-full bg-white shadow-e1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        />
       </RadixSlider.Root>
     </div>
   );

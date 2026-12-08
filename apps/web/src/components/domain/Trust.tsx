@@ -84,7 +84,8 @@ export function StatsStrip({ cells }: { cells: StatCell[] }) {
     <div
       role="group"
       aria-label="Agent statistics"
-      className="shelf-scroll -mx-4 flex snap-x overflow-x-auto px-4 md:mx-0 md:px-0"
+      tabIndex={0}
+      className="shelf-scroll -mx-4 flex snap-x overflow-x-auto px-4 focus-visible:outline-2 focus-visible:outline-accent md:mx-0 md:px-0"
     >
       {cells.map((cell, i) => (
         <div
