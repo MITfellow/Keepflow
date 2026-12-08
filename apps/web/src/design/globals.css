@@ -187,6 +187,42 @@ p {
 .aspect-story-compact {
   aspect-ratio: 1 / 1;
 }
+.filter-sticky {
+  top: 41px;
+}
+.full-bleed {
+  /* Escape the shell's page padding only (never under the sidebar). */
+  margin-left: -1rem;
+  margin-right: -1rem;
+}
+@media (min-width: 768px) {
+  .full-bleed {
+    margin-left: -1.5rem;
+    margin-right: -1.5rem;
+  }
+}
+@media (min-width: 1024px) {
+  .full-bleed {
+    margin-left: -2.5rem;
+    margin-right: -2.5rem;
+  }
+}
+.story-measure {
+  max-width: 680px;
+}
+.story-art-h {
+  height: 60dvh;
+  max-height: 560px;
+  min-height: 320px;
+}
+.row-col {
+  width: 85vw;
+}
+@media (min-width: 768px) {
+  .row-col {
+    width: 420px;
+  }
+}
 .story-hero-h {
   min-height: 420px;
 }

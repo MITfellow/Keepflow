@@ -73,6 +73,8 @@ export const AgentSummarySchema = z.object({
   version: z.string(),
   waitlist: z.boolean().optional(),
   includedWithPlus: z.boolean().optional(),
+  runtimeKind: z.enum(["declarative", "code"]).optional(),
+  toolsUsed: z.array(z.string()).optional(),
 });
 export type AgentSummary = z.infer<typeof AgentSummarySchema>;
 

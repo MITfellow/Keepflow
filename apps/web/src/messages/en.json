@@ -16,9 +16,33 @@
     "foundationTitle": "Foundation in progress",
     "foundationBody": "This screen arrives in a later phase. The design system, tokens, and shell are real and reviewable now at /design."
   },
+  "discover": {
+    "ourFavorites": "Our Favorites",
+    "useCaseGuides": "Use-Case Guides",
+    "nowTrending": "Now Trending",
+    "safetySpotlight": "Safety Spotlight",
+    "verifiedBy": "Verified by AgentStore",
+    "editorsChoice": "Editors' Choice",
+    "freeToTry": "Free to Try",
+    "collectionTitle": "Quiet mornings, handled",
+    "collectionSub": "Agents that clear the small stuff before your day starts."
+  },
+  "agents": {
+    "browseUseCase": "Browse by use case",
+    "newWeLove": "New Agents We Love",
+    "topFree": "Top Free Agents",
+    "topPaid": "Top Paid Agents",
+    "payPerTask": "Pay-Per-Task Picks",
+    "highestSuccess": "Highest Success Rate",
+    "fastest": "Fastest",
+    "lowestCost": "Lowest Cost Per Task",
+    "hiddenGems": "Hidden Gems"
+  },
   "common": {
     "add": "Add",
     "open": "Open",
-    "seeAll": "See All"
+    "seeAll": "See All",
+    "retry": "Retry",
+    "loading": "Loading…"
   }
 }

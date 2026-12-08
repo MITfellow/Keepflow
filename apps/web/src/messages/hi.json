@@ -16,9 +16,33 @@
     "foundationTitle": "आधार तैयार हो रहा है",
     "foundationBody": "यह स्क्रीन बाद के चरण में आएगी। डिज़ाइन सिस्टम, टोकन और शेल अभी /design पर देखे जा सकते हैं।"
   },
+  "discover": {
+    "ourFavorites": "हमारी पसंद",
+    "useCaseGuides": "उपयोग गाइड",
+    "nowTrending": "अभी ट्रेंडिंग",
+    "safetySpotlight": "सुरक्षा विशेष",
+    "verifiedBy": "AgentStore द्वारा सत्यापित",
+    "editorsChoice": "संपादकों की पसंद",
+    "freeToTry": "आज़माने के लिए मुफ़्त",
+    "collectionTitle": "शांत सुबहें, संभाली हुईं",
+    "collectionSub": "आपके दिन की शुरुआत से पहले छोटी चीज़ें निपटाने वाले एजेंट।"
+  },
+  "agents": {
+    "browseUseCase": "उपयोग के अनुसार देखें",
+    "newWeLove": "नए एजेंट जो हमें पसंद हैं",
+    "topFree": "सर्वश्रेष्ठ मुफ़्त एजेंट",
+    "topPaid": "सर्वश्रेष्ठ सशुल्क एजेंट",
+    "payPerTask": "प्रति कार्य भुगतान चुनिंदा",
+    "highestSuccess": "उच्चतम सफलता दर",
+    "fastest": "सबसे तेज़",
+    "lowestCost": "प्रति कार्य न्यूनतम लागत",
+    "hiddenGems": "छिपे रत्न"
+  },
   "common": {
     "add": "जोड़ें",
     "open": "खोलें",
-    "seeAll": "सभी देखें"
+    "seeAll": "सभी देखें",
+    "retry": "फिर से कोशिश करें",
+    "loading": "लोड हो रहा है…"
   }
 }

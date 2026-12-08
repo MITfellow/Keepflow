@@ -544,7 +544,7 @@ export function generateSeed(): SeedData {
   // stories
   const stories: Story[] = [];
   const storyTitles = [
-    "Agent of the Day", "How to brief an agent well", "Reading the permission sheet",
+    "Your mornings, handled quietly", "How to brief an agent well", "Reading the permission sheet",
     "Small teams, quiet automation", "What a good log looks like", "The approval habit",
     "Benchmarks without the hype", "Scheduling without the back-and-forth",
     "Your inbox, triaged by morning", "Citations are a feature",
