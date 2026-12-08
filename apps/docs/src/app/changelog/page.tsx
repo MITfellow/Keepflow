@@ -8,6 +8,11 @@ export const metadata: Metadata = {
 const ENTRIES = [
   {
     date: "2026-12-08",
+    title: "M2 catalog + package pipeline",
+    body: "Package validator/scanner with stable rejection codes and a 31-fixture malicious corpus, Ed25519 signing over canonical JSON, idempotent admin-CLI imports (content-hash keyed), version lifecycle state machine with immutable published versions, and the public catalog API (agents, pinned versions, publishers, categories). Reference packages import and publish through the CLI.",
+  },
+  {
+    date: "2026-12-08",
     title: "M0 foundations + M1 identity",
     body: "Monorepo (pnpm, TypeScript strict), PostgreSQL via Drizzle with applied migrations, Fastify API with fail-closed readiness, OpenAPI generation pipeline (13 paths), idempotent seed catalog (3 publishers, 6 agents), scrypt passwords + hashed server-side sessions, workspaces/members/invites with tenant isolation, hash-chained audit log. Marketing site refreshed at keepflow.in; developer docs launched at docs.keepflow.in with the previous site's GTM/GA4 wiring preserved.",
   },

@@ -5,6 +5,7 @@ import {
   type Pricing,
 } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
+import { contentHashOf } from "../catalog/canonical.js";
 import { closeDb, getDb, type Db } from "./client.js";
 import { agents, agentVersions, publishers } from "./schema.js";
 
@@ -24,7 +25,7 @@ interface PublisherSeed {
   bio: string;
 }
 
-const PUBLISHER_SEEDS: PublisherSeed[] = [
+export const PUBLISHER_SEEDS: PublisherSeed[] = [
   { slug: "harbor-labs", name: "Harbor Labs", verified: true, bio: "Productivity agents for calendar, notes, and follow-ups." },
   { slug: "northwind-systems", name: "Northwind Systems", verified: false, bio: "Research and planning agents for small teams." },
   { slug: "acme-intelligence", name: "Acme Intelligence", verified: true, bio: "Finance-operations agents with strict spend controls." },
@@ -35,6 +36,7 @@ type AgentSeed = {
   name: string;
   tagline: string;
   publisherSlug: string;
+  categories: string[];
   pricing: Pricing;
   capabilityTier: AgentDetail["capabilityTier"];
   autonomyLevel: number;
@@ -48,12 +50,13 @@ type AgentSeed = {
   canDo: string[];
 };
 
-const AGENT_SEEDS: AgentSeed[] = [
+export const AGENT_SEEDS: AgentSeed[] = [
   {
     slug: "harbor-calendar",
     name: "Harbor Calendar",
     tagline: "Plans your week around energy, deadlines, and buffer time.",
     publisherSlug: "harbor-labs",
+    categories: ["productivity", "planning"],
     pricing: { model: "free", displayText: "Free" },
     capabilityTier: "balanced",
     autonomyLevel: 2,
@@ -74,6 +77,7 @@ const AGENT_SEEDS: AgentSeed[] = [
     name: "Inbox Triage",
     tagline: "Sorts the inbox, drafts replies, sends nothing without you.",
     publisherSlug: "harbor-labs",
+    categories: ["productivity", "communication"],
     pricing: { model: "subscription", amountMinor: 900, currency: "USD", displayText: "$9/month" },
     capabilityTier: "fast-small",
     autonomyLevel: 2,
@@ -94,6 +98,7 @@ const AGENT_SEEDS: AgentSeed[] = [
     name: "Research Digest",
     tagline: "Turns long reading lists into a cited morning brief.",
     publisherSlug: "northwind-systems",
+    categories: ["research"],
     pricing: { model: "subscription", amountMinor: 1400, currency: "USD", displayText: "$14/month" },
     capabilityTier: "deep-reasoning",
     autonomyLevel: 3,
@@ -113,6 +118,7 @@ const AGENT_SEEDS: AgentSeed[] = [
     name: "Expense Scout",
     tagline: "Catches duplicate charges and negotiates renewals.",
     publisherSlug: "acme-intelligence",
+    categories: ["finance"],
     pricing: { model: "per_run", amountMinor: 50, currency: "USD", displayText: "$0.50 per run" },
     capabilityTier: "balanced",
     autonomyLevel: 2,
@@ -132,6 +138,7 @@ const AGENT_SEEDS: AgentSeed[] = [
     name: "Meeting Notes",
     tagline: "Records decisions and owners from every meeting.",
     publisherSlug: "harbor-labs",
+    categories: ["productivity"],
     pricing: { model: "free", displayText: "Free" },
     capabilityTier: "fast-small",
     autonomyLevel: 1,
@@ -151,7 +158,8 @@ const AGENT_SEEDS: AgentSeed[] = [
     name: "Trip Forge",
     tagline: "Builds day-by-day trips inside a budget you set.",
     publisherSlug: "northwind-systems",
-    pricing: { model: "usage", displayText: "Pay per plan" },
+    categories: ["travel"],
+    pricing: { model: "usage", amountMinor: 150, currency: "USD", displayText: "$1.50 per plan" },
     capabilityTier: "balanced",
     autonomyLevel: 2,
     rating: null,
@@ -167,7 +175,7 @@ const AGENT_SEEDS: AgentSeed[] = [
   },
 ];
 
-function buildManifest(seed: AgentSeed, publisherId: string, publisher: PublisherSeed): AgentDetail {
+export function buildManifest(seed: AgentSeed, publisherId: string, publisher: PublisherSeed): AgentDetail {
   const base = `https://example.invalid/${seed.slug}`;
   return AgentDetailSchema.parse({
     id: seed.slug,
@@ -176,7 +184,7 @@ function buildManifest(seed: AgentSeed, publisherId: string, publisher: Publishe
     tagline: seed.tagline,
     avatarSeed: seed.slug,
     publisher: { id: publisherId, slug: publisher.slug, name: publisher.name, verified: publisher.verified },
-    categories: ["productivity"],
+    categories: seed.categories,
     pricing: seed.pricing,
     rating: seed.rating,
     ratingCount: seed.ratingCount,
@@ -261,6 +269,7 @@ export async function runSeed(db: Db): Promise<SeedResult> {
         manifest,
         changelog: "Initial published version.",
         state: "published",
+        contentHash: contentHashOf(manifest),
         publishedAt: new Date(PUBLISHED_AT),
       });
     }

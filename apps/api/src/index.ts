@@ -4,6 +4,7 @@ import swagger from "@fastify/swagger";
 import { z } from "zod";
 import { pingDb } from "./db/client.js";
 import { registerAuthRoutes } from "./routes/auth.js";
+import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
 
@@ -76,6 +77,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
   app.register(async (instance) => {
     registerAuthRoutes(instance, config.databaseUrl);
     registerWorkspaceRoutes(instance, config.databaseUrl);
+    registerCatalogRoutes(instance, config.databaseUrl);
 
     instance.get(
       "/healthz",

@@ -57,9 +57,11 @@ describeDb("seed (live DB)", () => {
     expect(agentRows).toHaveLength(6);
 
     const versionRows = await db
-      .select({ id: agentVersions.id })
+      .select({ id: agentVersions.id, version: agentVersions.version })
       .from(agentVersions)
       .where(inArray(agentVersions.agentId, agentRows.map((a) => a.id)));
-    expect(versionRows).toHaveLength(6);
+    // Seed guarantees exactly one 1.0.0 per reference agent. (CLI imports
+    // may legitimately add more versions later — e.g. meeting-notes 1.1.0.)
+    expect(versionRows.filter((v) => v.version === "1.0.0")).toHaveLength(6);
   });
 });

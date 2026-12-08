@@ -30,6 +30,11 @@ const ROWS: Row[] = [
   { method: "POST", path: "/v1/workspaces/{id}/invites", auth: "Owner/Admin", desc: "Create an email invite (7-day expiry). SMTP is not configured yet, so emailSent is false — no fake sends." },
   { method: "GET", path: "/v1/workspaces/{id}/invites", auth: "Owner/Admin", desc: "Pending (unaccepted) invites." },
   { method: "DELETE", path: "/v1/workspaces/{id}/invites/{inviteId}", auth: "Owner/Admin", desc: "Revoke a pending invite. 204." },
+  { method: "GET", path: "/v1/agents", auth: "—", desc: "Public catalog: published agents only. Filters q, category, pricingModel; sort relevance|name|newest|rating; cursor pagination (limit ≤50)." },
+  { method: "GET", path: "/v1/agents/{slug}", auth: "—", desc: "Agent detail at its latest published version. 404 when missing, unpublished, or suspended." },
+  { method: "GET", path: "/v1/agents/{slug}/versions/{version}", auth: "—", desc: "Agent detail pinned to one published version." },
+  { method: "GET", path: "/v1/publishers/{slug}", auth: "—", desc: "Publisher profile with computed published-agent count." },
+  { method: "GET", path: "/v1/categories", auth: "—", desc: "Categories across published agents with counts." },
 ];
 
 export default function ApiPage() {
@@ -45,8 +50,9 @@ export default function ApiPage() {
 
       <div className="status-note">
         <strong>Implemented today:</strong> health/readiness/meta, auth,
-        session, me, workspaces, members, invites. <strong>Planned:</strong>{" "}
-        catalog browse/detail, installs, runs + approvals + streaming,
+        session, me, workspaces, members, invites, and the public catalog
+        (agents, pinned versions, publishers, categories).{" "}
+        <strong>Planned:</strong> installs, runs + approvals + streaming,
         billing, reviews, teams. Planned endpoints are not listed here until
         they exist.
       </div>

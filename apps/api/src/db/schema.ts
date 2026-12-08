@@ -7,6 +7,7 @@ import {
   pgTable,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -96,18 +97,24 @@ export const agents = pgTable("agents", {
   ...timestamps,
 });
 
-export const agentVersions = pgTable("agent_versions", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  agentId: uuid("agent_id")
-    .notNull()
-    .references(() => agents.id),
-  version: text("version").notNull(),
-  manifest: jsonb("manifest").notNull(),
-  changelog: text("changelog").notNull().default(""),
-  state: text("state").notNull().default("draft"),
-  publishedAt: timestamp("published_at", { withTimezone: true }),
-  ...timestamps,
-});
+export const agentVersions = pgTable(
+  "agent_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id),
+    version: text("version").notNull(),
+    manifest: jsonb("manifest").notNull(),
+    changelog: text("changelog").notNull().default(""),
+    state: text("state").notNull().default("draft"),
+    /** SHA-256 over canonical manifest JSON (import idempotency key, R-023). */
+    contentHash: text("content_hash").notNull().default(""),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [unique("agent_versions_agent_version_unique").on(table.agentId, table.version)],
+);
 
 export const installations = pgTable("installations", {
   id: uuid("id").primaryKey().defaultRandom(),
