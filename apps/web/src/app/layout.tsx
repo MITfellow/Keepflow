@@ -12,6 +12,7 @@ import "@/design/globals.css";
 export const metadata: Metadata = {
   title: APP_NAME,
   description: "An app store for AI agents you can trust.",
+  icons: { icon: "/logo.png", apple: "/logo.png" },
 };
 
 export default async function RootLayout({

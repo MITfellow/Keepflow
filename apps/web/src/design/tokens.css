@@ -37,6 +37,9 @@
   --e2: 0 8px 30px rgba(0, 0, 0, 0.12);
   --e3: 0 24px 80px rgba(0, 0, 0, 0.22);
 
+  /* Brand: app-icon tile behind the logo mark (theme-independent, D-F10) */
+  --logo-tile: #0b0b0d;
+
   /* Motion */
   --dur-fast: 120ms;
   --dur-base: 200ms;

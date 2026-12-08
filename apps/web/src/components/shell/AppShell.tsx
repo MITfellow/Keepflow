@@ -15,7 +15,9 @@ import {
   ListChecks,
 } from "phosphor-react";
 import { cn } from "@/lib/cn";
+import { APP_NAME } from "@/lib/config";
 import { SearchField } from "@/components/ui/FormFields";
+import { AppLogo } from "@/components/ui/AppLogo";
 import { Tooltip } from "@/components/ui/Feedback";
 
 interface NavItem {
@@ -105,7 +107,11 @@ function Sidebar() {
     <>
       {/* ≥1024: full 240px sidebar */}
       <aside className="fixed inset-y-0 left-0 z-nav hidden w-60 flex-col border-r border-line bg-bar backdrop-blur-xl lg:flex" style={{ backdropFilter: "blur(20px) saturate(180%)" }}>
-        <div className="px-4 pt-4">
+        <Link href="/" className="flex items-center gap-2.5 px-4 pt-4 pb-2 focus-visible:outline-2 focus-visible:outline-accent" aria-label="AgentStore home">
+          <AppLogo size={28} />
+          <span className="type-headline">{APP_NAME}</span>
+        </Link>
+        <div className="px-4 pt-1">
           <SidebarSearch />
         </div>
         <nav aria-label="Primary" className="flex flex-col gap-1 px-3 pt-4">
@@ -172,6 +178,9 @@ function Sidebar() {
 
       {/* 768–1023: 64px icon rail */}
       <aside className="fixed inset-y-0 left-0 z-nav hidden w-16 flex-col items-center border-r border-line bg-bar py-4 backdrop-blur-xl md:flex lg:hidden" style={{ backdropFilter: "blur(20px) saturate(180%)" }}>
+        <Link href="/" aria-label="AgentStore home" className="mb-3 rounded-md focus-visible:outline-2 focus-visible:outline-accent">
+          <AppLogo size={32} />
+        </Link>
         <nav aria-label="Primary" className="flex flex-col items-center gap-2">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;

@@ -40,6 +40,7 @@
   --duration-press: 100ms;
   --duration-base: 200ms;
   --duration-slow: 320ms;
+  --duration-card: 400ms;
   --duration-hero: 500ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
@@ -173,6 +174,26 @@ p {
 }
 .tabbar-h {
   height: 49px;
+}
+.row-min-h {
+  min-height: 72px;
+}
+.aspect-card-media {
+  aspect-ratio: 16 / 10;
+}
+.aspect-story-tall {
+  aspect-ratio: 4 / 5;
+}
+.aspect-story-compact {
+  aspect-ratio: 1 / 1;
+}
+.story-hero-h {
+  min-height: 420px;
+}
+@media (min-width: 768px) {
+  .story-hero-h {
+    min-height: 560px;
+  }
 }
 /* Editorial eyebrow: Caption uppercase +0.06em — only the date line / AgentCard label (§7.4, §9.1) */
 .eyebrow-caps {

@@ -78,6 +78,21 @@ record it; never silently deviate). Date: 2026-12-08.
 - **Reason:** brief §0 ("define it once as a single constant"); backend M0 hasn't created
   `packages/config` yet.
 
+## D-F10 — Application logo: splash on open/loading (owner-supplied asset)
+
+- **Decision (2026-12-08, owner):** the supplied logo (`apps/web/public/logo.png`,
+  1254×1254 transparent) is the application logo. It shows on app open (boot
+  splash while providers/worker initialize, then fades), on route loading
+  (`app/loading.tsx` mark), as the sidebar/rail brand, in auth wordmarks, and
+  as the favicon/apple-touch icon.
+- **Conflict recorded:** the mark uses a rainbow gradient, which the brief's
+  color budget (§2) otherwise forbids in chrome. Resolution: the gradient is
+  confined to the brand asset itself (like avatar tints); all UI chrome stays
+  neutral + single accent. The owner asserts the artwork is theirs to use.
+- **Follow-up (non-blocking):** a resized favicon derivative (the source is
+  626 KB) when an image pipeline lands; splash timing is one fade (200ms),
+  no looping animation.
+
 ## Environment limits (brief §16.2 — stated plainly)
 
 - **Cannot test:** physical iOS devices, real screen readers (VoiceOver/JAWS/NVDA) —
