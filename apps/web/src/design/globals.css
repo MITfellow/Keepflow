@@ -223,6 +223,12 @@ p {
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   }
 }
+.console-col {
+  max-width: 720px;
+}
+.runs-day-header {
+  top: 41px;
+}
 .full-bleed {
   /* Escape the shell's page padding only (never under the sidebar). */
   margin-left: -1rem;

@@ -21,7 +21,9 @@ export function formatRelative(iso: string, locale = "en"): string {
   const then = new Date(iso).getTime();
   const diffSec = Math.floor((Date.now() - then) / 1000);
   const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  if (diffSec < 60) return rtf.format(-diffSec, "second");
+  // Small clock skew (fixtures use a fixed seed time): near-future reads as now.
+  if (diffSec < 0 && diffSec > -3600) return rtf.format(0, "second");
+  if (diffSec < 60) return rtf.format(-Math.max(0, diffSec), "second");
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) return rtf.format(-diffMin, "minute");
   const diffHr = Math.floor(diffMin / 60);

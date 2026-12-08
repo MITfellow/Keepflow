@@ -79,6 +79,11 @@ export function ApprovalBlock({
   const mm = String(Math.floor(remainMs / 60000)).padStart(2, "0");
   const ss = String(Math.floor((remainMs % 60000) / 1000)).padStart(2, "0");
 
+  const headingRef = React.useRef<HTMLHeadingElement>(null);
+  React.useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+
   return (
     <div
       role="group"
@@ -86,7 +91,7 @@ export function ApprovalBlock({
       className={cn("rounded-lg bg-surface-2", compact ? "p-3" : "p-4")}
     >
       <div className="flex items-start justify-between gap-3">
-        <h3 className="type-headline">{approval.title}</h3>
+        <h3 ref={headingRef} tabIndex={-1} className="type-headline outline-none">{approval.title}</h3>
         <RiskIndicator risk={approval.risk} />
       </div>
       {editing ? (
