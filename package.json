@@ -13,7 +13,9 @@
     "lint": "pnpm --filter @agentstore/web lint",
     "typecheck": "pnpm --filter @agentstore/web typecheck",
     "test": "pnpm --filter @agentstore/web test",
-    "verify": "pnpm --filter @agentstore/web verify"
+    "verify": "pnpm --filter @agentstore/web verify && pnpm --filter @agentstore/api typecheck && pnpm --filter @agentstore/api test",
+    "dev:api": "pnpm --filter @agentstore/api dev",
+    "test:api": "pnpm --filter @agentstore/api test"
   },
   "pnpm": {
     "onlyBuiltDependencies": []

@@ -23,7 +23,8 @@ Read this first at the start of every session. Updated after every meaningful un
 
 ## In progress
 
-- **Frontend P0–P9 complete; P10 wrap-up done** (dark audit, Hindi spot-check, README, feature checklist in `docs/design/feature-checklist.md`). Deferred with reasons recorded: Lighthouse CI activation (needs GitHub remote — owner approval), full string externalization beyond detail/hub, pseudo-locale run, workspace-route JS budget (186–235KB vs 180KB target). Backend M0 still awaits its own go-ahead (one-page summary above).
+- **Frontend P0–P9 complete; P10 wrap-up done** (dark audit, Hindi spot-check, README, feature checklist in `docs/design/feature-checklist.md`). Deferred with reasons recorded: Lighthouse CI activation (needs GitHub remote — owner approval), full string externalization beyond detail/hub, pseudo-locale run, workspace-route JS budget (186–235KB vs 180KB target).
+- **Backend M0 started** (owner: "continue without stop"): `@agentstore/contracts` extracted (web consumes via shim, zero app churn), `apps/api` Fastify skeleton (`/healthz` ok, `/readyz` 503 fail-closed until DB, `/v1/meta` honest `not_configured` states; 5 inject tests green; runtime smoke verified), `scripts/up.ps1` diagnostic scaffold (report-only unless `-Apply`), CI workflow file written (activation pending remote), `docs/evidence/` layout. Root `pnpm verify` = web (lint/typecheck/14 tests/build) + api (typecheck/5 tests) — green. Next in M0: Drizzle+Postgres wiring in WSL, OpenAPI generation pipeline, seed pipeline.
 
 ## Next (after go-ahead)
 

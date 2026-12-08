@@ -1,0 +1,31 @@
+name: CI
+
+# Written at M0. Activation requires a GitHub remote repository
+# (owner approval — ADR-0003). Until then, `pnpm verify` locally is
+# the gate. This workflow mirrors the local sequence exactly.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint + typecheck + unit/contract tests + build (web)
+        run: pnpm --filter @agentstore/web verify
+      - name: API typecheck + tests
+        run: |
+          pnpm --filter @agentstore/api typecheck
+          pnpm --filter @agentstore/api test
+      - name: Storybook build (component compile check)
+        run: pnpm --filter @agentstore/web build:storybook
