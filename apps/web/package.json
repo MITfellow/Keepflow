@@ -9,7 +9,9 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "storybook": "storybook dev -p 6006",
+    "build:storybook": "storybook build"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.5",
@@ -31,12 +33,18 @@
     "phosphor-react": "^1.4.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "vaul": "^1.1.2",
     "zod": "^3.25.0",
     "zustand": "^5.0.8"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
+    "@storybook/addon-a11y": "^11.0.3",
+    "@storybook/addon-links": "^11.0.3",
+    "@storybook/nextjs": "^11.0.3",
+    "@storybook/react": "^11.0.3",
     "@tailwindcss/postcss": "^4.1.0",
     "@testing-library/react": "^16.3.0",
     "@types/node": "^22.15.0",
@@ -45,7 +53,9 @@
     "eslint": "^9.32.0",
     "eslint-config-next": "^15.5.0",
     "jsdom": "^26.1.0",
+    "lighthouse": "^13.7.0",
     "prettier": "^3.6.0",
+    "storybook": "^11.0.3",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"

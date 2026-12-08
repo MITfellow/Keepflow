@@ -11,6 +11,12 @@ import { Sheet } from "@/components/ui/Sheet";
 import { Skeleton } from "@/components/ui/Progress";
 import { StateBlock, useToast } from "@/components/ui/Feedback";
 import { LineChart, HBars } from "@/components/patterns/Charts";
+import dynamic from "next/dynamic";
+
+const BillingLineChart = dynamic(
+  () => import("@/components/patterns/Charts").then((m) => m.LineChart),
+  { ssr: false, loading: () => <div aria-hidden className="h-40 animate-pulse rounded-lg bg-surface-2 motion-reduce:animate-none" /> },
+);
 import { formatExactDate, formatMoney, formatNumber } from "@/lib/format";
 import { hashId, mulberry32 } from "@/lib/avatar";
 
@@ -113,7 +119,7 @@ export default function BillingPage() {
           <section aria-label="Credits per day" className="mt-8">
             <h2 className="type-title-3">Credits per day</h2>
             <div className="mt-3">
-              <LineChart
+              <BillingLineChart
                 ariaLabel={`Credits spent per day over the last ${days} days`}
                 series={[{ label: "Credits", values: dailySeries, accent: true }]}
                 formatValue={(v) => formatMoney(Math.round(v), currency)}

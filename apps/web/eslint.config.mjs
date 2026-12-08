@@ -94,7 +94,7 @@ const config = [
     },
   },
   {
-    ignores: [".next/**", "node_modules/**", "next-env.d.ts", "public/**"],
+    ignores: [".next/**", "node_modules/**", "next-env.d.ts", "public/**", "storybook-static/**", "test-results/**", "playwright-report/**"],
   },
 ];
 

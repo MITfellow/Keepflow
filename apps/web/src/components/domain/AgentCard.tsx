@@ -4,10 +4,18 @@ import Link from "next/link";
 import type { AgentSummary } from "@/lib/api/contract";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { AddButton } from "@/components/ui/AddButton";
+import { useToast } from "@/components/ui/Feedback";
 import { AgentArt } from "./AgentArt";
 import { idleLabelFor } from "./AgentRow";
 import { avatarHue } from "@/lib/avatar";
 import { cn } from "@/lib/cn";
+import * as React from "react";
+import dynamic from "next/dynamic";
+
+const InstallSheetForSlug = dynamic(
+  () => import("./InstallSheet").then((m) => m.InstallSheetForSlug),
+  { ssr: false },
+);
 
 /**
  * AgentCard feature card (brief §7.4): media art, editorial label,
@@ -24,6 +32,8 @@ export function AgentCard({
   label?: string;
   className?: string;
 }) {
+  const { toast } = useToast();
+  const [installOpen, setInstallOpen] = React.useState(false);
   return (
     <article
       className={cn(
@@ -65,9 +75,17 @@ export function AgentCard({
             idleLabel={idleLabelFor(agent)}
             reserveLabel="Join Waitlist"
             size="small"
+            onAdd={() =>
+              agent.waitlist
+                ? toast("Added to the waitlist. We'll email you when it opens.")
+                : setInstallOpen(true)
+            }
           />
         </div>
       </div>
+      {installOpen ? (
+        <InstallSheetForSlug slug={agent.slug} open={installOpen} onClose={() => setInstallOpen(false)} />
+      ) : null}
     </article>
   );
 }

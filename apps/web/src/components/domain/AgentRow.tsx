@@ -1,12 +1,21 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import { Star } from "phosphor-react";
 import type { AgentSummary } from "@/lib/api/contract";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { AddButton } from "@/components/ui/AddButton";
+import { useToast } from "@/components/ui/Feedback";
 import { formatCount, formatRating } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import dynamic from "next/dynamic";
+
+// Loaded on demand: the hire flow appears only when requested.
+const InstallSheetForSlug = dynamic(
+  () => import("./InstallSheet").then((m) => m.InstallSheetForSlug),
+  { ssr: false },
+);
 
 /** Idle AddButton label from pricing (brief §7.2). */
 export function idleLabelFor(agent: Pick<AgentSummary, "pricing" | "waitlist">): string {
@@ -37,6 +46,8 @@ export function AgentRow({
   showHairline?: boolean;
   className?: string;
 }) {
+  const [installOpen, setInstallOpen] = React.useState(false);
+  const { toast } = useToast();
   return (
     <div className={cn("group relative", className)}>
       <div className="row-min-h flex items-center gap-4 py-2">
@@ -65,6 +76,11 @@ export function AgentRow({
             idleLabel={idleLabelFor(agent)}
             reserveLabel="Join Waitlist"
             microLabel={agent.includedWithPlus ? "Included with Plus" : undefined}
+            onAdd={() =>
+              agent.waitlist
+                ? toast("Added to the waitlist. We'll email you when it opens.")
+                : setInstallOpen(true)
+            }
           />
         </div>
       </div>
@@ -75,6 +91,9 @@ export function AgentRow({
       />
       {showHairline ? (
         <div aria-hidden className="ml-20 border-b border-line" />
+      ) : null}
+      {installOpen ? (
+        <InstallSheetForSlug slug={agent.slug} open={installOpen} onClose={() => setInstallOpen(false)} />
       ) : null}
     </div>
   );

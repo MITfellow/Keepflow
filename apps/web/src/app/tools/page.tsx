@@ -6,7 +6,12 @@ import { PageHeader } from "@/components/shell/AppShell";
 import { SegmentedControl } from "@/components/ui/Controls";
 import { Skeleton } from "@/components/ui/Progress";
 import { ToolRow, toolTypeLabel } from "@/components/domain/ToolRow";
-import { ConnectSheet } from "@/components/domain/ConnectSheet";
+import dynamic from "next/dynamic";
+
+const ConnectSheet = dynamic(
+  () => import("@/components/domain/ConnectSheet").then((m) => m.ConnectSheet),
+  { ssr: false },
+);
 import { useTools } from "@/lib/api/hooks";
 import { api } from "@/lib/api/client";
 import type { Tool, ToolType } from "@/lib/api/contract";

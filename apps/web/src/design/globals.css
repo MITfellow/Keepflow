@@ -168,6 +168,12 @@ html.reduce-motion *::after {
 .sheet-mobile {
   max-height: 92dvh;
 }
+.sheet-detent {
+  height: 92dvh;
+}
+.sheet-desktop {
+  max-height: calc(100dvh - 32px);
+}
 .sheet-handle {
   width: 36px;
   height: 5px;

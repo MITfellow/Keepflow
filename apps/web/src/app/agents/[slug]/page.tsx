@@ -26,7 +26,6 @@ import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { AddButton } from "@/components/ui/AddButton";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Progress";
-import { Sheet } from "@/components/ui/Sheet";
 import { StateBlock, useToast } from "@/components/ui/Feedback";
 import { SectionHeader } from "@/components/patterns/SectionHeader";
 import { Shelf } from "@/components/patterns/Shelf";
@@ -34,10 +33,23 @@ import { HBars, LineChart } from "@/components/patterns/Charts";
 import { AgentRow, idleLabelFor } from "@/components/domain/AgentRow";
 import { RowShelf } from "@/components/domain/RowShelf";
 import { AgentPreview } from "@/components/domain/AgentPreview";
-import { PreviewViewer } from "@/components/domain/PreviewViewer";
 import { TryIt } from "@/components/domain/TryIt";
-import { InstallSheet } from "@/components/domain/InstallSheet";
 import { PermissionGroups } from "@/components/domain/Permissions";
+import dynamic from "next/dynamic";
+
+// Heavy overlays load on demand (initial-JS budget, brief §13).
+const InstallSheet = dynamic(
+  () => import("@/components/domain/InstallSheet").then((m) => m.InstallSheet),
+  { ssr: false },
+);
+const PreviewViewer = dynamic(
+  () => import("@/components/domain/PreviewViewer").then((m) => m.PreviewViewer),
+  { ssr: false },
+);
+const Sheet = dynamic(
+  () => import("@/components/ui/Sheet").then((m) => m.Sheet),
+  { ssr: false },
+);
 import { RatingSummary, ReviewCard } from "@/components/domain/Reviews";
 import { StatsStrip, TrustBadge, AutonomyMeter, autonomyLabel, type StatCell } from "@/components/domain/Trust";
 import { RunTimeline } from "@/components/domain/RunTimeline";

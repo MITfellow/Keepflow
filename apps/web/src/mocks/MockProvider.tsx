@@ -37,10 +37,11 @@ export function MockProvider({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     if (!ready) return;
-    // Minimum splash display 900ms so the logo beat reads as intentional,
-    // never a sub-perceptual flash (brief §12 anti-flicker spirit).
+    // Minimum splash display 450ms so the logo beat reads as intentional,
+    // never a sub-perceptual flash (brief §12 anti-flicker spirit) —
+    // kept short so it does not dominate LCP.
     const elapsed = Date.now() - mountedAt.current;
-    const wait = Math.max(0, 900 - elapsed);
+    const wait = Math.max(0, 450 - elapsed);
     const t1 = setTimeout(() => setLeaving(true), wait);
     const t2 = setTimeout(() => setGone(true), wait + 260);
     return () => {

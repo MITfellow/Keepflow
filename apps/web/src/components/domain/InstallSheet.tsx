@@ -11,7 +11,7 @@ import { ProgressRing } from "@/components/ui/Progress";
 import { Radio } from "@/components/ui/Controls";
 import { PermissionGroups } from "./Permissions";
 import { api } from "@/lib/api/client";
-import { useMe, useTools } from "@/lib/api/hooks";
+import { useAgent, useMe, useTools } from "@/lib/api/hooks";
 import { useInstallStore } from "@/lib/install-state";
 import { summarizePermissions } from "@/lib/permission-summary";
 import { formatMoney } from "@/lib/format";
@@ -19,10 +19,30 @@ import { useToast } from "@/components/ui/Feedback";
 import { cn } from "@/lib/cn";
 
 /**
- * Add / Hire flow (brief §9.8): one sheet, quiet step indicator,
- * horizontal slide between steps. Steps skipped when not needed.
- * Drives the shared install-state store so every AddButton syncs.
+ * Slug-based entry: fetches the detail record, then renders the flow.
+ * Lets any AddButton (rows, cards, shelves) open the same sheet
+ * without threading full detail objects through list payloads.
  */
+export function InstallSheetForSlug({
+  slug,
+  open,
+  onClose,
+}: {
+  slug: string;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const fetched = useAgent(open ? slug : "");
+  if (!fetched.data) {
+    return (
+      <Sheet open={open} onOpenChange={(o) => !o && onClose()} title="Add agent">
+        <p role="status" className="type-subhead text-ink-2">Loading…</p>
+      </Sheet>
+    );
+  }
+  return <InstallSheet agent={fetched.data} open={open} onClose={onClose} />;
+}
+
 
 type Step = "review" | "connect" | "payment" | "setup" | "done";
 

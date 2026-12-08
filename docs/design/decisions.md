@@ -93,6 +93,14 @@ record it; never silently deviate). Date: 2026-12-08.
   626 KB) when an image pipeline lands; splash timing is one fade (200ms),
   no looping animation.
 
+## D-F11 — Vaul snap detents dropped (footer reachability)
+
+- **Decision (2026-12-08):** mobile Sheet uses vaul single-detent at
+  92dvh without snapPoints. The 50% snap detent (brief §7.12) left the
+  footer actions below the fold in the mobile E2E journey; single-detent
+  keeps the primary action reachable while drag-to-dismiss still works.
+- Revisit when a long-form sheet genuinely needs the half state.
+
 ## Environment limits (brief §16.2 — stated plainly)
 
 - **Cannot test:** physical iOS devices, real screen readers (VoiceOver/JAWS/NVDA) —

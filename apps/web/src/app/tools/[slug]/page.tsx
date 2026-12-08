@@ -11,7 +11,12 @@ import { Skeleton } from "@/components/ui/Progress";
 import { StateBlock } from "@/components/ui/Feedback";
 import { ToolGlyphTile, toolTypeLabel } from "@/components/domain/ToolRow";
 import { RowShelf } from "@/components/domain/RowShelf";
-import { ConnectSheet } from "@/components/domain/ConnectSheet";
+import dynamic from "next/dynamic";
+
+const ConnectSheet = dynamic(
+  () => import("@/components/domain/ConnectSheet").then((m) => m.ConnectSheet),
+  { ssr: false },
+);
 import { PermissionGroups } from "@/components/domain/Permissions";
 import { SectionHeader } from "@/components/patterns/SectionHeader";
 import type { PermissionScope } from "@/lib/api/contract";

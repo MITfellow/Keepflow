@@ -19,9 +19,22 @@ import { cn } from "@/lib/cn";
 import { APP_NAME } from "@/lib/config";
 import { SearchField } from "@/components/ui/FormFields";
 import { AppLogo } from "@/components/ui/AppLogo";
-import { CompareTray } from "@/components/domain/CompareTray";
-import { Sheet } from "@/components/ui/Sheet";
-import { WorkspaceHub } from "@/components/domain/WorkspaceHub";
+import dynamic from "next/dynamic";
+
+// Shell extras load on demand so Radix Dialog + hub code stay out of
+// every route's initial JavaScript budget.
+const CompareTray = dynamic(
+  () => import("@/components/domain/CompareTray").then((m) => m.CompareTray),
+  { ssr: false },
+);
+const Sheet = dynamic(
+  () => import("@/components/ui/Sheet").then((m) => m.Sheet),
+  { ssr: false },
+);
+const WorkspaceHub = dynamic(
+  () => import("@/components/domain/WorkspaceHub").then((m) => m.WorkspaceHub),
+  { ssr: false },
+);
 import { Tooltip } from "@/components/ui/Feedback";
 
 interface NavItem {
@@ -317,14 +330,14 @@ export function PageHeader({
               <button
                 type="button"
                 onClick={() => setWsOpen(true)}
-                aria-label="Open workspace"
+                aria-label="Open workspace (AK)"
                 className="rounded-full focus-visible:outline-2 focus-visible:outline-accent md:hidden"
               >
                 <ProfileAvatar size={36} />
               </button>
               <Link
                 href="/workspace"
-                aria-label="Workspace"
+                aria-label="Workspace (AK)"
                 className="hidden rounded-full focus-visible:outline-2 focus-visible:outline-accent md:block"
               >
                 <ProfileAvatar size={36} />

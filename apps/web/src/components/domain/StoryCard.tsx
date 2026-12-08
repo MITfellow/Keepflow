@@ -44,9 +44,9 @@ export function StoryCard({
             className="absolute inset-0 opacity-25"
           />
           <div className="relative">
-            <p className="type-caption eyebrow-caps opacity-80">{story.label}</p>
+            <p className="type-caption eyebrow-caps">{story.label}</p>
             <h2 className="type-display mt-2 max-w-2xl">{story.title}</h2>
-            <p className="type-subhead mt-2 max-w-xl opacity-90">{story.subtitle}</p>
+            <p className="type-subhead mt-2 max-w-xl">{story.subtitle}</p>
           </div>
         </motion.div>
       </Link>

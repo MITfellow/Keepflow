@@ -8,7 +8,12 @@ import { useStory, useStories } from "@/lib/api/hooks";
 import { useAgent } from "@/lib/api/hooks";
 import { AgentArt, useStoryTone } from "@/components/domain/AgentArt";
 import { AgentRow } from "@/components/domain/AgentRow";
-import { StoryCard } from "@/components/domain/StoryCard";
+import dynamic from "next/dynamic";
+
+const StoryCard = dynamic(
+  () => import("@/components/domain/StoryCard").then((m) => m.StoryCard),
+  { ssr: false },
+);
 import { SectionHeader } from "@/components/patterns/SectionHeader";
 import { Shelf } from "@/components/patterns/Shelf";
 import { Skeleton } from "@/components/ui/Progress";
@@ -96,10 +101,10 @@ export default function StoryPage() {
           className="mt-6 rounded-xl p-6 md:p-8"
           style={{ background: tone.bg, color: tone.glyph }}
         >
-          <p className="type-caption eyebrow-caps opacity-80">{s.label}</p>
+          <p className="type-caption eyebrow-caps">{s.label}</p>
           <h1 className="type-title-1 mt-2">{s.title}</h1>
-          <p className="type-subhead mt-2 opacity-90">{s.subtitle}</p>
-          <p className="type-footnote mt-3 opacity-75">
+          <p className="type-subhead mt-2">{s.subtitle}</p>
+          <p className="type-footnote mt-3">
             {formatExactDate(s.publishedAt)}
           </p>
         </div>

@@ -6,13 +6,22 @@ import { PageHeader } from "@/components/shell/AppShell";
 import { SectionHeader } from "@/components/patterns/SectionHeader";
 import { Shelf } from "@/components/patterns/Shelf";
 import { AgentCard } from "@/components/domain/AgentCard";
-import { StoryCard } from "@/components/domain/StoryCard";
 import { RowShelf } from "@/components/domain/RowShelf";
 import { AgentRow } from "@/components/domain/AgentRow";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Progress";
 import { StateBlock } from "@/components/ui/Feedback";
 import { useAgents, useStories } from "@/lib/api/hooks";
+import dynamic from "next/dynamic";
+
+// Framer-motion story expansion loads after first paint (JS budget).
+const StoryCard = dynamic(
+  () => import("@/components/domain/StoryCard").then((m) => m.StoryCard),
+  {
+    ssr: false,
+    loading: () => <div aria-hidden className="story-hero-h animate-pulse rounded-xl bg-surface-2 motion-reduce:animate-none" />,
+  },
+);
 
 function HeroSkeleton() {
   return <div aria-hidden className="story-hero-h animate-pulse rounded-xl bg-surface-2 motion-reduce:animate-none" />;
