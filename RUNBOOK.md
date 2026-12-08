@@ -20,7 +20,7 @@ powershell -File scripts/up.ps1
 pnpm dev
 
 # verification (same sequence CI will run)
-pnpm ci          # lint + format + typecheck + unit + contract + integration
+pnpm ci          # lint + format + typecheck → unit + contract → integration → e2e (chromium) → coverage gate
 pnpm test        # unit + contract
 pnpm test:integration   # requires WSL services (scripts/test-services.ps1 verify)
 pnpm test:e2e    # Playwright against a freshly started full stack
@@ -68,5 +68,5 @@ All actions write audit events as actor `admin-cli`. No network listener by defa
 
 ## 6. Emergency stops (planned)
 
-- Kill switch (product feature, R-081): workspace setting stops all runs ≤5s — lands M5/M7.
+- Kill switch (product feature, R-081): workspace setting stops all runs ≤5s — lands M5.
 - Process stops: api/web/worker are foreground `pnpm dev` processes; Ctrl+C each. Sandbox processes are owned by `sandbox-agent` (M7) with a documented `sandbox-agent stop-all`.

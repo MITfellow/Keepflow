@@ -15,7 +15,7 @@ The brief supplies a default stack "override with an ADR". Constraints on this m
    - Next.js SSR for catalog/story discovery pages (deep-linkable, fast first paint, SEO-shaped content), React islands for sheets/console.
    - Fastify over NestJS: small, fast, first-class Zod integration via `fastify-type-provider-zod` → OpenAPI generated from the same schemas (single source of truth).
    - Drizzle over Prisma: SQL-first (RLS, pgvector, partial indexes stay visible), no engine binary downloads (disk), migrations as plain SQL we control.
-   - **pg-boss** (Postgres-backed durable jobs) over BullMQ/Temporal: BullMQ requires Redis (extra service, no Docker), Temporal requires a server + heavy ops. pg-boss gives at-least-once + transactional outbox **inside the database we already run** — zero new infra.
+   - **pg-boss** (Postgres-backed durable jobs) over BullMQ/Temporal: BullMQ requires Redis (extra service, no Docker), Temporal requires a server + heavy ops. pg-boss gives at-least-once + transactional outbox **inside the database we already run** — zero new infra (pg-boss's transactional-outbox behavior: **to verify at M0**).
 2. NestJS + Prisma + BullMQ — more framework magic, larger install, Prisma engines, needs Redis. Rejected on disk + simplicity.
 3. Vite SPA + Fastify — lighter, but no SSR for discovery/story pages; richer deep-link/sharing story with SSR. Rejected.
 4. Temporal — best durability semantics, but a server process we cannot justify without Docker. Rejected for now; revisit if job complexity outgrows pg-boss (recorded trigger: >3 workflow types with long-running human wait states beyond approvals).

@@ -14,7 +14,7 @@ The brief requires "the strongest isolation available in the environment": gViso
 1. **Chosen: sandboxed processes inside WSL2** — agent code runs as a dedicated non-root user in the distro with: cgroups v2 limits (CPU, memory, pids, wall-clock), `no_new_privs`, read-only mounts for platform code, writable scratch dir per run (quota-limited), **network namespace with no external interface** — the only connectivity is a veth to the in-distro **egress policy proxy**, no ambient credentials/env, umask-locked output. The platform (api/worker) runs on Windows; the `sandbox-agent` daemon inside WSL owns spawn/limit/kill over an authenticated localhost channel.
 2. Docker containers (brief's fallback) — rejected: no Docker (user decision).
 3. Windows Job Objects + restricted token — weaker: no network namespace granularity, Windows-native agent code would be a different target than production Linux.
-4. gVisor/Firecracker — unavailable on this host (documented honestly; not pretended).
+4. gVisor/Firecracker — unavailable on this host (documented honestly; not pretended; availability **to verify at M0**).
 
 ## Decision
 

@@ -59,7 +59,7 @@ erDiagram
     package_scans { uuid id uuid version_id jsonb findings enum status "passed|blocked" timestamptz scanned_at }
     categories { text id "unique" text label }
     agent_tools { uuid id uuid agent_id text tool_id enum requirement "required|optional" }
-    teams { uuid id text slug text name text workflow_summary }
+    teams { uuid id text slug text name text workflow_summary bigint budget_minor jsonb limits }
     team_members { uuid id uuid team_id uuid agent_id int position jsonb handoff_type "acyclic enforced" }
     tools { uuid id text slug text name enum type "integration|skill|connector|browser|runtime|knowledge" jsonb oauth_config_ref }
     editorial_stories { uuid id enum kind text slug text title text front_matter_md text body_md enum state timestamptz published_at }
@@ -94,7 +94,7 @@ erDiagram
     approvals { uuid id uuid run_id uuid step_id jsonb request enum decision "pending|approved|edited|denied|expired" jsonb granted_delta timestamptz expires_at timestamptz decided_at }
     checkpoints { uuid id uuid run_id int seq jsonb state "versioned" timestamptz at }
     usage_events { uuid id uuid run_id enum meter "model_tokens|tool_call|sandbox_seconds" bigint units bigint cost_minor }
-    schedules { uuid id uuid workspace_id uuid agent_id text cron expr text tz enum state timestamptz next_run_at enum missed_policy }
+    schedules { uuid id uuid workspace_id uuid agent_id enum kind "once|cron|trigger" text cron_expr timestamptz once_at text trigger_event text tz enum state timestamptz next_run_at enum missed_policy }
 ```
 
 **Invariants**
@@ -114,6 +114,7 @@ erDiagram
     plans ||--o{ subscriptions : ""
     subscriptions ||--o{ invoices : ""
     ledger_transactions ||--o{ payment_events : "reconciliation"
+    workspaces ||--o{ payment_methods : "saved methods (provider refs only)" }
     agents ||--o{ reviews : "unique(ws,agent)"
     reviews ||--o{ review_votes : "unique(ws,review)"
     workspaces ||--o{ audit_events : "hash chain"
@@ -127,6 +128,7 @@ erDiagram
     plans { text id "free|pay_per_run|pro|team|plus" jsonb entitlements bigint price_minor }
     subscriptions { uuid id uuid workspace_id text plan_id enum state timestamptz renews_at timestamptz cancelled_at }
     invoices { uuid id uuid workspace_id uuid subscription_id bigint total_minor text currency enum state jsonb lines }
+    payment_methods { uuid id uuid workspace_id text provider text brand text last4 int exp_month int exp_year bool is_default }
     reviews { uuid id uuid workspace_id uuid agent_id int stars text title text body text[] tags bool verified_run timestamptz edited_at "unique(ws,agent)" }
     review_votes { uuid id uuid review_id uuid workspace_id bool helpful "unique" }
     audit_events { uuid id uuid workspace_id text actor text action text target jsonb input_summary text result text prev_hash text hash timestamptz at }
@@ -140,7 +142,7 @@ erDiagram
 **Invariants**
 - Ledger: every `ledger_transactions` row's entries sum to zero (deferred constraint + check + property tests, R-127); entries never UPDATE/DELETE (trigger); corrections are new `kind=adjust` transactions (R-139).
 - `idempotency_key` unique across billing mutations (R-129).
-- `audit_events` hash chain: `hash = sha256(prev_hash || canonical(event))` (R-013); app role has INSERT+SELECT only.
+- `audit_events` hash chain: `hash = sha256(prev_hash || canonical(event))` (R-013); app role has INSERT+SELECT only. `workspace_id` is nullable for platform-scope events (actor `admin-cli`); **one global chain** orders all events. Reports are **platform-scoped** (reporter + agent, operator visibility only) — not workspace rows.
 - `reviews` one per (workspace, agent); `verified_run` computed by lookup, never client-set (R-147, R-148).
 - `notifications_outbox.dedupe_key` gives at-least-once delivery with dedupe (R-179).
 

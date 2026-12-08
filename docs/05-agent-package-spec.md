@@ -27,7 +27,7 @@ All fields validated strictly; unknown fields rejected (forward-compat via `mani
 | Group | Fields |
 |---|---|
 | `manifestVersion` | `1` |
-| **Identity** | `id` (reverse-DNS, `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`), `name`, `tagline` (≤120), `description` (markdown, ≤20k), `version` (semver), `publisher` (id + display name), `categories[]` (controlled taxonomy), `languages[]` (BCP-47), `contentRating` (`everyone\|teen\|mature`), `urls` { support, privacy, terms, status, source } (https only, no credentials), `changelog` |
+| **Identity** | `id` (reverse-DNS, `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`), `name`, `tagline` (≤120), `description` (markdown, ≤20k), `version` (semver), `publisher` (id + display name), `categories[]` (controlled taxonomy), `languages[]` (BCP-47), `contentRating` (`everyone\|teen\|mature`), `urls` { support, privacy, terms, status, source } (https only, no credentials), `changelog`, `regionAvailability` (ISO 3166-1 alpha-2[]; `["worldwide"]` = all regions; R-034), `media` { `screenshots[]` ≤6 asset-relative paths, `video?` } (original artwork only; R-048/R-052) |
 | **Runtime** | `kind` (`declarative\|code`; `remote` reserved, ADR-0006), `entrypoint` (path/command), `resourceLimits` { cpuMillis, memoryMiB, pids, wallSeconds, maxSteps }, `platforms[]` (`linux-x64` etc.) |
 | **Model needs** | `capabilityTier` (`fast-small\|balanced\|deep-reasoning`) — never a brand (R-036) |
 | **Tools** | `tools[]` { `id`, `requirement` (`required\|optional`), `scopes[]` } — ids must exist in the platform tool registry or be declared tool-server refs |
@@ -47,7 +47,7 @@ All fields validated strictly; unknown fields rejected (forward-compat via `mani
 
 ## 3. Runtime kinds
 
-**(a) Declarative agents** — `instructions` (system/task text) + a tool graph (nodes = steps with tool/model/branch, typed edges). Executed by the platform runtime **inside the worker's sandbox executor**; no package-supplied code ever runs. The graph is data: validated, size-bounded (≤100 nodes), acyclic unless explicit bounded loop constructs with iteration caps.
+**(a) Declarative agents** — `instructions` (system/task text) + a tool graph (nodes = steps with tool/model/branch, typed edges). Executed by the platform's declarative interpreter **inside the sandbox** (a sandbox process spawned by the worker — never in the API/worker process itself, matching 02 §3); no package-supplied code ever runs. The graph is data: validated, size-bounded (≤100 nodes), acyclic unless explicit bounded loop constructs with iteration caps.
 
 **(b) Code agents** — arbitrary code executed **only** in the WSL2 sandbox (ADR-0004), speaking the Agent Runtime Protocol (ARP) below. The process receives no provider keys, no DB credentials, no ambient tokens; its only capabilities are the protocol and the policy-mediated gateway.
 
@@ -103,7 +103,7 @@ States: `queued → starting → running ⇄ waiting_approval → completed | fa
 | any non-terminal | `stopped`/`failed` | worker crash without viable checkpoint → clean fail + hold release (R-092) |
 | terminal | — | immutable; all transitions idempotent (re-delivery is a no-op) and audited |
 
-`expired` is reserved for queued/approval timeouts. Property tests enumerate the full transition table; anything not listed is rejected (R-091).
+`expired` applies to queued runs (queue TTL). Approval expiry follows the workspace policy (default deny → `failed`, R-083). Property tests enumerate the full transition table; anything not listed is rejected (R-091).
 
 ## 6. Teams (package-adjacent)
 

@@ -22,7 +22,7 @@ Package spec frozen (`05`), validator + scanner + signer, malicious corpus (≥2
 ## M3 — Storefront discovery
 
 Discover (editorial from DB), Agents tab (hero, sections, use-case browse, chips), Teams tab (static from data), Tools tab (static), charts (from stored data), agent detail static parts (header, stats with sample-size rules, permissions from manifest+scan, versions, publisher), component gallery (`/gallery`), design-system build-out (light/dark, squircle art), responsive 320–1920.
-**Exit:** discovery + detail journeys, axe + keyboard + visual baselines pass, web budgets measured and within limits, EN strings complete (HI partial allowed until M12 gate? — **no**: R-193 requires EN+HI complete at each milestone's exit for shipped strings; HI tracks with each milestone).
+**Exit:** discovery + detail journeys, axe + keyboard + visual baselines pass, web budgets measured and within limits, EN+HI complete for strings shipped by this milestone (R-193 progressive completeness; HI tracks with each milestone).
 
 ## M4 — Search
 
@@ -36,7 +36,7 @@ Permission/policy engine (pure), grants CRUD, precedence, frozen-grant re-approv
 
 ## M6 — Tool gateway and vault
 
-OAuth connections (stand-in provider), vault envelope encryption + rotation, egress proxy (SSRF suite), MCP-compatible tool servers, Connect/Manage UI, 12 first-party tools registered (generic names/icons).
+OAuth connections (stand-in provider), vault envelope encryption + rotation, egress proxy (SSRF suite), MCP-compatible tool servers, Connect/Manage UI, 12 first-party tools registered (generic names/icons; remaining tool types' connection flows land in M9).
 **Exit:** SSRF/egress/redaction suites pass; connect→manage→revoke e2e green; vault dump test shows no plaintext.
 
 ## M7 — Model gateway and runtime
@@ -66,7 +66,7 @@ DAG runtime (cycle/fan-out/budget impossible by construction), team pages + inte
 
 ## M12 — Workspace completeness and privacy
 
-Audit log UI + export, members, data export/deletion, notifications (outbox, preferences), kill switch UI, settings (theme/language/approval/auto-update/reduced-motion), **Hindi localization complete**, offline behavior, command palette, wishlist/compare polish, content-rating gate, warning banners.
+Audit log UI + export, members, data export/deletion, notifications (outbox, preferences), settings (theme/language/approval/auto-update/reduced-motion), **Hindi localization complete for the whole app** (final confirmation; per-milestone completeness is R-193), offline behavior, command palette, wishlist/compare polish, content-rating gate, warning banners.
 **Exit:** privacy + localization suites pass; EN/HI completeness check green; offline e2e green.
 
 ## M13 — Hardening

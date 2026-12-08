@@ -31,16 +31,18 @@ Milestones mark when each group lands with its contract tests. The OpenAPI file 
 |---|---|---|
 | Meta/health | `GET /healthz`, `GET /readyz`, `GET /v1/meta` (honest provider/config state: which integrations are configured) | M0 |
 | Auth | `POST /v1/auth/signup`, `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/auth/session`, `POST /v1/auth/passkeys/begin`, `POST /v1/auth/passkeys/finish`, `POST /v1/auth/totp/setup`, `POST /v1/auth/totp/verify`, `POST /v1/auth/recovery/request`, `POST /v1/auth/recovery/reset`, `GET /v1/auth/sessions`, `DELETE /v1/auth/sessions/:id` | M1 |
-| Workspaces | `GET/POST /v1/workspaces`, `GET/PATCH /v1/workspaces/:id`, `GET/POST /v1/workspaces/:id/members`, `PATCH/DELETE /v1/workspaces/:id/members/:userId`, invites: `POST/DELETE .../invites`, `GET/PATCH /v1/workspaces/:id/settings`, `POST /v1/workspaces/:id/kill-switch`, API tokens: `GET/POST /v1/workspaces/:id/tokens`, `DELETE .../tokens/:id` | M1 |
+| Workspaces | `GET/POST /v1/workspaces`, `GET/PATCH /v1/workspaces/:id`, `GET/POST /v1/workspaces/:id/members`, `PATCH/DELETE /v1/workspaces/:id/members/:userId`, invites: `GET/POST .../invites`, `DELETE .../invites/:inviteId`, `GET/PATCH /v1/workspaces/:id/settings`, API tokens: `GET/POST /v1/workspaces/:id/tokens`, `DELETE .../tokens/:id` | M1 |
 | Catalog | `GET /v1/agents` (filters: category, capability, pricing, verified, autonomy, sort, cursor), `GET /v1/agents/:slug`, `GET /v1/agents/:slug/versions`, `GET /v1/agents/:slug/permissions`, `GET /v1/publishers/:id`, `GET /v1/categories`, `GET /v1/tools`, `GET /v1/tools/:slug`, `GET /v1/teams`, `GET /v1/teams/:slug`, `GET /v1/editorial`, `GET /v1/editorial/:slug`, `GET /v1/charts/:kind`, `GET /v1/agents/compare?ids=` | M2–M3 |
 | Search | `GET /v1/search` (q, type, filters, sort, cursor), `GET /v1/search/autocomplete` | M4 |
 | Installations | `GET /v1/installations`, `GET /v1/agents/:slug/installation-draft`, `POST /v1/installations`, `PATCH /v1/installations/:id` (configure), `POST /v1/installations/:id/pause|resume`, `DELETE /v1/installations/:id`, `GET /v1/updates`, `POST /v1/updates/apply` | M9 (add) / M5 (read) |
-| Grants | `GET /v1/agents/:slug/grants`, `PUT /v1/agents/:slug/grants` (re-approval flows), `GET /v1/agents/:slug/permission-review` | M5 |
-| Runs | `POST /v1/runs`, `GET /v1/runs` (state, agent, date filters), `GET /v1/runs/:id`, `GET /v1/runs/:id/events` (SSE), `POST /v1/runs/:id/stop`, `POST /v1/runs/:id/rerun`, `GET /v1/runs/:id/export?format=md|pdf`, `POST /v1/agents/:slug/trials` | M7 |
+| Grants | `GET /v1/agents/:slug/grants`, `PUT /v1/agents/:slug/grants` (re-approval flows), `GET /v1/agents/:slug/permission-review`, `POST /v1/workspaces/:id/kill-switch` | M5 |
+| Runs | `POST /v1/runs`, `GET /v1/runs` (state, agent, date filters), `GET /v1/runs/:id`, `GET /v1/runs/:id/events` (SSE), `POST /v1/runs/:id/stop`, `POST /v1/runs/:id/rerun`, `GET /v1/runs/:id/export?format=md|pdf` | M7 |
+| Trials | `POST /v1/agents/:slug/trials` (dry-run recorder; trial limits per manifest) | M9 |
+| Audit | `GET /v1/audit?workspaceId=` (actor/action/date filters, `format=json|csv` export; CLI `audit verify` mirrors it) | M1 |
 | Approvals | `GET /v1/approvals` (pending), `POST /v1/approvals/:id/decide` (decision: approve/edit/deny) | M5 |
 | Schedules | `GET/POST /v1/schedules`, `PATCH/DELETE /v1/schedules/:id` | M9 |
 | Reviews | `GET /v1/agents/:slug/reviews` (sort), `POST /v1/agents/:slug/reviews`, `PATCH/DELETE /v1/reviews/:id`, `POST /v1/reviews/:id/votes`, `POST /v1/agents/:slug/reports` | M10 |
-| Billing | `GET /v1/billing/credits`, `GET /v1/billing/ledger`, `GET /v1/billing/invoices`, `GET /v1/plans`, `GET/POST /v1/billing/subscriptions`, `DELETE /v1/billing/subscriptions/:id`, `POST /v1/billing/topup`, `POST /v1/redeem`, `POST /v1/webhooks/payments/:provider` (public, signature-verified) | M8 |
+| Billing | `GET /v1/billing/credits`, `GET /v1/billing/ledger`, `GET /v1/billing/invoices`, `GET /v1/plans`, `GET/POST /v1/billing/subscriptions`, `DELETE /v1/billing/subscriptions/:id`, `POST /v1/billing/topup`, `GET /v1/billing/payment-methods`, `DELETE /v1/billing/payment-methods/:id`, `POST /v1/redeem`, `POST /v1/webhooks/payments/:provider` (public, signature-verified) | M8 |
 | Connections | `GET /v1/tools/:slug/connect` (returns authorize URL + state), `GET /v1/tools/callback` (OAuth redirect), `GET /v1/connections`, `DELETE /v1/connections/:id` | M6 |
 | Notifications | `GET /v1/notifications`, `POST /v1/notifications/read`, `GET/PATCH /v1/notification-preferences` | M12 |
 | Privacy | `POST /v1/me/export`, `POST /v1/me/delete` (confirmation token), `DELETE /v1/me/run-history` | M12 |
@@ -51,7 +53,7 @@ Admin operations (CLI, not HTTP): `catalog import|rescan|suspend|unsuspend|taked
 ## 3. Auth endpoint specifics
 
 - `signup`: `{ email, password }` → creates user + personal workspace; generic responses to limit enumeration (timing-safe compare; identical error for unknown email vs wrong password on login).
-- `login`: password → session (rotate on success); returns `{ twoFactorRequired: true, challengeId }` when TOTP enrolled — second call `POST /v1/auth/login` with `challengeId + code`.
+- `login`: password → session (rotate on success); when TOTP enrolled returns `{ status: "two_factor_required", challengeId }` (OpenAPI `LoginResponse`) — second call `POST /v1/auth/login` with `challengeId + code`.
 - Passkeys: `begin` returns WebAuthn challenge bound to origin, single-use, 2-min TTL; `finish` verifies attestation/assertion, stores credential.
 - Recovery: `request` always returns 202 (no enumeration); when SMTP unconfigured → response includes `"emailConfigured": false` and the UI shows the honest state (R-005).
 - All auth endpoints rate-limited per IP + per account (R-007) with generic 429/401 shapes.

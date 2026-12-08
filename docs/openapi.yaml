@@ -227,7 +227,7 @@ paths:
   /v1/auth/recovery/request:
     post:
       tags: [auth]
-    summary: Request account recovery (always 202; emailConfigured=false is honest, not fake)
+      summary: Request account recovery (always 202; emailConfigured=false is honest, not fake)
       security: []
       requestBody:
         required: true
@@ -369,7 +369,51 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/Member" } }
     post:
       tags: [workspaces]
-      summary: Invite a member (owner/admin)
+      summary: Add an existing user to the workspace directly (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, role]
+              properties:
+                userId: { type: string }
+                role: { $ref: "#/components/schemas/WorkspaceRole" }
+      responses:
+        "201":
+          description: Member added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workspaces/{id}/invites:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [workspaces]
+      summary: Pending invitations
+      responses:
+        "200":
+          description: Invitation list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [inviteId, email, role, expiresAt]
+                      properties:
+                        inviteId: { type: string }
+                        email: { type: string, format: email }
+                        role: { $ref: "#/components/schemas/WorkspaceRole" }
+                        expiresAt: { type: string, format: date-time }
+    post:
+      tags: [workspaces]
+      summary: Invite a member by email (expires in 7 days; no enumeration leaks)
       requestBody:
         required: true
         content:
@@ -382,7 +426,7 @@ paths:
                 role: { $ref: "#/components/schemas/WorkspaceRole" }
       responses:
         "201":
-          description: Invitation created (expires in 7 days).
+          description: Invitation created.
           content:
             application/json:
               schema:
@@ -391,6 +435,16 @@ paths:
                 properties:
                   inviteId: { type: string }
                   expiresAt: { type: string, format: date-time }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workspaces/{id}/invites/{inviteId}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: inviteId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [workspaces]
+      summary: Revoke a pending invitation (idempotent)
+      responses:
+        "204": { description: Revoked or already gone. }
         "403": { $ref: "#/components/responses/Forbidden" }
   /v1/workspaces/{id}/members/{userId}:
     parameters:
@@ -521,6 +575,34 @@ paths:
       responses:
         "204": { description: Revoked. }
         "404": { $ref: "#/components/responses/NotFound" }
+  /v1/audit:
+    get:
+      tags: [workspaces]
+      summary: Workspace audit events (append-only, hash-chained)
+      parameters:
+        - { name: workspaceId, in: query, required: true, schema: { type: string } }
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Audit page (or export payload when format=csv).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { type: object } }
+                  nextCursor: { type: string, nullable: true }
+                  hasMore: { type: boolean }
+                  total: { type: integer }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/agents:
     get:
       tags: [catalog]
@@ -532,6 +614,11 @@ paths:
         - { name: pricingModel, in: query, schema: { type: string, enum: [free, per_run, subscription, usage] } }
         - { name: verified, in: query, schema: { type: boolean } }
         - { name: autonomy, in: query, schema: { type: integer, minimum: 1, maximum: 5 } }
+        - { name: minRating, in: query, schema: { type: number, minimum: 0, maximum: 5 } }
+        - { name: integration, in: query, schema: { type: string } }
+        - { name: modelTier, in: query, schema: { type: string, enum: [fast-small, balanced, deep-reasoning] } }
+        - { name: maxCostMinor, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: maxTaskSeconds, in: query, schema: { type: integer, minimum: 0 } }
         - { name: sort, in: query, schema: { type: string, enum: [relevance, rating, success_rate, newest, cheapest] } }
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
@@ -597,7 +684,7 @@ paths:
     parameters: [{ $ref: "#/components/parameters/Slug" }]
     get:
       tags: [reviews]
-      summary: Reviews (sort: most_helpful, most_favorable, most_critical, most_recent)
+      summary: "Reviews (sort: most_helpful, most_favorable, most_critical, most_recent)"
       parameters:
         - { name: sort, in: query, schema: { type: string, enum: [most_helpful, most_favorable, most_critical, most_recent] } }
         - { $ref: "#/components/parameters/Cursor" }
@@ -656,7 +743,7 @@ paths:
     parameters: [{ $ref: "#/components/parameters/Slug" }]
     get:
       tags: [installations]
-      summary: Pre-add draft: exact scopes, risks, required tools, price — server-computed
+      summary: "Pre-add draft: exact scopes, risks, required tools, price — server-computed"
       responses:
         "200":
           description: Draft.
@@ -718,6 +805,19 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Grant" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/agents/{slug}/permission-review:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [installations]
+      summary: Pre-install permission review — exact scopes, risks, required tools, price (server-computed)
+      responses:
+        "200":
+          description: Review.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PermissionReview" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/agents/compare:
     get:
       tags: [catalog]
@@ -955,6 +1055,15 @@ paths:
       parameters:
         - { name: q, in: query, required: true, schema: { type: string, maxLength: 300 } }
         - { name: type, in: query, schema: { type: string, enum: [all, agents, teams, tools, publishers, use_cases] } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: pricingModel, in: query, schema: { type: string, enum: [free, per_run, subscription, usage] } }
+        - { name: minRating, in: query, schema: { type: number, minimum: 0, maximum: 5 } }
+        - { name: verified, in: query, schema: { type: boolean } }
+        - { name: autonomy, in: query, schema: { type: integer, minimum: 1, maximum: 5 } }
+        - { name: integration, in: query, schema: { type: string, description: Tool slug the agent integrates with } }
+        - { name: modelTier, in: query, schema: { type: string, enum: [fast-small, balanced, deep-reasoning] } }
+        - { name: maxCostMinor, in: query, schema: { type: integer, minimum: 0, description: Cost-per-task ceiling in minor units } }
+        - { name: maxTaskSeconds, in: query, schema: { type: integer, minimum: 0, description: Speed filter — typical task duration ceiling } }
         - { name: sort, in: query, schema: { type: string, enum: [relevance, rating, success_rate, newest, cheapest] } }
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
@@ -1014,6 +1123,7 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "409": { $ref: "#/components/responses/Conflict" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/installations/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     patch:
@@ -1144,6 +1254,7 @@ paths:
             Idempotency-Replayed: { schema: { type: boolean } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /v1/runs/{id}:
@@ -1468,6 +1579,41 @@ paths:
                   sessionUrl: { type: string, format: uri }
                   message: { type: string, description: Present when not_configured — shown verbatim in UI }
         "409": { $ref: "#/components/responses/Conflict" }
+  /v1/billing/payment-methods:
+    get:
+      tags: [billing]
+      summary: Saved payment methods (provider references only — never raw card data)
+      responses:
+        "200":
+          description: Payment methods.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, provider, brand, last4, isDefault]
+                      properties:
+                        id: { type: string }
+                        provider: { type: string, description: Payment provider name }
+                        brand: { type: string, description: Card brand from provider (e.g. visa) }
+                        last4: { type: string, pattern: "^\\d{4}$" }
+                        expMonth: { type: integer, minimum: 1, maximum: 12 }
+                        expYear: { type: integer }
+                        isDefault: { type: boolean }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/billing/payment-methods/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      tags: [billing]
+      summary: Remove a saved payment method (idempotent)
+      responses:
+        "204": { description: Removed or already gone. }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/redeem:
     post:
       tags: [billing]
@@ -1666,7 +1812,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
-      description: Authenticated but not allowed (also used for cross-tenant ids — no existence leak).
+      description: Authenticated but not allowed (role/scope denial; cross-tenant ids return 404 — no existence leak).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1766,6 +1912,7 @@ components:
         reducedMotion: { type: boolean }
         autoUpdate: { type: boolean }
         killSwitchEnabled: { type: boolean, description: Write via /kill-switch endpoint }
+        countryRegion: { type: string, pattern: "^[A-Z]{2}$", description: ISO 3166-1 alpha-2 billing country (R-173) }
     Member:
       type: object
       required: [userId, email, role, joinedAt]
@@ -1800,6 +1947,8 @@ components:
         amountMinor: { type: integer, minimum: 0, nullable: true }
         currency: { type: string, pattern: "^[A-Z]{3}$", nullable: true }
         displayText: { type: string, description: Derived server-side from amountMinor }
+        trialRunCount: { type: integer, minimum: 0, maximum: 10, description: Manifest pricing group }
+        maxCostPerRunMinor: { type: integer, nullable: true, description: Manifest pricing group }
     Publisher:
       type: object
       required: [id, name, verified]
@@ -1854,7 +2003,7 @@ components:
     Manifest:
       type: object
       description: Validated public manifest — full field rules in docs/05-agent-package-spec.md §2.
-      required: [manifestVersion, id, name, version, runtime, capabilityTier, permissions, pricing, autonomyLevel, dataHandling]
+      required: [manifestVersion, id, name, version, publisher, runtime, capabilityTier, permissions, pricing, autonomyLevel, dataHandling]
       properties:
         manifestVersion: { type: integer, enum: [1] }
         id: { type: string }
@@ -1862,9 +2011,20 @@ components:
         tagline: { type: string }
         description: { type: string }
         version: { type: string }
+        publisher:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
+        changelog: { type: string }
         categories: { type: array, items: { type: string } }
         languages: { type: array, items: { type: string } }
         contentRating: { type: string, enum: [everyone, teen, mature] }
+        regionAvailability:
+          type: array
+          description: ISO 3166-1 alpha-2 codes where the agent may run; a single ["worldwide"] value means all regions.
+          items: { type: string, pattern: "^[A-Z]{2}$|worldwide" }
         urls:
           type: object
           properties:
@@ -1873,11 +2033,19 @@ components:
             terms: { type: string, format: uri }
             status: { type: string, format: uri }
             source: { type: string, format: uri }
+        media:
+          type: object
+          description: Original artwork assets only; paths relative to the package root.
+          properties:
+            screenshots: { type: array, items: { type: string }, maxItems: 6 }
+            video: { type: string, nullable: true }
         runtime:
           type: object
           required: [kind]
           properties:
             kind: { type: string, enum: [declarative, code] }
+            entrypoint: { type: string, description: Path or command inside the archive }
+            platforms: { type: array, items: { type: string } }
             resourceLimits:
               type: object
               properties:
@@ -1886,7 +2054,16 @@ components:
                 pids: { type: integer }
                 wallSeconds: { type: integer }
                 maxSteps: { type: integer }
-        capabilityTier: { type: string, enum: [fast_small, balanced, deep_reasoning] }
+        capabilityTier: { type: string, enum: [fast-small, balanced, deep-reasoning] }
+        tools:
+          type: array
+          items:
+            type: object
+            required: [id, requirement]
+            properties:
+              id: { type: string }
+              requirement: { type: string, enum: [required, optional] }
+              scopes: { type: array, items: { type: string } }
         permissions:
           type: array
           items: { $ref: "#/components/schemas/ManifestPermission" }
@@ -1898,13 +2075,20 @@ components:
             thirdPartySharing: { type: boolean }
             usedForTraining: { type: boolean }
         pricing: { $ref: "#/components/schemas/Pricing" }
-        trialRunCount: { type: integer, minimum: 0, maximum: 10 }
-        maxCostPerRunMinor: { type: integer, nullable: true }
         autonomyLevel: { type: integer, minimum: 1, maximum: 5 }
         defaultApprovalMode: { type: string, enum: [ask_every_time, ask_risky, autonomous] }
         inputSchema: { type: object, additionalProperties: true }
         outputSchema: { type: object, additionalProperties: true }
         exampleTasks: { type: array, items: { type: string } }
+        evaluationSuites: { type: array, items: { type: string }, description: Paths to suite definitions under evals/ }
+        contentHash: { type: string, description: SHA-256 of the archive bytes; computed at build }
+        licenseAttestation: { type: boolean, description: Declarer asserts original assets only }
+        signing:
+          type: object
+          required: [keyId, algorithm]
+          properties:
+            keyId: { type: string }
+            algorithm: { type: string, enum: [ed25519] }
     ManifestPermission:
       type: object
       required: [scope, resourcePattern, risk, justification, alwaysRequiresApproval]
@@ -2030,6 +2214,24 @@ components:
         pricing: { $ref: "#/components/schemas/Pricing" }
         requiredTools: { type: array, items: { type: string } }
         existingGrant: { $ref: "#/components/schemas/Grant" }
+    PermissionReview:
+      type: object
+      description: Server-computed pre-install review — exact scopes, risks, required tools, price.
+      required: [agent, scopes, risks, requiredTools, pricing]
+      properties:
+        agent: { $ref: "#/components/schemas/AgentSummary" }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ManifestPermission" } }
+        risks:
+          type: array
+          items:
+            type: object
+            required: [scope, risk]
+            properties:
+              scope: { type: string }
+              risk: { type: string, description: Plain-language explanation (R-183) }
+        requiredTools: { type: array, items: { type: string } }
+        pricing: { $ref: "#/components/schemas/Pricing" }
+        totalRiskCount: { type: integer, minimum: 0 }
     GrantInput:
       type: object
       required: [scopes, approvalMode]
@@ -2188,11 +2390,20 @@ components:
         hasMore: { type: boolean }
     Schedule:
       type: object
-      required: [id, installationId, cron, tz, state, nextRunAt]
+      required: [id, installationId, kind, tz, state, nextRunAt]
       properties:
         id: { type: string }
         installationId: { type: string }
-        cron: { type: string }
+        kind: { type: string, enum: [once, cron, trigger], description: "trigger = event-driven schedule (R-064)" }
+        cron: { type: string, nullable: true, description: Required when kind=cron }
+        onceAt: { type: string, format: date-time, nullable: true, description: Required when kind=once }
+        triggerOn:
+          type: object
+          nullable: true
+          description: Required when kind=trigger
+          required: [event]
+          properties:
+            event: { type: string, description: Controlled event name; vocabulary defined in packages/contracts at M9 }
         tz: { type: string, description: IANA zone }
         state: { type: string, enum: [active, paused, deleted] }
         missedPolicy: { type: string, enum: [skip, run_once] }
@@ -2200,10 +2411,18 @@ components:
         lastRunAt: { type: string, format: date-time, nullable: true }
     ScheduleInput:
       type: object
-      required: [installationId, cron, tz]
+      required: [installationId, kind, tz]
       properties:
         installationId: { type: string }
-        cron: { type: string }
+        kind: { type: string, enum: [once, cron, trigger] }
+        cron: { type: string, description: Required when kind=cron }
+        onceAt: { type: string, format: date-time, description: Required when kind=once }
+        triggerOn:
+          type: object
+          description: Required when kind=trigger
+          required: [event]
+          properties:
+            event: { type: string }
         tz: { type: string }
         missedPolicy: { type: string, enum: [skip, run_once] }
     Tool:

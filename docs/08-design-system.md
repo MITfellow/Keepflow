@@ -1,6 +1,6 @@
 # 08 — Design system
 
-Look and feel: **Apple-inspired, original artwork only** (build brief §9). This document supersedes the legacy `App Store/docs/design-system.md` for this repository (ADR-0005). License-clean: the type stack starts at `system-ui` — SF Pro is **not** redistributed with this project (trademark/license cleanliness, R-196).
+Look and feel: **Apple-inspired, original artwork only** (build brief §9). This document supersedes the legacy `App Store/docs/design-system.md` for this repository (ADR-0005). License-clean: the type stack is SF-style system fonts (`-apple-system`, `BlinkMacSystemFont`, `system-ui`, …; no webfont files shipped) — SF Pro is **not** redistributed with this project (trademark/license cleanliness, R-196).
 
 Design principle: **calm, precise, native-feeling — the platform gets out of the way of the evidence (permissions, numbers, runs), and spends its one moment of boldness on the agent detail hero.**
 
@@ -24,7 +24,7 @@ Design principle: **calm, precise, native-feeling — the platform gets out of t
 | `--red` | `#FF3B30` | `#FF453A` | danger, destructive, failed |
 | `--scrim` | `#000000` (40%) | `#000000` (60%) | sheet/modal backdrop |
 
-Contrast: all text pairs verified ≥4.5:1 (normal), ≥3:1 (large/UI) in **both** themes — checked by automated contrast tests (R-190). Color never carries meaning alone: every state has a label/icon too.
+Contrast: target ≥4.5:1 (normal), ≥3:1 (large/UI) in **both** themes — verified by automated contrast tests at M3+ (R-190); not run yet (pre-M0). Color never carries meaning alone: every state has a label/icon too.
 
 ### Type
 

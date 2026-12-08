@@ -21,7 +21,7 @@ Option 1. Details:
 
 - **Pipeline boundary:** `packages/validator` + scanner + signer are shared by the admin CLI today and a publisher portal later; the CLI is the proof that adding publishing later needs only UI (R-023). The legacy Publisher Studio demonstrates the eventual UI shape but ships no code here.
 - **Operator experience:** CLI ergonomics + `RUNBOOK.md` become first-class (every admin capability documented with examples); CLI actions are audited as actor `admin-cli` (R-016).
-- **Design:** `docs/08-design-system.md` in this repo is authoritative for this repo; original-artwork rule (no third-party logos, Apple's included) applies to all generated assets; `system-ui`-first type stack avoids SF Pro redistribution issues.
+- **Design:** `docs/08-design-system.md` in this repo is authoritative for this repo; original-artwork rule (no third-party logos, Apple's included) applies to all generated assets; `system-ui` system font stack (SF-style rendering, no webfont files) avoids SF Pro redistribution issues.
 - **Legacy UI notes:** the Phase-1 critique findings (3 weakest things) recorded in legacy `docs/progress.md` feed M3 redesign input.
 
 ## Consequences

@@ -1,8 +1,8 @@
 # 00 — Vision
 
-**Product name:** AgentStore (placeholder; defined once as the `APP_NAME` constant in `packages/config` and referenced everywhere else — renaming is a one-line change).
+**Product name:** AgentStore (placeholder; defined once as the `APP_NAME` constant — will live in `packages/config` — and referenced everywhere else; renaming is a one-line change).
 
-**Status:** Planning baseline, written before any production code. Reviewed hostilely before the go-ahead checkpoint.
+**Status:** Planning baseline, written before any production code. Hostile self-review completed 2026-12-08 (13 blockers, 14 majors, 9 minors — all fixed and re-validated).
 
 ## 1. What this is
 

@@ -6,7 +6,7 @@ Source requirements: `docs/01-requirements.md` (R-001…R-214). This file is upd
 
 1. When code for an R-xxx lands, add/update its row: implementation path, test path(s), evidence path (`docs/evidence/<milestone>/…`), and status.
 2. Status values: `planned` → `implemented` → `verified` (test + observed in the running system) → `deferred` (with reason + ADR).
-3. Milestone gate review diffs this file against the milestone's requirement range; missing rows block the gate (R-210).
+3. Milestone gate review diffs this file against the milestone's requirement range; missing rows block the gate (process rule; evidence requirement R-210).
 
 ## Rows
 

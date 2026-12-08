@@ -38,10 +38,10 @@ flowchart TB
         API["apps/api — Fastify HTTP API /v1 (BFF + domain services)"]
         WORKER["apps/worker — durable jobs (scheduler, metering, evals, notifications, reconciliation)"]
         CLI["apps/admin-cli — operator tooling (import, suspend, reports, editorial)"]
-        SANSAgent["sandbox-agent (in WSL) — spawn/limit/kill sandbox processes"]
-        EGRESS["egress proxy (in WSL) — allowlists, SSRF defense"]
     end
     subgraph WSL2 Ubuntu
+        SANSAgent["sandbox-agent — spawn/limit/kill sandbox processes"]
+        EGRESS["egress proxy — allowlists, SSRF defense"]
         PG[("PostgreSQL 16/17 + pgvector + pg_trgm")]
         OBJ[("Object storage: filesystem adapter, MinIO when needed")]
         MAIL["mail catcher (dev/test)"]
@@ -55,7 +55,7 @@ flowchart TB
     WORKER -->|job claim (pg-boss in PG)| PG
     WORKER --> SANSAgent
     API --> SANSAgent
-    CLI -->|same domain packages| API
+    CLI -->|same domain packages, direct DB (audited)| PG
     SANSAgent --> SBXRUN
     SBXRUN --> EGRESS --> WEB
     API --> MP["Model gateway → providers"]
@@ -127,7 +127,7 @@ sequenceDiagram
     participant B as Worker/Sandbox
     participant M as Model gateway
     participant L as Ledger
-    W->>A: POST /v1/runs (agent, input, idempotency-key)
+    W->>A: POST /v1/runs (installationId, input) + Idempotency-Key header
     A->>K: policy check (scopes, caps, approval mode)
     K-->>A: allow | require_approval | deny
     A->>L: hold credits (idempotent)
@@ -138,7 +138,7 @@ sequenceDiagram
         B->>K: tool call pre-check
         alt approval required
             B->>A: run → waiting_approval + approval created
-            W->>A: POST /v1/approvals/:id (approve|edit|deny)
+            W->>A: POST /v1/approvals/:id/decide (approve|edit|deny)
             A-->>B: decision (audited)
         else allowed
             B->>B: execute via egress/tool gateway → audit → meter
