@@ -1,9 +1,11 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
+import swagger from "@fastify/swagger";
 import { z } from "zod";
 import { pingDb } from "./db/client.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
+import { errorResponses, jsonSchema } from "./openapi.js";
 
 /**
  * AgentStore API (M0 skeleton).
@@ -53,35 +55,78 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
 export function buildApp(config: ApiConfig): FastifyInstance {
   const app = Fastify({ logger: false });
   app.register(cookie);
-
-  registerAuthRoutes(app, config.databaseUrl);
-  registerWorkspaceRoutes(app, config.databaseUrl);
-
-  app.get("/healthz", async () => {
-    return HealthSchema.parse({ status: "ok", service: "api", version: "0.1.0-m0" });
-  });
-
-  app.get("/readyz", async (_req, reply) => {
-    const ready = config.databaseUrl ? await pingDb(config.databaseUrl) : false;
-    const body = HealthSchema.parse({
-      status: ready ? "ok" : "degraded",
-      service: "api",
-      version: "0.1.0-m0",
-    });
-    return reply.status(ready ? 200 : 503).send(body);
-  });
-
-  app.get("/v1/meta", async () => {
-    const state = (on: boolean) => (on ? "configured" : "not_configured");
-    return MetaSchema.parse({
-      version: "0.1.0-m0",
-      features: {
-        database: state(config.databaseConfigured),
-        modelProvider: state(config.modelProviderConfigured),
-        payments: state(config.paymentsConfigured),
-        smtp: state(config.smtpConfigured),
+  // OpenAPI spec is generated from route schemas (M0 pipeline);
+  // served at /openapi.json, written to docs/ by `openapi:generate`.
+  app.register(swagger, {
+    openapi: {
+      info: {
+        title: "AgentStore API",
+        description:
+          "Versioned JSON API. Errors always look like { error: { code, message } }. Unconfigured subsystems report not_configured honestly.",
+        version: "0.1.0-m0",
       },
-    });
+      servers: [{ url: "http://127.0.0.1:8080" }],
+    },
+  });
+
+  app.get("/openapi.json", { schema: { hide: true } }, async () => app.swagger());
+
+  // Routes live in a plugin queued AFTER swagger so its onRoute hook
+  // observes every route (synchronous app.get calls would be missed).
+  app.register(async (instance) => {
+    registerAuthRoutes(instance, config.databaseUrl);
+    registerWorkspaceRoutes(instance, config.databaseUrl);
+
+    instance.get(
+      "/healthz",
+    {
+      schema: {
+        response: { 200: jsonSchema(HealthSchema) },
+      },
+    },
+    async () => {
+      return HealthSchema.parse({ status: "ok", service: "api", version: "0.1.0-m0" });
+    },
+  );
+
+    instance.get(
+      "/readyz",
+    {
+      schema: {
+        response: { 200: jsonSchema(HealthSchema), 503: jsonSchema(HealthSchema) },
+      },
+    },
+    async (_req, reply) => {
+      const ready = config.databaseUrl ? await pingDb(config.databaseUrl) : false;
+      const body = HealthSchema.parse({
+        status: ready ? "ok" : "degraded",
+        service: "api",
+        version: "0.1.0-m0",
+      });
+      return reply.status(ready ? 200 : 503).send(body);
+    },
+  );
+
+    instance.get(
+      "/v1/meta",
+    {
+      schema: {
+        response: { 200: jsonSchema(MetaSchema), ...errorResponses },
+      },
+    },
+    async () => {
+      const state = (on: boolean) => (on ? "configured" : "not_configured");
+      return MetaSchema.parse({
+        version: "0.1.0-m0",
+        features: {
+          database: state(config.databaseConfigured),
+          modelProvider: state(config.modelProviderConfigured),
+          payments: state(config.paymentsConfigured),
+          smtp: state(config.smtpConfigured),
+        },
+      });
+    },
+    );
   });
 
   // Unknown routes: safe generic 404 (no internals leaked).

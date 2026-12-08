@@ -6,6 +6,7 @@ import { getDb } from "../db/client.js";
 import { users, workspaces, workspaceInvites, workspaceMembers } from "../db/schema.js";
 import { hashToken, requireAuth, requireMember } from "../auth.js";
 import { recordAudit } from "../audit.js";
+import { errorResponses, jsonSchema } from "../openapi.js";
 
 /**
  * Workspace routes (M1): create/list/get, members, invites.
@@ -21,6 +22,31 @@ const InviteSchema = z.object({
   email: z.string().email(),
   role: z.enum(["admin", "member"]).default("member"),
 });
+
+/** OpenAPI shapes matching the handlers below. */
+const str = { type: "string" } as const;
+const WorkspaceSummarySchema = {
+  type: "object",
+  required: ["id", "name", "countryRegion"],
+  properties: { id: str, name: str, countryRegion: str, role: str },
+} as const;
+const WorkspaceDetailSchema = {
+  type: "object",
+  required: ["id", "name", "countryRegion", "defaultApprovalMode", "killSwitchEnabled"],
+  properties: {
+    id: str,
+    name: str,
+    countryRegion: str,
+    defaultApprovalMode: str,
+    killSwitchEnabled: { type: "boolean" },
+    yourRole: str,
+  },
+} as const;
+const IdParamsSchema = {
+  type: "object",
+  required: ["id"],
+  properties: { id: { type: "string" } },
+} as const;
 
 const err = (reply: import("fastify").FastifyReply, status: number, code: string, message: string) =>
   reply.status(status).send({ error: { code, message } });
@@ -47,7 +73,16 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     return { db, workspaceId, role, userId: req.authUser.id, actor: req.authUser.email };
   };
 
-  app.post("/v1/workspaces", { preHandler: auth }, async (req, reply) => {
+  app.post(
+    "/v1/workspaces",
+    {
+      preHandler: auth,
+      schema: {
+        body: jsonSchema(CreateWorkspaceSchema),
+        response: { 201: WorkspaceDetailSchema, ...errorResponses },
+      },
+    },
+    async (req, reply) => {
     const parsed = CreateWorkspaceSchema.safeParse(req.body);
     if (!parsed.success) return err(reply, 400, "validation_error", "A workspace name is required.");
     const db = getDb(databaseUrl);
@@ -75,7 +110,22 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     });
   });
 
-  app.get("/v1/workspaces", { preHandler: auth }, async (req, reply) => {
+  app.get(
+    "/v1/workspaces",
+    {
+      preHandler: auth,
+      schema: {
+        response: {
+          200: {
+            type: "object",
+            required: ["items"],
+            properties: { items: { type: "array", items: WorkspaceSummarySchema } },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    async (req, reply) => {
     const db = getDb(databaseUrl);
     if (!db || !req.authUser) return err(reply, 503, "not_configured", "Database is not configured.");
     const rows = await db
@@ -94,7 +144,16 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     });
   });
 
-  app.get("/v1/workspaces/:id", { preHandler: auth }, async (req, reply) => {
+  app.get(
+    "/v1/workspaces/:id",
+    {
+      preHandler: auth,
+      schema: {
+        params: IdParamsSchema,
+        response: { 200: WorkspaceDetailSchema, ...errorResponses },
+      },
+    },
+    async (req, reply) => {
     const ctx = await loadMemberWorkspace(req, reply);
     if (!ctx) return;
     const rows = await ctx.db.select().from(workspaces).where(eq(workspaces.id, ctx.workspaceId));
@@ -110,7 +169,38 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     });
   });
 
-  app.get("/v1/workspaces/:id/members", { preHandler: auth }, async (req, reply) => {
+  app.get(
+    "/v1/workspaces/:id/members",
+    {
+      preHandler: auth,
+      schema: {
+        params: IdParamsSchema,
+        response: {
+          200: {
+            type: "object",
+            required: ["items"],
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["userId", "email", "name", "role", "joinedAt"],
+                  properties: {
+                    userId: str,
+                    email: str,
+                    name: str,
+                    role: str,
+                    joinedAt: str,
+                  },
+                },
+              },
+            },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    async (req, reply) => {
     const ctx = await loadMemberWorkspace(req, reply);
     if (!ctx) return;
     const rows = await ctx.db
@@ -129,7 +219,24 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     });
   });
 
-  app.post("/v1/workspaces/:id/members", { preHandler: auth }, async (req, reply) => {
+  app.post(
+    "/v1/workspaces/:id/members",
+    {
+      preHandler: auth,
+      schema: {
+        params: IdParamsSchema,
+        body: jsonSchema(AddMemberSchema),
+        response: {
+          201: {
+            type: "object",
+            required: ["userId", "role"],
+            properties: { userId: str, role: str },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    async (req, reply) => {
     const ctx = await loadMemberWorkspace(req, reply, ["owner", "admin"]);
     if (!ctx) return;
     const parsed = AddMemberSchema.safeParse(req.body);
@@ -154,7 +261,28 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     return reply.status(201).send({ userId, role });
   });
 
-  app.post("/v1/workspaces/:id/invites", { preHandler: auth }, async (req, reply) => {
+  app.post(
+    "/v1/workspaces/:id/invites",
+    {
+      preHandler: auth,
+      schema: {
+        params: IdParamsSchema,
+        body: jsonSchema(InviteSchema),
+        response: {
+          201: {
+            type: "object",
+            required: ["expiresAt", "emailSent"],
+            properties: {
+              inviteId: { type: ["string", "null"] },
+              expiresAt: str,
+              emailSent: { type: "boolean" },
+            },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    async (req, reply) => {
     const ctx = await loadMemberWorkspace(req, reply, ["owner", "admin"]);
     if (!ctx) return;
     const parsed = InviteSchema.safeParse(req.body);
@@ -188,7 +316,37 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     });
   });
 
-  app.get("/v1/workspaces/:id/invites", { preHandler: auth }, async (req, reply) => {
+  app.get(
+    "/v1/workspaces/:id/invites",
+    {
+      preHandler: auth,
+      schema: {
+        params: IdParamsSchema,
+        response: {
+          200: {
+            type: "object",
+            required: ["items"],
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["inviteId", "email", "role", "expiresAt"],
+                  properties: {
+                    inviteId: str,
+                    email: str,
+                    role: str,
+                    expiresAt: str,
+                  },
+                },
+              },
+            },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    async (req, reply) => {
     const ctx = await loadMemberWorkspace(req, reply, ["owner", "admin"]);
     if (!ctx) return;
     const rows = await ctx.db
@@ -208,7 +366,20 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     });
   });
 
-  app.delete("/v1/workspaces/:id/invites/:inviteId", { preHandler: auth }, async (req, reply) => {
+  app.delete(
+    "/v1/workspaces/:id/invites/:inviteId",
+    {
+      preHandler: auth,
+      schema: {
+        params: {
+          type: "object",
+          required: ["id", "inviteId"],
+          properties: { id: { type: "string" }, inviteId: { type: "string" } },
+        },
+        response: { ...errorResponses },
+      },
+    },
+    async (req, reply) => {
     const ctx = await loadMemberWorkspace(req, reply, ["owner", "admin"]);
     if (!ctx) return;
     const { inviteId } = req.params as { inviteId: string };

@@ -4,6 +4,7 @@ import { getDb } from "../db/client.js";
 import { subscriptions, users, workspaces, workspaceMembers } from "../db/schema.js";
 import { createSession, destroySession, hashPassword, requireAuth, userByEmail, verifyPassword } from "../auth.js";
 import { recordAudit } from "../audit.js";
+import { errorResponses, jsonSchema } from "../openapi.js";
 import { desc, eq } from "drizzle-orm";
 
 /**
@@ -21,13 +22,31 @@ const LoginSchema = z.object({
   password: z.string().min(1).max(200),
 });
 
+/** OpenAPI response shapes, matching the handlers below exactly. */
+const AuthSuccessSchema = {
+  type: "object",
+  required: ["userId", "status"],
+  properties: {
+    userId: { type: "string" },
+    status: { type: "string", enum: ["authenticated"] },
+  },
+} as const;
+
 const invalid = (reply: import("fastify").FastifyReply, message: string) =>
   reply.status(400).send({ error: { code: "validation_error", message } });
 
 export function registerAuthRoutes(app: FastifyInstance, databaseUrl: string | undefined): void {
   const auth = requireAuth(databaseUrl);
 
-  app.post("/v1/auth/signup", async (req, reply) => {
+  app.post(
+    "/v1/auth/signup",
+    {
+      schema: {
+        body: jsonSchema(SignupSchema),
+        response: { 201: AuthSuccessSchema, ...errorResponses },
+      },
+    },
+    async (req, reply) => {
     const parsed = SignupSchema.safeParse(req.body);
     if (!parsed.success) return invalid(reply, "Check the email, name, and password (12+ characters).");
     const db = getDb(databaseUrl);
@@ -61,7 +80,15 @@ export function registerAuthRoutes(app: FastifyInstance, databaseUrl: string | u
     return reply.status(201).send({ userId: user.id, status: "authenticated" });
   });
 
-  app.post("/v1/auth/login", async (req, reply) => {
+  app.post(
+    "/v1/auth/login",
+    {
+      schema: {
+        body: jsonSchema(LoginSchema),
+        response: { 200: AuthSuccessSchema, ...errorResponses },
+      },
+    },
+    async (req, reply) => {
     const parsed = LoginSchema.safeParse(req.body);
     if (!parsed.success) return invalid(reply, "Email and password are required.");
     const db = getDb(databaseUrl);
@@ -75,14 +102,47 @@ export function registerAuthRoutes(app: FastifyInstance, databaseUrl: string | u
     return reply.send({ userId: user.id, status: "authenticated" });
   });
 
-  app.post("/v1/auth/logout", { preHandler: auth }, async (req, reply) => {
+  app.post(
+    "/v1/auth/logout",
+    {
+      preHandler: auth,
+      schema: {
+        response: {
+          200: {
+            type: "object",
+            required: ["signedOut"],
+            properties: { signedOut: { type: "boolean" } },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    async (req, reply) => {
     const db = getDb(databaseUrl);
     if (db) await destroySession(db, req);
     reply.clearCookie("as_session", { path: "/" });
     return reply.send({ signedOut: true });
   });
 
-  app.get("/v1/auth/session", { preHandler: auth }, async (req, reply) => {
+  app.get(
+    "/v1/auth/session",
+    {
+      preHandler: auth,
+      schema: {
+        response: {
+          200: {
+            type: "object",
+            properties: {
+              userId: { type: "string" },
+              email: { type: "string" },
+              name: { type: "string" },
+            },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    async (req, reply) => {
     return reply.send({
       userId: req.authUser?.id,
       email: req.authUser?.email,
@@ -90,7 +150,29 @@ export function registerAuthRoutes(app: FastifyInstance, databaseUrl: string | u
     });
   });
 
-  app.get("/v1/me", { preHandler: auth }, async (req, reply) => {
+  app.get(
+    "/v1/me",
+    {
+      preHandler: auth,
+      schema: {
+        response: {
+          200: {
+            type: "object",
+            required: ["userId", "name", "email", "plan", "creditsMinor", "countryRegion"],
+            properties: {
+              userId: { type: "string" },
+              name: { type: "string" },
+              email: { type: "string" },
+              plan: { type: "string" },
+              creditsMinor: { type: "integer" },
+              countryRegion: { type: "string" },
+            },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    async (req, reply) => {
     const db = getDb(databaseUrl);
     if (!db || !req.authUser) {
       return reply.status(503).send({ error: { code: "not_configured", message: "Database is not configured." } });
