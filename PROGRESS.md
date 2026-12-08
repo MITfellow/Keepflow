@@ -22,7 +22,7 @@ Read this first at the start of every session. Updated after every meaningful un
 
 ## In progress
 
-- **Frontend Checkpoint 1 reached (P0+P1 done)** — tokens/theme, `/design` specimen, primitives, shell. Two critique rounds done; evidence in `docs/design/review/`. **Awaiting owner go-ahead** per brief §3.4 before P2 (data layer + mock content). Backend M0 still awaits its own go-ahead (one-page summary above).
+- **Frontend P0–P9 complete; P10 wrap-up done** (dark audit, Hindi spot-check, README, feature checklist in `docs/design/feature-checklist.md`). Deferred with reasons recorded: Storybook install, Playwright E2E suite, Lighthouse CI (needs GitHub remote — owner approval), full string externalization, vaul drag sheets (D-F3), workspace-route JS budget (210–224KB vs 180KB target). Backend M0 still awaits its own go-ahead (one-page summary above).
 
 ## Next (after go-ahead)
 
