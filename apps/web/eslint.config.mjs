@@ -17,9 +17,9 @@ const compat = new FlatCompat({
 });
 
 const HEX_RE = /#[0-9a-fA-F]{3,8}\b/;
-// Arbitrary values: w-[51px], duration-[100ms] — but NOT data variants
-// (data-[state=checked]:...) which contain "=".
-const ARBITRARY_RE = /-\[[^\]=]+\]/;
+// Arbitrary values: w-[51px], duration-[100ms] — but NOT Radix data
+// variants (data-[state=checked]:..., data-[highlighted]:...).
+const ARBITRARY_RE = /(?<!data)-\[[^\]=]+\]/;
 
 function isTokenLayerFile(filename) {
   const f = filename.replace(/\\/g, "/");
