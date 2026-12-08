@@ -118,6 +118,7 @@ export const AgentDetailSchema = AgentSummarySchema.extend({
   statusUrl: z.string(),
   sourceUrl: z.string().nullable(),
   trialRunsLeft: z.number().int().nonnegative().nullable(),
+  suspended: z.boolean().optional(),
   media: z.object({
     screenshots: z.array(z.string()).optional(),
     video: z.string().nullable().optional(),
@@ -390,3 +391,15 @@ export const RankedAgentSchema = AgentSummarySchema.extend({
   rankDelta: z.number().int(),
 });
 export type RankedAgent = z.infer<typeof RankedAgentSchema>;
+
+export const SubscriptionSchema = z.object({
+  id: IdSchema,
+  planId: z.string(),
+  planName: z.string(),
+  priceMinor: z.number().int().nonnegative(),
+  currency: z.string(),
+  state: z.enum(["active", "cancelled", "expired"]),
+  renewsAt: z.string().nullable(),
+  cancelAt: z.string().nullable(),
+});
+export type Subscription = z.infer<typeof SubscriptionSchema>;

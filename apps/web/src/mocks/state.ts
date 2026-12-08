@@ -8,6 +8,7 @@ import type {
   Installation,
   Review,
   RunSummary,
+  Subscription,
 } from "@/lib/api/contract";
 import { generateSeed, type SeedData } from "./seed";
 
@@ -20,9 +21,10 @@ export interface UserState {
   runs: RunSummary[];
   approvals: Approval[];
   trialUsed: Record<string, number>;
+  subscriptions: Subscription[];
 }
 
-const STORAGE_KEY = "agentstore-mock-v2";
+const STORAGE_KEY = "agentstore-mock-v3";
 const MODE_KEY = "agentstore-mock-mode";
 
 export type MockMode = "normal" | "slow" | "failing" | "offline";
@@ -73,6 +75,18 @@ function defaultUserState(data: SeedData): UserState {
       },
     ],
     trialUsed: {},
+    subscriptions: [
+      {
+        id: "sub-expired-1",
+        planId: "plus",
+        planName: "AgentStore Plus",
+        priceMinor: 1200,
+        currency: "USD",
+        state: "expired",
+        renewsAt: null,
+        cancelAt: "2026-10-08T00:00:00.000Z",
+      },
+    ],
   };
 }
 

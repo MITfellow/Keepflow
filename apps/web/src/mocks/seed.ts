@@ -499,6 +499,13 @@ export function generateSeed(): SeedData {
     ].filter((v, i, arr) => arr.findIndex((x) => x.version === v.version) === i);
   }
 
+  // Two agents are suspended by the operator (hidden from catalog lists;
+  // their detail pages show the unavailable banner — brief §9.20).
+  for (const slug of ["compass-brief", "relay-compiler"]) {
+    const target = agents.find((a) => a.slug === slug) ?? agents[3] ?? agents[10];
+    if (target) target.suspended = true;
+  }
+
   // publisher aggregates
   for (const p of publishers) {
     const mine = agents.filter((a) => a.publisher.id === p.id);

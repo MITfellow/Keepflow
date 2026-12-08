@@ -120,6 +120,18 @@ p {
   }
 }
 
+/* Manual motion preference (Settings → Motion: Reduce) */
+html.reduce-motion {
+  scroll-behavior: auto;
+}
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
 /* Pixel-exact controls (brief §7.14): sizes live here as tokens */
 .switch-root {
   width: 51px;
@@ -229,12 +241,26 @@ p {
     top: 57px;
   }
 }
+.auth-col {
+  max-width: 400px;
+}
+.audit-detail-pl {
+  padding-left: 9.5rem;
+}
+@media (max-width: 767px) {
+  .audit-detail-pl {
+    padding-left: 1rem;
+  }
+}
 .compare-table .compare-first-col {
   position: sticky;
   left: 0;
   z-index: 5;
   background: var(--bg);
   min-width: 132px;
+}
+.icon-tile {
+  border-radius: 7px;
 }
 @media (min-width: 768px) {
   .leaderboard-grid {

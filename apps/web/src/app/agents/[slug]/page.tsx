@@ -17,6 +17,7 @@ import {
   Flask,
   Clock,
   Stack,
+  Warning,
 } from "phosphor-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useAgent, useAgentReviews, useAgents, useMe, useTools, useWishlist } from "@/lib/api/hooks";
@@ -87,6 +88,7 @@ export default function AgentDetailPage() {
   const [measureOpen, setMeasureOpen] = React.useState(false);
   const [waitlistOpen, setWaitlistOpen] = React.useState(false);
   const [sampleOpen, setSampleOpen] = React.useState(false);
+  const [gateOpen, setGateOpen] = React.useState(false);
   const [headerActionRef, setHeaderActionRef] = React.useState<HTMLDivElement | null>(null);
   const [actionHidden, setActionHidden] = React.useState(false);
   const [reportReason, setReportReason] = React.useState("broken");
@@ -103,6 +105,25 @@ export default function AgentDetailPage() {
   }, [headerActionRef]);
 
   const a = agent.data;
+
+  React.useEffect(() => {
+    if (a?.contentRating === "mature") {
+      try {
+        if (!window.sessionStorage.getItem(`gate-${a.slug}`)) setGateOpen(true);
+      } catch {
+        setGateOpen(true);
+      }
+    }
+  }, [a?.slug, a?.contentRating]);
+
+  const confirmGate = () => {
+    try {
+      window.sessionStorage.setItem(`gate-${slug}`, "1");
+    } catch {
+      /* session storage unavailable */
+    }
+    setGateOpen(false);
+  };
   const list = allAgents.data?.items ?? [];
   const wishlisted = (wishlist.data ?? []).some((w) => w.slug === slug);
 
@@ -288,7 +309,12 @@ export default function AgentDetailPage() {
             ) : null}
           </p>
           <div ref={setHeaderActionRef} className="mt-4 flex flex-wrap items-center gap-2">
-            <AddButton
+            {a.suspended ? (
+              <Button variant="tonal" size="large" disabled>
+                No longer available
+              </Button>
+            ) : (
+              <AddButton
               agentId={a.id}
               idleLabel={idleLabelFor(a)}
               reserveLabel="Join Waitlist"
@@ -303,7 +329,8 @@ export default function AgentDetailPage() {
               }
               onAdd={openAdd}
               onOpen={() => router.push(`/runs/new?agent=${a.slug}`)}
-            />
+              />
+            )}
             <button
               type="button"
               onClick={share}
@@ -715,6 +742,33 @@ export default function AgentDetailPage() {
 
       {/* Sheets */}
       <InstallSheet agent={a} open={installOpen} onClose={() => setInstallOpen(false)} />
+
+      {a.suspended ? (
+        <div className="mt-6 flex items-start gap-3 rounded-lg bg-surface-2 p-4" role="status">
+          <Warning size={20} weight="fill" aria-hidden className="mt-0.5 shrink-0 text-warning" />
+          <p className="type-subhead">
+            This agent is no longer available. Its publisher removed it, or it was taken down after review.
+            Agents you already added keep working until their current version expires.
+          </p>
+        </div>
+      ) : null}
+
+      <Sheet
+        open={gateOpen}
+        onOpenChange={() => undefined}
+        title="Mature content"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="plain" onClick={() => router.push("/agents")}>Go back</Button>
+            <Button variant="primary" onClick={confirmGate}>I understand, continue</Button>
+          </div>
+        }
+      >
+        <p className="type-body text-ink-2">
+          {a.name} is rated mature. Its description and previews may include mature themes.
+          Continue only if you are comfortable with that.
+        </p>
+      </Sheet>
       {previewOpen ? <PreviewViewer seed={a.avatarSeed} count={3} onClose={() => setPreviewOpen(false)} /> : null}
 
       <Sheet

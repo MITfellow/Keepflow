@@ -4,10 +4,13 @@ import * as React from "react";
 import { PageHeader } from "@/components/shell/AppShell";
 import { Chip } from "@/components/ui/Controls";
 import { getMockMode, setMockMode, type MockMode } from "@/mocks/state";
+import { ReauthSheet } from "@/components/domain/ReauthSheet";
+import { Button } from "@/components/ui/Button";
 
 /** Dev-only panel (brief §11): force slow / failing / offline mock responses. */
 export default function DevPanelPage() {
   const [mode, setMode] = React.useState<MockMode>("normal");
+  const [reauthOpen, setReauthOpen] = React.useState(false);
 
   React.useEffect(() => {
     setMode(getMockMode());
@@ -37,6 +40,16 @@ export default function DevPanelPage() {
         Current mode: <span className="font-medium text-ink">{mode}</span>. Stored
         locally; reset by choosing normal.
       </p>
+      <div className="mt-8 border-t border-line pt-6">
+        <h2 className="type-title-3">Session expiry</h2>
+        <p className="type-subhead mt-1 text-ink-2">
+          Preview the re-authentication sheet that preserves your place.
+        </p>
+        <Button variant="tonal" className="mt-3" onClick={() => setReauthOpen(true)}>
+          Simulate session expiry
+        </Button>
+      </div>
+      <ReauthSheet open={reauthOpen} onClose={() => setReauthOpen(false)} />
     </>
   );
 }

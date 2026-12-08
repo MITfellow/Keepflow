@@ -66,7 +66,7 @@ export const handlers = [
     if (f) return f;
     const url = new URL(request.url);
     const db = getDb();
-    let items = [...db.data.agents];
+    let items = [...db.data.agents].filter((a) => !a.suspended);
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const cat = url.searchParams.get("category");
     const pricing = url.searchParams.get("pricingModel");
@@ -553,5 +553,76 @@ export const handlers = [
     db.user.runs = [];
     db.save();
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.get("*/v1/billing/subscriptions", async () => {
+    const f = await latency();
+    if (f) return f;
+    return ok(getDb().user.subscriptions);
+  }),
+  http.post("*/v1/billing/subscriptions", async ({ request }) => {
+    const f = await latency();
+    if (f) return f;
+    const body = (await request.json()) as { planId: string };
+    const db = getDb();
+    const plans: Record<string, { planName: string; priceMinor: number }> = {
+      plus: { planName: "AgentStore Plus", priceMinor: 1200 },
+      pro: { planName: "Pro", priceMinor: 2900 },
+      team: { planName: "Team", priceMinor: 5900 },
+    };
+    const plan = plans[body.planId] ?? plans.plus!;
+    const renews = new Date(Date.now() + 30 * 86400000).toISOString();
+    const sub = {
+      id: `sub-${Date.now()}`,
+      planId: body.planId,
+      planName: plan.planName,
+      priceMinor: plan.priceMinor,
+      currency: "USD",
+      state: "active" as const,
+      renewsAt: renews,
+      cancelAt: null,
+    };
+    db.user.subscriptions.unshift(sub);
+    if (body.planId === "plus") db.data.me.plan = "plus";
+    db.save();
+    return ok(sub, 201);
+  }),
+  http.delete("*/v1/billing/subscriptions/:id", async ({ params }) => {
+    const f = await latency();
+    if (f) return f;
+    const db = getDb();
+    const sub = db.user.subscriptions.find((s) => s.id === String(params.id));
+    if (sub) {
+      sub.state = "cancelled";
+      sub.cancelAt = sub.renewsAt;
+      sub.renewsAt = null;
+      db.save();
+    }
+    return ok(sub ?? { ok: true });
+  }),
+
+  http.post("*/v1/auth/login", async ({ request }) => {
+    const f = await latency();
+    if (f) return f;
+    const body = (await request.json()) as { email?: string; password?: string };
+    if (body.password === "wrong-password") {
+      return err("invalid_credentials", "Email or password is incorrect.", 401);
+    }
+    return ok({ userId: "user-asha", status: "authenticated" });
+  }),
+  http.post("*/v1/auth/signup", async () => {
+    const f = await latency();
+    if (f) return f;
+    return ok({ userId: "user-asha", status: "authenticated" }, 201);
+  }),
+  http.post("*/v1/auth/recovery/request", async () => {
+    const f = await latency();
+    if (f) return f;
+    return ok({ sent: true }, 202);
+  }),
+  http.post("*/v1/auth/logout", async () => {
+    const f = await latency();
+    if (f) return f;
+    return ok({ signedOut: true });
   }),
 ];

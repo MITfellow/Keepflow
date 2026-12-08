@@ -63,3 +63,5 @@ export const useAudit = () =>
   useQuery({ queryKey: ["audit"], queryFn: () => api.audit() });
 export const useNotifications = () =>
   useQuery({ queryKey: ["notifications"], queryFn: () => api.notifications() });
+export const useSubscriptions = () =>
+  useQuery({ queryKey: ["subscriptions"], queryFn: () => api.subscriptions() });

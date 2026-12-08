@@ -18,6 +18,7 @@ import {
   RankedAgentSchema,
   ReviewSchema,
   RunSummarySchema,
+  SubscriptionSchema,
   SearchResultSchema,
   StorySchema,
   TeamSchema,
@@ -187,6 +188,19 @@ export const api = {
     request(`/v1/agents/${slug}/reports`, z.object({ reportId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify(body) }),
   sampleRun: (slug: string) =>
     request(`/v1/agents/${slug}/sample-run`, z.object({ events: z.array(z.object({ delayMs: z.number(), event: z.record(z.unknown()) })) })),
+  subscriptions: () => request(`/v1/billing/subscriptions`, z.array(SubscriptionSchema)),
+  subscribe: (planId: string) =>
+    request(`/v1/billing/subscriptions`, SubscriptionSchema, { method: "POST", body: JSON.stringify({ planId }) }),
+  cancelSubscription: (id: string) =>
+    request(`/v1/billing/subscriptions/${id}`, z.record(z.unknown()), { method: "DELETE" }),
+  login: (body: { email: string; password: string }) =>
+    request(`/v1/auth/login`, z.object({ userId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify(body) }),
+  signup: (body: { email: string; password: string; name?: string }) =>
+    request(`/v1/auth/signup`, z.object({ userId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify(body) }),
+  recoveryRequest: (email: string) =>
+    request(`/v1/auth/recovery/request`, z.object({ sent: z.boolean() }), { method: "POST", body: JSON.stringify({ email }) }),
+  logout: () =>
+    request(`/v1/auth/logout`, z.object({ signedOut: z.boolean() }), { method: "POST", body: JSON.stringify({}) }),
 };
 
 export { ChartKindSchema };

@@ -13,12 +13,15 @@ import {
   Heart,
   Play,
   ListChecks,
+  WifiSlash,
 } from "phosphor-react";
 import { cn } from "@/lib/cn";
 import { APP_NAME } from "@/lib/config";
 import { SearchField } from "@/components/ui/FormFields";
 import { AppLogo } from "@/components/ui/AppLogo";
 import { CompareTray } from "@/components/domain/CompareTray";
+import { Sheet } from "@/components/ui/Sheet";
+import { WorkspaceHub } from "@/components/domain/WorkspaceHub";
 import { Tooltip } from "@/components/ui/Feedback";
 
 interface NavItem {
@@ -267,6 +270,7 @@ export function PageHeader({
   hideExpandedTitle?: boolean;
 }) {
   const [collapsed, setCollapsed] = React.useState(false);
+  const [wsOpen, setWsOpen] = React.useState(false);
 
   React.useEffect(() => {
     const onScroll = () => setCollapsed(window.scrollY > 36);
@@ -276,7 +280,8 @@ export function PageHeader({
   }, []);
 
   return (
-    <header className="sticky top-0 z-sticky -mx-4 px-4 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
+    <>
+      <header className="sticky top-0 z-sticky -mx-4 px-4 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
       <div
         className={cn(
           "flex items-end justify-between gap-4 transition-colors duration-base",
@@ -308,17 +313,65 @@ export function PageHeader({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {trailing ?? (
-            <Link
-              href="/workspace"
-              aria-label="Workspace"
-              className="rounded-full focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <ProfileAvatar size={36} />
-            </Link>
+            <>
+              <button
+                type="button"
+                onClick={() => setWsOpen(true)}
+                aria-label="Open workspace"
+                className="rounded-full focus-visible:outline-2 focus-visible:outline-accent md:hidden"
+              >
+                <ProfileAvatar size={36} />
+              </button>
+              <Link
+                href="/workspace"
+                aria-label="Workspace"
+                className="hidden rounded-full focus-visible:outline-2 focus-visible:outline-accent md:block"
+              >
+                <ProfileAvatar size={36} />
+              </Link>
+            </>
           )}
         </div>
       </div>
-    </header>
+      </header>
+      <Sheet open={wsOpen} onOpenChange={setWsOpen} title="Workspace">
+        <WorkspaceHub onNavigate={() => setWsOpen(false)} />
+      </Sheet>
+    </>
+  );
+}
+
+/**
+ * Offline experience (brief §9.20): persistent banner with Retry;
+ * cached content stays readable, network actions explain themselves.
+ */
+function OfflineBanner() {
+  const [offline, setOffline] = React.useState(false);
+  React.useEffect(() => {
+    const update = () => setOffline(!navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  if (!offline) return null;
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-14 z-toast flex justify-center px-4" role="status">
+      <div className="pointer-events-auto flex items-center gap-2 rounded-pill bg-ink px-4 py-2 text-bg shadow-e3">
+        <WifiSlash size={16} aria-hidden />
+        <span className="type-subhead">You are offline. Reading still works; actions wait.</span>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="type-subhead font-semibold underline focus-visible:outline-2 focus-visible:outline-white"
+        >
+          Retry
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -340,6 +393,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
       <TabBar />
       <CompareTray />
+      <OfflineBanner />
     </div>
   );
 }
