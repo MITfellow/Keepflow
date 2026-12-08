@@ -36,6 +36,10 @@ const WorkspaceHub = dynamic(
   () => import("@/components/domain/WorkspaceHub").then((m) => m.WorkspaceHub),
   { ssr: false },
 );
+const CommandPaletteLazy = dynamic(
+  () => import("./CommandPalette").then((m) => m.CommandPalette),
+  { ssr: false },
+);
 import { Tooltip } from "@/components/ui/Feedback";
 
 interface NavItem {
@@ -391,6 +395,58 @@ function OfflineBanner() {
 
 /** App shell: sidebar (md+) / tab bar (mobile) around page content (§8.1–8.2). */
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const router = useRouter();
+
+  React.useEffect(() => {
+    let gPending = false;
+    let gTimer: ReturnType<typeof setTimeout> | undefined;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (typing) return;
+      if (e.key === "?") {
+        setPaletteOpen(true);
+        return;
+      }
+      if (e.key === "g" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        gPending = true;
+        clearTimeout(gTimer);
+        gTimer = setTimeout(() => { gPending = false; }, 900);
+        return;
+      }
+      if (gPending) {
+        const routes: Record<string, string> = {
+          d: "/",
+          a: "/agents",
+          t: "/teams",
+          o: "/tools",
+          s: "/search",
+        };
+        const href = routes[e.key];
+        gPending = false;
+        clearTimeout(gTimer);
+        if (href) {
+          e.preventDefault();
+          router.push(href);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      clearTimeout(gTimer);
+    };
+  }, [router]);
+
   return (
     <div className="min-h-dvh bg-bg text-ink">
       <a
@@ -408,6 +464,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <TabBar />
       <CompareTray />
       <OfflineBanner />
+      <CommandPaletteLazy open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
   );
 }

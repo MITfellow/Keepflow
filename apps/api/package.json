@@ -7,17 +7,27 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:ping": "tsx src/db/ping.ts",
+    "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "lint": "eslint src --max-warnings=0"
   },
   "dependencies": {
     "@agentstore/contracts": "workspace:*",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.4.0",
+    "pg": "^8.23.1",
     "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.23.1",
+    "@typescript-eslint/eslint-plugin": "^8.75.0",
+    "@typescript-eslint/parser": "^8.75.0",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^9.39.5",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"

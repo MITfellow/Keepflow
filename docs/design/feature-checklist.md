@@ -35,8 +35,10 @@ Status key: ✅ done · ◐ partial (see note) · ⏸ deferred (recorded reason)
   SEO 90. Route JS after code-splitting: auth routes ≤180KB ✓; data
   routes 186–235KB (framework 103KB + Query/Zod/Radix) — over the 180KB
   target, recorded honestly. Lighthouse CI: ⏸ (no GitHub remote yet).
-- Visual regression: ◐ screenshot evidence per phase in
-  `docs/design/review/`; automated baselines ⏸.
+- Visual regression: ✅ baselines for discover/agent-detail/workspace in
+  `e2e/visual.spec.ts` (chromium-desktop, animations disabled; generate →
+  verify green). Per-phase critique screenshots remain in
+  `docs/design/review/`.
 - E2E suite: ✅ Playwright journeys (browse, try-it, search, add-agent,
   keyboard, run console) — 24/24 across Chromium desktop/mobile,
   Firefox, WebKit.

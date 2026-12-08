@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
+import { pingDb } from "./db/client.js";
 
 /**
  * AgentStore API (M0 skeleton).
@@ -28,6 +29,7 @@ const MetaSchema = z.object({
 
 export interface ApiConfig {
   databaseConfigured: boolean;
+  databaseUrl?: string;
   modelProviderConfigured: boolean;
   paymentsConfigured: boolean;
   smtpConfigured: boolean;
@@ -38,6 +40,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
   const pick = (key: string) => Boolean(env[key]?.trim());
   return {
     databaseConfigured: pick("DATABASE_URL"),
+    databaseUrl: env.DATABASE_URL?.trim() || undefined,
     modelProviderConfigured: pick("MODEL_API_KEY"),
     paymentsConfigured: pick("PAYMENT_PROVIDER_KEY"),
     smtpConfigured: pick("SMTP_URL"),
@@ -52,7 +55,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
   });
 
   app.get("/readyz", async (_req, reply) => {
-    const ready = config.databaseConfigured;
+    const ready = config.databaseUrl ? await pingDb(config.databaseUrl) : false;
     const body = HealthSchema.parse({
       status: ready ? "ok" : "degraded",
       service: "api",
