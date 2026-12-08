@@ -1,0 +1,185 @@
+/**
+ * Typed API client (brief §11). One implementation speaks HTTP; in mock
+ * mode MSW intercepts the same URLs, so swapping mock→real needs no UI
+ * change. Errors map to typed kinds the UI can act on.
+ */
+import {
+  AgentDetailSchema,
+  AgentSummarySchema,
+  AuditEventSchema,
+  ChartKindSchema,
+  InvoiceSchema,
+  LedgerEntrySchema,
+  MeSchema,
+  NotificationSchema,
+  PageSchema,
+  PaymentMethodSchema,
+  PublisherSchema,
+  RankedAgentSchema,
+  ReviewSchema,
+  RunSummarySchema,
+  SearchResultSchema,
+  StorySchema,
+  TeamSchema,
+  ToolSchema,
+  type ChartKind,
+  type SearchParams,
+} from "./contract";
+import { z } from "zod";
+
+export type ApiErrorKind =
+  | "network"
+  | "permission"
+  | "not_found"
+  | "rate_limit"
+  | "server"
+  | "validation";
+
+export class ApiError extends Error {
+  kind: ApiErrorKind;
+  status: number;
+  constructor(kind: ApiErrorKind, status: number, message: string) {
+    super(message);
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+
+async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      ...init,
+    });
+  } catch {
+    throw new ApiError("network", 0, "You appear to be offline. Cached pages stay readable; actions are paused.");
+  }
+  if (!res.ok) {
+    let message = `Request failed (${res.status}).`;
+    try {
+      const body = (await res.json()) as { error?: { message?: string } };
+      if (body.error?.message) message = body.error.message;
+    } catch {
+      /* keep generic message */
+    }
+    const kind: ApiErrorKind =
+      res.status === 404 ? "not_found"
+      : res.status === 401 || res.status === 403 ? "permission"
+      : res.status === 409 ? "validation"
+      : res.status === 429 ? "rate_limit"
+      : "server";
+    throw new ApiError(kind, res.status, message);
+  }
+  const json = (await res.json()) as unknown;
+  return schema.parse(json);
+}
+
+function qs(params: Record<string, string | number | boolean | undefined | null>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== "") sp.set(k, String(v));
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : "";
+}
+
+const AgentPage = PageSchema(AgentSummarySchema);
+const TeamPage = PageSchema(TeamSchema);
+const ToolPage = PageSchema(ToolSchema);
+const StoryPage = PageSchema(StorySchema);
+const ReviewPage = PageSchema(ReviewSchema);
+const RunPage = PageSchema(RunSummarySchema);
+const LedgerPage = PageSchema(LedgerEntrySchema);
+const InvoicePage = PageSchema(InvoiceSchema);
+const AuditPage = PageSchema(AuditEventSchema);
+const NotifPage = PageSchema(NotificationSchema);
+
+export const api = {
+  me: () => request("/v1/me", MeSchema),
+  agents: (params: Partial<SearchParams> = {}) =>
+    request(`/v1/agents${qs({ ...params })}`, AgentPage),
+  agent: (slug: string) => request(`/v1/agents/${slug}`, AgentDetailSchema),
+  agentReviews: (slug: string, sort = "most_helpful", cursor?: string | null) =>
+    request(`/v1/agents/${slug}/reviews${qs({ sort, cursor })}`, ReviewPage),
+  postReview: (slug: string, body: { stars: number; title: string; body: string; tags?: string[] }) =>
+    request(`/v1/agents/${slug}/reviews`, ReviewSchema, { method: "POST", body: JSON.stringify(body) }),
+  voteReview: (id: string) =>
+    request(`/v1/reviews/${id}/votes`, z.object({ votedHelpful: z.boolean() }), { method: "POST" }),
+  teams: () => request(`/v1/teams`, TeamPage),
+  team: (slug: string) => request(`/v1/teams/${slug}`, TeamSchema),
+  tools: (type?: string) => request(`/v1/tools${qs({ type })}`, ToolPage),
+  tool: (slug: string) => request(`/v1/tools/${slug}`, ToolSchema),
+  connectTool: (slug: string) =>
+    request(`/v1/tools/${slug}/connect`, ToolSchema, { method: "POST" }),
+  stories: () => request(`/v1/editorial`, StoryPage),
+  story: (slug: string) => request(`/v1/editorial/${slug}`, StorySchema),
+  publisher: (slug: string) =>
+    request(`/v1/publishers/${slug}`, PublisherSchema.extend({ agents: z.array(AgentSummarySchema).optional() })),
+  charts: (kind: ChartKind) =>
+    request(`/v1/charts/${kind}`, z.object({ items: z.array(RankedAgentSchema), total: z.number(), hasMore: z.boolean(), nextCursor: z.string().nullable() })),
+  search: (params: SearchParams) => request(`/v1/search${qs({ ...params })}`, SearchResultSchema),
+  autocomplete: (q: string) =>
+    request(`/v1/search/autocomplete${qs({ q })}`, z.object({
+      agents: z.array(z.object({ slug: z.string(), name: z.string() })),
+      teams: z.array(z.object({ slug: z.string(), name: z.string() })),
+      tools: z.array(z.object({ slug: z.string(), name: z.string() })),
+      publishers: z.array(z.object({ slug: z.string(), name: z.string() })),
+      useCases: z.array(z.object({ slug: z.string(), name: z.string() })),
+    })),
+  installations: () =>
+    request(`/v1/installations`, z.array(z.object({
+      id: z.string(), agentSlug: z.string(), agentName: z.string(), version: z.string(),
+      state: z.enum(["active", "paused"]),
+      approvalMode: z.enum(["ask_every_time", "ask_risky", "autonomous"]).optional(),
+      spendCapMinor: z.number().int().nullable().optional(),
+      updateAvailable: z.boolean().optional(),
+      newScopes: z.array(z.string()).optional(),
+    }))),
+  install: (body: { agentSlug: string; approvalMode?: string; spendCapMinor?: number }) =>
+    request(`/v1/installations`, z.object({ id: z.string(), agentSlug: z.string(), agentName: z.string(), version: z.string(), state: z.enum(["active", "paused"]) }), { method: "POST", body: JSON.stringify(body) }),
+  patchInstallation: (id: string, body: Record<string, unknown>) =>
+    request(`/v1/installations/${id}`, z.record(z.unknown()), { method: "PATCH", body: JSON.stringify(body) }),
+  removeInstallation: async (id: string) => {
+    await fetch(`${BASE}/v1/installations/${id}`, { method: "DELETE", credentials: "same-origin" });
+  },
+  updates: () =>
+    request(`/v1/updates`, z.array(z.object({ id: z.string(), agentSlug: z.string(), agentName: z.string(), version: z.string(), state: z.enum(["active", "paused"]), updateAvailable: z.boolean().optional(), newScopes: z.array(z.string()).optional() }))),
+  applyUpdates: () => request(`/v1/updates/apply`, z.object({ updated: z.boolean() }), { method: "POST" }),
+  wishlist: () => request(`/v1/wishlist`, z.array(AgentSummarySchema)),
+  addWishlist: (slug: string) => request(`/v1/wishlist/${slug}`, z.object({ wishlisted: z.boolean() }), { method: "POST" }),
+  approvals: () =>
+    request(`/v1/approvals`, z.array(z.object({
+      id: z.string(), runId: z.string(), agentSlug: z.string(), title: z.string(),
+      preview: z.string(), details: z.record(z.string()), risk: z.enum(["low", "medium", "high"]),
+      expiresAt: z.string(), state: z.enum(["pending", "approved", "edited", "denied", "expired"]),
+    }))),
+  decideApproval: (id: string, decision: "approved" | "edited" | "denied") =>
+    request(`/v1/approvals/${id}/decide`, z.object({ id: z.string() }), { method: "POST", body: JSON.stringify({ decision }) }),
+  runs: (status?: string) => request(`/v1/runs${qs({ status })}`, RunPage),
+  startRun: (body: { agentSlug: string; task: string }) =>
+    request(`/v1/runs`, z.object({ runId: z.string(), scenario: z.string() }), { method: "POST", body: JSON.stringify(body) }),
+  runScript: (runId: string) =>
+    request(`/v1/runs/${runId}/script`, z.object({ events: z.array(z.object({ delayMs: z.number(), event: z.record(z.unknown()) })) })),
+  startTrial: (slug: string, task: string) =>
+    request(`/v1/agents/${slug}/trials`, z.object({ runId: z.string(), trialsLeft: z.number() }), { method: "POST", body: JSON.stringify({ task }) }),
+  ledger: () => request(`/v1/billing/ledger`, LedgerPage),
+  invoices: () => request(`/v1/billing/invoices`, InvoicePage),
+  paymentMethods: () => request(`/v1/billing/payment-methods`, z.object({ items: z.array(PaymentMethodSchema) })),
+  topup: () =>
+    request(`/v1/billing/topup`, z.object({ status: z.string(), sessionUrl: z.string().optional() }), { method: "POST", body: JSON.stringify({ amountMinor: 1000, currency: "USD" }) }),
+  redeem: (code: string) =>
+    request(`/v1/redeem`, z.object({ creditedMinor: z.number(), balanceMinor: z.number() }), { method: "POST", body: JSON.stringify({ code }) }),
+  audit: () => request(`/v1/audit`, AuditPage),
+  notifications: () => request(`/v1/notifications`, NotifPage),
+  markRead: () => request(`/v1/notifications/read`, z.object({ read: z.boolean() }), { method: "POST", body: JSON.stringify({}) }),
+  exportData: () => request(`/v1/me/export`, z.object({ requestId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify({}) }),
+  deleteRunHistory: async () => {
+    await fetch(`${BASE}/v1/me/run-history`, { method: "DELETE", credentials: "same-origin" });
+  },
+};
+
+export { ChartKindSchema };

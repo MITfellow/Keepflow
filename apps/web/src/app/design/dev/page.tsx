@@ -1,0 +1,42 @@
+"use client";
+
+import * as React from "react";
+import { PageHeader } from "@/components/shell/AppShell";
+import { Chip } from "@/components/ui/Controls";
+import { getMockMode, setMockMode, type MockMode } from "@/mocks/state";
+
+/** Dev-only panel (brief §11): force slow / failing / offline mock responses. */
+export default function DevPanelPage() {
+  const [mode, setMode] = React.useState<MockMode>("normal");
+
+  React.useEffect(() => {
+    setMode(getMockMode());
+  }, []);
+
+  const choose = (m: MockMode) => {
+    setMode(m);
+    setMockMode(m);
+    window.location.reload();
+  };
+
+  return (
+    <>
+      <PageHeader title="Mock controls" contextLine="Developer" />
+      <p className="type-body max-w-xl text-ink-2">
+        Force how the mock API behaves so every loading, error, and offline
+        state can be seen and tested. Reloads the page after each change.
+      </p>
+      <div className="mt-6 flex flex-wrap gap-2">
+        {(["normal", "slow", "failing", "offline"] as const).map((m) => (
+          <Chip key={m} selected={mode === m} onSelect={() => choose(m)}>
+            {m}
+          </Chip>
+        ))}
+      </div>
+      <p className="type-footnote mt-4 text-ink-2">
+        Current mode: <span className="font-medium text-ink">{mode}</span>. Stored
+        locally; reset by choosing normal.
+      </p>
+    </>
+  );
+}

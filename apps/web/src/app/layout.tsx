@@ -4,6 +4,7 @@ import { getLocale, getMessages } from "next-intl/server";
 import { APP_NAME } from "@/lib/config";
 import { themeInitScript } from "@/lib/theme";
 import { QueryProvider } from "@/lib/QueryProvider";
+import { MockProvider } from "@/mocks/MockProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { ToastProvider, TooltipProvider } from "@/components/ui/Feedback";
 import "@/design/globals.css";
@@ -28,17 +29,19 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body>
-        <NextIntlClientProvider locale={locale} messages={messages}>
-          <QueryProvider>
-            <TooltipProvider>
-              <ToastProvider>
-                <AppShell>
-                  <main id="main">{children}</main>
-                </AppShell>
-              </ToastProvider>
-            </TooltipProvider>
-          </QueryProvider>
-        </NextIntlClientProvider>
+        <MockProvider>
+          <NextIntlClientProvider locale={locale} messages={messages}>
+            <QueryProvider>
+              <TooltipProvider>
+                <ToastProvider>
+                  <AppShell>
+                    <main id="main">{children}</main>
+                  </AppShell>
+                </ToastProvider>
+              </TooltipProvider>
+            </QueryProvider>
+          </NextIntlClientProvider>
+        </MockProvider>
       </body>
     </html>
   );
