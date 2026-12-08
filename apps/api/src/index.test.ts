@@ -6,6 +6,7 @@ const UNCONFIGURED = {
   modelProviderConfigured: false,
   paymentsConfigured: false,
   smtpConfigured: false,
+  corsOrigins: [],
 };
 
 describe("health endpoints (M0 skeleton)", () => {

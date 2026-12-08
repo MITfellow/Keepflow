@@ -26,9 +26,15 @@ const CatalogQuerySchema = z.object({
   q: z.string().max(300).optional(),
   category: z.string().max(64).optional(),
   pricingModel: PricingModelSchema.optional(),
-  sort: z.enum(["relevance", "name", "newest", "rating"]).optional(),
+  sort: z.enum(["relevance", "name", "newest", "rating", "success_rate", "cheapest"]).optional(),
   limit: z.number().int().min(1).max(50).optional(),
   cursor: z.string().max(200).optional(),
+  minRating: z.number().min(0).max(5).optional(),
+  verified: z.boolean().optional(),
+  autonomy: z.number().int().min(1).max(5).optional(),
+  modelTier: z.enum(["fast-small", "balanced", "deep-reasoning"]).optional(),
+  maxCostMinor: z.number().int().nonnegative().optional(),
+  maxTaskSeconds: z.number().int().nonnegative().optional(),
 });
 
 const SlugParamsSchema = {
@@ -61,8 +67,11 @@ export function registerCatalogRoutes(app: FastifyInstance, databaseUrl: string 
       const query = CatalogQuerySchema.safeParse(req.query);
       if (!query.success) return err(reply, 400, "validation_error", "Check the catalog filters.");
       try {
-        const { q, category, pricingModel, sort, limit, cursor } = query.data;
-        return reply.send(await listCatalog(db, { q, category, pricingModel, sort, limit: limit ?? 12, cursor }));
+        const { q, category, pricingModel, sort, limit, cursor, minRating, verified, autonomy, modelTier, maxCostMinor, maxTaskSeconds } = query.data;
+        return reply.send(await listCatalog(db, {
+          q, category, pricingModel, sort, limit: limit ?? 12, cursor,
+          minRating, verified, autonomy, modelTier, maxCostMinor, maxTaskSeconds,
+        }));
       } catch (e) {
         if (e instanceof ImportError && e.code === "invalid_cursor") {
           return err(reply, 400, "validation_error", "Cursor is not valid.");
@@ -113,7 +122,10 @@ export function registerCatalogRoutes(app: FastifyInstance, databaseUrl: string 
     {
       schema: {
         params: SlugParamsSchema,
-        response: { 200: jsonSchema(PublisherSchema), ...errorResponses },
+        response: {
+          200: jsonSchema(PublisherSchema.extend({ agents: z.array(AgentSummarySchema).optional() })),
+          ...errorResponses,
+        },
       },
     },
     async (req, reply) => {

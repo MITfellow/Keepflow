@@ -48,11 +48,31 @@ export class ApiError extends Error {
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
+/**
+ * M3 hybrid mode: when NEXT_PUBLIC_API_BASE_URL is set, catalog reads
+ * (agents list/detail, publishers, categories) go to the real API;
+ * everything else (teams, tools, reviews, trials, account) stays on the
+ * MSW mock until its milestone lands. Unset = full mock (tests/CI).
+ */
+export function isRealPath(path: string, realBase: string = BASE): boolean {
+  if (!realBase) return false;
+  if (path === "/v1/agents" || path.startsWith("/v1/agents?")) return true;
+  if (/^\/v1\/agents\/[^/?]+\/?(\?.*)?$/.test(path)) return true;
+  if (path.startsWith("/v1/publishers/")) return true;
+  if (path === "/v1/categories" || path.startsWith("/v1/categories?")) return true;
+  return false;
+}
+
+export function urlFor(path: string): string {
+  return `${isRealPath(path) ? BASE : ""}${path}`;
+}
+
 async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  const real = isRealPath(path);
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, {
-      credentials: "same-origin",
+    res = await fetch(urlFor(path), {
+      credentials: real ? "include" : "same-origin",
       headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
       ...init,
     });
@@ -98,11 +118,76 @@ const LedgerPage = PageSchema(LedgerEntrySchema);
 const InvoicePage = PageSchema(InvoiceSchema);
 const AuditPage = PageSchema(AuditEventSchema);
 const NotifPage = PageSchema(NotificationSchema);
+const ChartsPage = z.object({
+  items: z.array(RankedAgentSchema),
+  total: z.number(),
+  hasMore: z.boolean(),
+  nextCursor: z.string().nullable(),
+});
+
+/**
+ * Rank real catalog agents for a chart kind (M3: charts from stored
+ * data). Pure + exported for tests; mirrors the mock handler's kinds.
+ */
+export function rankAgents(kind: ChartKind, items: import("./contract").AgentSummary[]) {
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  let ranked: typeof items;
+  switch (kind) {
+    case "free":
+      ranked = items.filter((i) => i.pricing.model === "free").sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1) || byName(a, b));
+      break;
+    case "paid":
+      ranked = items.filter((i) => i.pricing.model !== "free").sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1) || byName(a, b));
+      break;
+    case "trending":
+      ranked = [...items].sort((a, b) => b.ratingCount - a.ratingCount || byName(a, b));
+      break;
+    case "success_rate":
+      ranked = [...items].sort((a, b) => (b.successRate ?? -1) - (a.successRate ?? -1) || byName(a, b));
+      break;
+    case "fastest":
+      ranked = items
+        .filter((i): i is typeof i & { avgTaskSeconds: number } => i.avgTaskSeconds !== null)
+        .sort((a, b) => a.avgTaskSeconds - b.avgTaskSeconds || byName(a, b));
+      break;
+    case "cheapest":
+      ranked = items
+        .filter((i): i is typeof i & { costPerTaskMinor: number } => i.costPerTaskMinor !== null)
+        .sort((a, b) => a.costPerTaskMinor - b.costPerTaskMinor || byName(a, b));
+      break;
+  }
+  return ranked.slice(0, 10).map((item, idx) => ({ ...item, rank: idx + 1, rankDelta: 0 }));
+}
 
 export const api = {
   me: () => request("/v1/me", MeSchema),
-  agents: (params: Partial<SearchParams> = {}) =>
-    request(`/v1/agents${qs({ ...params })}`, AgentPage),
+  agents: (params: Partial<SearchParams> = {}) => {
+    if (!BASE) return request(`/v1/agents${qs({ ...params })}`, AgentPage);
+    // Real API subset (M3): search-history/type/integration filters are
+    // search-level concerns (M4) and are not sent to the catalog API.
+    return request(
+      `/v1/agents${qs({
+        q: params.q,
+        category: params.category,
+        pricingModel: params.pricingModel,
+        sort: params.sort,
+        cursor: params.cursor ?? undefined,
+        limit: params.limit,
+        minRating: params.minRating,
+        verified: params.verified,
+        autonomy: params.autonomy,
+        modelTier: params.modelTier,
+        maxCostMinor: params.maxCostMinor,
+        maxTaskSeconds: params.maxTaskSeconds,
+      })}`,
+      AgentPage,
+    );
+  },
+  categories: () =>
+    request(
+      "/v1/categories",
+      z.object({ items: z.array(z.object({ name: z.string(), count: z.number().int() })) }),
+    ),
   agent: (slug: string) => request(`/v1/agents/${slug}`, AgentDetailSchema),
   agentReviews: (slug: string, sort = "most_helpful", cursor?: string | null) =>
     request(`/v1/agents/${slug}/reviews${qs({ sort, cursor })}`, ReviewPage),
@@ -120,8 +205,11 @@ export const api = {
   story: (slug: string) => request(`/v1/editorial/${slug}`, StorySchema),
   publisher: (slug: string) =>
     request(`/v1/publishers/${slug}`, PublisherSchema.extend({ agents: z.array(AgentSummarySchema).optional() })),
-  charts: (kind: ChartKind) =>
-    request(`/v1/charts/${kind}`, z.object({ items: z.array(RankedAgentSchema), total: z.number(), hasMore: z.boolean(), nextCursor: z.string().nullable() })),
+  charts: async (kind: ChartKind) => {
+    if (!BASE) return request(`/v1/charts/${kind}`, ChartsPage);
+    const page = await api.agents({ limit: 50 });
+    return { items: rankAgents(kind, page.items), total: page.total, hasMore: false, nextCursor: null };
+  },
   search: (params: SearchParams) => request(`/v1/search${qs({ ...params })}`, SearchResultSchema),
   autocomplete: (q: string) =>
     request(`/v1/search/autocomplete${qs({ q })}`, z.object({
@@ -145,7 +233,7 @@ export const api = {
   patchInstallation: (id: string, body: Record<string, unknown>) =>
     request(`/v1/installations/${id}`, z.record(z.unknown()), { method: "PATCH", body: JSON.stringify(body) }),
   removeInstallation: async (id: string) => {
-    await fetch(`${BASE}/v1/installations/${id}`, { method: "DELETE", credentials: "same-origin" });
+    await fetch(urlFor(`/v1/installations/${id}`), { method: "DELETE", credentials: "same-origin" });
   },
   updates: () =>
     request(`/v1/updates`, z.array(z.object({ id: z.string(), agentSlug: z.string(), agentName: z.string(), version: z.string(), state: z.enum(["active", "paused"]), updateAvailable: z.boolean().optional(), newScopes: z.array(z.string()).optional() }))),
@@ -153,7 +241,7 @@ export const api = {
   wishlist: () => request(`/v1/wishlist`, z.array(AgentSummarySchema)),
   addWishlist: (slug: string) => request(`/v1/wishlist/${slug}`, z.object({ wishlisted: z.boolean() }), { method: "POST" }),
   removeWishlist: async (slug: string) => {
-    await fetch(`${BASE}/v1/wishlist/${slug}`, { method: "DELETE", credentials: "same-origin" });
+    await fetch(urlFor(`/v1/wishlist/${slug}`), { method: "DELETE", credentials: "same-origin" });
   },
   approvals: () =>
     request(`/v1/approvals`, z.array(z.object({
@@ -182,7 +270,7 @@ export const api = {
   markRead: () => request(`/v1/notifications/read`, z.object({ read: z.boolean() }), { method: "POST", body: JSON.stringify({}) }),
   exportData: () => request(`/v1/me/export`, z.object({ requestId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify({}) }),
   deleteRunHistory: async () => {
-    await fetch(`${BASE}/v1/me/run-history`, { method: "DELETE", credentials: "same-origin" });
+    await fetch(urlFor("/v1/me/run-history"), { method: "DELETE", credentials: "same-origin" });
   },
   report: (slug: string, body: { reason: string; details: string; versionId?: string }) =>
     request(`/v1/agents/${slug}/reports`, z.object({ reportId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify(body) }),

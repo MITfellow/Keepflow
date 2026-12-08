@@ -17,7 +17,10 @@ export function MockProvider({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     const mode = process.env.NEXT_PUBLIC_API_MODE ?? "mock";
-    if (mode !== "mock") {
+    // Real mode (M3): a configured API base URL disables the mock worker
+    // entirely — handlers use wildcard paths and would otherwise
+    // intercept cross-origin catalog reads.
+    if (mode !== "mock" || process.env.NEXT_PUBLIC_API_BASE_URL) {
       setReady(true);
       return;
     }

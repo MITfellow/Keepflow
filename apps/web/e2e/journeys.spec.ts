@@ -13,16 +13,13 @@ test("browse Discover and open an agent", async ({ page }) => {
   const agentLink = page
     .locator('a[href^="/agents/"]:not([href*="collections"]):not([href*="categories"])')
     .first();
-  // Retry-click until navigation lands (shelf scroll + hydration races).
+  await agentLink.scrollIntoViewIfNeeded();
+  await agentLink.click();
+  // Single click + URL poll: re-clicking during a pending soft navigation
+  // cancels it (cold dev-server route compiles can take >10s), which made
+  // the old retry-click loop time out even though the page rendered.
   await expect
-    .poll(
-      async () => {
-        if (/\/agents\/[a-z-]+$/.test(page.url())) return page.url();
-        await agentLink.click({ timeout: 3_000 }).catch(() => undefined);
-        return page.url();
-      },
-      { timeout: 25_000 },
-    )
+    .poll(() => page.url(), { timeout: 45_000 })
     .toMatch(/\/agents\/[a-z-]+$/);
   await expect(page.getByText("Permissions and data")).toBeVisible({ timeout: 15_000 });
 });

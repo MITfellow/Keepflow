@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
 import swagger from "@fastify/swagger";
 import { z } from "zod";
 import { pingDb } from "./db/client.js";
@@ -39,23 +40,33 @@ export interface ApiConfig {
   modelProviderConfigured: boolean;
   paymentsConfigured: boolean;
   smtpConfigured: boolean;
+  corsOrigins: string[];
 }
 
 /** Env-driven config, validated at the boundary (no hidden globals). */
 export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
   const pick = (key: string) => Boolean(env[key]?.trim());
+  // CORS: explicit allowlist only (credentials are used for sessions);
+  // a wildcard is refused and falls back to local-dev origins.
+  const defaults = ["http://127.0.0.1:3100", "http://localhost:3100"];
+  const parsed = (env.CORS_ORIGIN ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== "*");
   return {
     databaseConfigured: pick("DATABASE_URL"),
     databaseUrl: env.DATABASE_URL?.trim() || undefined,
     modelProviderConfigured: pick("MODEL_API_KEY"),
     paymentsConfigured: pick("PAYMENT_PROVIDER_KEY"),
     smtpConfigured: pick("SMTP_URL"),
+    corsOrigins: parsed.length > 0 ? parsed : defaults,
   };
 }
 
 export function buildApp(config: ApiConfig): FastifyInstance {
   const app = Fastify({ logger: false });
   app.register(cookie);
+  app.register(cors, { origin: config.corsOrigins, credentials: true });
   // OpenAPI spec is generated from route schemas (M0 pipeline);
   // served at /openapi.json, written to docs/ by `openapi:generate`.
   app.register(swagger, {

@@ -1,12 +1,17 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { closeDb, getDb } from "./client.js";
 import { runSeed } from "./seed.js";
-import { agents, agentVersions, auditEvents, publishers } from "./schema.js";
+import { agents, agentVersions } from "./schema.js";
 
 /**
  * Seed idempotency (M0/M2 gate): running twice changes nothing.
  * Skipped honestly when DATABASE_URL is unset.
+ *
+ * Cleanup policy: the seeded catalog is idempotent reference data that
+ * other suites (catalog routes/service) and the live dev server depend
+ * on, so this suite deliberately leaves it in place — deleting it here
+ * previously emptied the shared dev database after every verify run.
  */
 const url = process.env.DATABASE_URL;
 const describeDb = url ? describe : describe.skip;
@@ -19,24 +24,8 @@ const AGENT_SLUGS = [
   "meeting-notes",
   "trip-forge",
 ];
-const PUBLISHER_SLUGS = ["harbor-labs", "northwind-systems", "acme-intelligence"];
-
 describeDb("seed (live DB)", () => {
   afterAll(async () => {
-    const db = getDb(url);
-    if (db) {
-      const seeded = await db
-        .select({ id: agents.id })
-        .from(agents)
-        .where(inArray(agents.slug, AGENT_SLUGS));
-      const agentIds = seeded.map((a) => a.id);
-      await db.delete(auditEvents).where(eq(auditEvents.actor, "seed"));
-      if (agentIds.length) {
-        await db.delete(agentVersions).where(inArray(agentVersions.agentId, agentIds));
-        await db.delete(agents).where(inArray(agents.id, agentIds));
-      }
-      await db.delete(publishers).where(inArray(publishers.slug, PUBLISHER_SLUGS));
-    }
     await closeDb();
   });
 

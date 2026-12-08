@@ -9,6 +9,8 @@ import type { ChartKind, SearchParams } from "./contract";
 export const useMe = () => useQuery({ queryKey: ["me"], queryFn: api.me });
 export const useAgents = (params: Partial<SearchParams> = {}) =>
   useQuery({ queryKey: ["agents", params], queryFn: () => api.agents(params) });
+export const useCategories = () =>
+  useQuery({ queryKey: ["categories"], queryFn: () => api.categories() });
 export const useAgent = (slug: string) =>
   useQuery({ queryKey: ["agent", slug], queryFn: () => api.agent(slug), enabled: Boolean(slug) });
 export const useAgentReviews = (slug: string, sort = "most_helpful") =>

@@ -291,9 +291,15 @@ export interface CatalogQuery {
   q?: string;
   category?: string;
   pricingModel?: string;
-  sort?: "relevance" | "name" | "newest" | "rating";
+  sort?: "relevance" | "name" | "newest" | "rating" | "success_rate" | "cheapest";
   limit: number;
   cursor?: string;
+  minRating?: number;
+  verified?: boolean;
+  autonomy?: number;
+  modelTier?: string;
+  maxCostMinor?: number;
+  maxTaskSeconds?: number;
 }
 
 export interface CatalogPage {
@@ -340,6 +346,24 @@ export async function listCatalog(db: Db, query: CatalogQuery): Promise<CatalogP
   if (query.pricingModel) {
     filtered = filtered.filter(({ summary }) => summary.pricing.model === query.pricingModel);
   }
+  if (query.minRating !== undefined) {
+    filtered = filtered.filter(({ summary }) => summary.rating !== null && summary.rating >= query.minRating!);
+  }
+  if (query.verified !== undefined) {
+    filtered = filtered.filter(({ summary }) => summary.publisher.verified === query.verified);
+  }
+  if (query.autonomy !== undefined) {
+    filtered = filtered.filter(({ summary }) => summary.autonomyLevel === query.autonomy);
+  }
+  if (query.modelTier) {
+    filtered = filtered.filter(({ summary }) => summary.capabilityTier === query.modelTier);
+  }
+  if (query.maxCostMinor !== undefined) {
+    filtered = filtered.filter(({ summary }) => summary.costPerTaskMinor !== null && summary.costPerTaskMinor <= query.maxCostMinor!);
+  }
+  if (query.maxTaskSeconds !== undefined) {
+    filtered = filtered.filter(({ summary }) => summary.avgTaskSeconds !== null && summary.avgTaskSeconds <= query.maxTaskSeconds!);
+  }
 
   const sort = query.sort ?? "relevance";
   filtered.sort((a, b) => {
@@ -348,6 +372,18 @@ export async function listCatalog(db: Db, query: CatalogQuery): Promise<CatalogP
       const at = a.e.row.publishedAt?.getTime() ?? 0;
       const bt = b.e.row.publishedAt?.getTime() ?? 0;
       return bt - at;
+    }
+    if (sort === "success_rate") {
+      const ar = a.summary.successRate ?? -1;
+      const br = b.summary.successRate ?? -1;
+      if (br !== ar) return br - ar;
+      return a.summary.name.localeCompare(b.summary.name);
+    }
+    if (sort === "cheapest") {
+      const ac = a.summary.costPerTaskMinor ?? Number.POSITIVE_INFINITY;
+      const bc = b.summary.costPerTaskMinor ?? Number.POSITIVE_INFINITY;
+      if (ac !== bc) return ac - bc;
+      return a.summary.name.localeCompare(b.summary.name);
     }
     // relevance/rating: highest rated first (unrated last), then name.
     const ar = a.summary.rating ?? -1;
@@ -413,15 +449,17 @@ export async function getAgentDetail(
   };
 }
 
-export async function getPublisher(db: Db, slug: string): Promise<Publisher | null> {
+export async function getPublisher(
+  db: Db,
+  slug: string,
+): Promise<(Publisher & { agents?: AgentSummary[] }) | null> {
   const rows = await db.select().from(publishers).where(eq(publishers.slug, slug));
   const pub = rows[0];
   if (!pub) return null;
   const published = await publishedRows(db);
-  const agentCount = new Set(
-    published.filter((p) => p.row.publisherSlug === slug).map((p) => p.row.agentId),
-  ).size;
-  const publisher: Publisher = {
+  const own = published.filter((p) => p.row.publisherSlug === slug);
+  const agentCount = new Set(own.map((p) => p.row.agentId)).size;
+  const publisher: Publisher & { agents?: AgentSummary[] } = {
     id: pub.id,
     slug: pub.slug,
     name: pub.name,
@@ -429,6 +467,9 @@ export async function getPublisher(db: Db, slug: string): Promise<Publisher | nu
     bio: pub.bio ?? undefined,
     websiteUrl: pub.websiteUrl ?? undefined,
     agentCount,
+    agents: own
+      .map((p) => toSummary(p.row, p.manifest))
+      .sort((a, b) => a.name.localeCompare(b.name)),
   };
   return publisher;
 }
