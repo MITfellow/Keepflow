@@ -1,6 +1,9 @@
 import Fastify, { type FastifyInstance } from "fastify";
+import cookie from "@fastify/cookie";
 import { z } from "zod";
 import { pingDb } from "./db/client.js";
+import { registerAuthRoutes } from "./routes/auth.js";
+import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 
 /**
  * AgentStore API (M0 skeleton).
@@ -49,6 +52,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
 
 export function buildApp(config: ApiConfig): FastifyInstance {
   const app = Fastify({ logger: false });
+  app.register(cookie);
+
+  registerAuthRoutes(app, config.databaseUrl);
+  registerWorkspaceRoutes(app, config.databaseUrl);
 
   app.get("/healthz", async () => {
     return HealthSchema.parse({ status: "ok", service: "api", version: "0.1.0-m0" });

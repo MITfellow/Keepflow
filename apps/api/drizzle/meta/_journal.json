@@ -8,6 +8,13 @@
       "when": 1796734275869,
       "tag": "0000_certain_white_queen",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796734850891,
+      "tag": "0001_sessions_invites",
+      "breakpoints": true
     }
   ]
 }
