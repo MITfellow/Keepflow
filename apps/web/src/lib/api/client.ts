@@ -151,6 +151,9 @@ export const api = {
   applyUpdates: () => request(`/v1/updates/apply`, z.object({ updated: z.boolean() }), { method: "POST" }),
   wishlist: () => request(`/v1/wishlist`, z.array(AgentSummarySchema)),
   addWishlist: (slug: string) => request(`/v1/wishlist/${slug}`, z.object({ wishlisted: z.boolean() }), { method: "POST" }),
+  removeWishlist: async (slug: string) => {
+    await fetch(`${BASE}/v1/wishlist/${slug}`, { method: "DELETE", credentials: "same-origin" });
+  },
   approvals: () =>
     request(`/v1/approvals`, z.array(z.object({
       id: z.string(), runId: z.string(), agentSlug: z.string(), title: z.string(),
@@ -180,6 +183,10 @@ export const api = {
   deleteRunHistory: async () => {
     await fetch(`${BASE}/v1/me/run-history`, { method: "DELETE", credentials: "same-origin" });
   },
+  report: (slug: string, body: { reason: string; details: string; versionId?: string }) =>
+    request(`/v1/agents/${slug}/reports`, z.object({ reportId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify(body) }),
+  sampleRun: (slug: string) =>
+    request(`/v1/agents/${slug}/sample-run`, z.object({ events: z.array(z.object({ delayMs: z.number(), event: z.record(z.unknown()) })) })),
 };
 
 export { ChartKindSchema };

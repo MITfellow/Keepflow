@@ -18,6 +18,7 @@ import { cn } from "@/lib/cn";
 import { APP_NAME } from "@/lib/config";
 import { SearchField } from "@/components/ui/FormFields";
 import { AppLogo } from "@/components/ui/AppLogo";
+import { CompareTray } from "@/components/domain/CompareTray";
 import { Tooltip } from "@/components/ui/Feedback";
 
 interface NavItem {
@@ -257,10 +258,13 @@ export function PageHeader({
   title,
   contextLine,
   trailing,
+  hideExpandedTitle,
 }: {
   title: string;
   contextLine?: string;
   trailing?: React.ReactNode;
+  /** Agent detail: the band carries the name; header shows it only collapsed (§8.5). */
+  hideExpandedTitle?: boolean;
 }) {
   const [collapsed, setCollapsed] = React.useState(false);
 
@@ -289,11 +293,14 @@ export function PageHeader({
             </p>
           ) : null}
           <h1
+            aria-hidden={hideExpandedTitle && !collapsed ? true : undefined}
             className={cn(
               "truncate transition-all duration-base ease-standard motion-reduce:transition-none",
               collapsed
                 ? "type-headline text-center"
-                : "type-large-title text-left",
+                : hideExpandedTitle
+                  ? "type-large-title text-left opacity-0"
+                  : "type-large-title text-left",
             )}
           >
             {title}
@@ -332,6 +339,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
       <TabBar />
+      <CompareTray />
     </div>
   );
 }

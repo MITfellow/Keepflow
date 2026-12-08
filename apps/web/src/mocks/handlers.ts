@@ -95,6 +95,28 @@ export const handlers = [
     return page(items.map(agentView).filter(Boolean), url);
   }),
 
+  http.post("*/v1/agents/:slug/reports", async () => {
+    const f = await latency();
+    if (f) return f;
+    return ok({ reportId: `rep-${Date.now()}`, status: "open" }, 201);
+  }),
+
+  http.get("*/v1/agents/:slug/sample-run", async ({ params }) => {
+    const f = await latency();
+    if (f) return f;
+    const db = getDb();
+    const agent = db.agentBySlug(String(params.slug));
+    if (!agent) return err("not_found", "Agent not found.", 404);
+    const events = simulateRun({
+      runId: `sample-${agent.slug}`,
+      agentSlug: agent.slug,
+      agentName: agent.name,
+      task: agent.canDo[0] ?? "Sample task",
+      scenario: "success",
+    });
+    return ok({ events });
+  }),
+
   http.get("*/v1/agents/:slug", async ({ params }) => {
     const f = await latency();
     if (f) return f;

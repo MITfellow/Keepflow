@@ -142,6 +142,11 @@ p {
   width: 22px;
   height: 22px;
 }
+.radio-input {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
 .radio-dot {
   width: 11px;
   height: 11px;
@@ -189,6 +194,34 @@ p {
 }
 .filter-sticky {
   top: 41px;
+}
+.seg-h {
+  height: 14px;
+}
+.type-scene-title {
+  font-size: 15px;
+  line-height: 19px;
+  font-weight: 600;
+}
+.preview-phone {
+  aspect-ratio: 9 / 19.5;
+  border-radius: 28px;
+}
+.preview-desktop {
+  aspect-ratio: 16 / 10;
+}
+.skel-hero-avatar {
+  width: 118px;
+  height: 118px;
+  border-radius: 26px;
+}
+.preview-frame-radius {
+  border-radius: 28px;
+}
+@media (min-width: 768px) {
+  .reviews-grid {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
 }
 .full-bleed {
   /* Escape the shell's page padding only (never under the sidebar). */
