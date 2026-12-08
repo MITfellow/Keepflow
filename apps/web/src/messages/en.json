@@ -1,0 +1,24 @@
+{
+  "nav": {
+    "discover": "Discover",
+    "agents": "Agents",
+    "teams": "Teams",
+    "tools": "Tools",
+    "search": "Search",
+    "workspace": "Workspace",
+    "myAgents": "My Agents",
+    "runs": "Runs",
+    "approvals": "Approvals",
+    "wishlist": "Wishlist",
+    "signIn": "Sign In"
+  },
+  "shell": {
+    "foundationTitle": "Foundation in progress",
+    "foundationBody": "This screen arrives in a later phase. The design system, tokens, and shell are real and reviewable now at /design."
+  },
+  "common": {
+    "add": "Add",
+    "open": "Open",
+    "seeAll": "See All"
+  }
+}

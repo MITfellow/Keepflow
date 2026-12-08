@@ -1,0 +1,96 @@
+import * as React from "react";
+import { Slot } from "@radix-ui/react-slot";
+import { cn } from "@/lib/cn";
+
+export type ButtonVariant =
+  | "tonal"
+  | "primary"
+  | "secondary"
+  | "plain"
+  | "destructive-plain"
+  | "icon";
+export type ButtonSize = "small" | "medium" | "large";
+
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  asChild?: boolean;
+  loading?: boolean;
+}
+
+const base =
+  "relative inline-flex items-center justify-center gap-2 rounded-pill font-semibold whitespace-nowrap select-none transition-transform duration-press ease-out active:scale-97 disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+const variants: Record<ButtonVariant, string> = {
+  tonal:
+    "bg-surface-2 text-accent-text hover:bg-surface-3",
+  primary: "bg-accent text-white hover:brightness-110",
+  secondary:
+    "bg-surface text-ink border border-line-strong hover:bg-surface-2",
+  plain: "bg-transparent text-accent-text hover:underline",
+  "destructive-plain": "bg-transparent text-danger hover:underline",
+  icon: "bg-surface-2 text-ink hover:bg-surface-3 rounded-full p-0",
+};
+
+const sizes: Record<ButtonSize, string> = {
+  small: "h-7 px-3 type-subhead",
+  medium: "h-9 px-4 type-subhead",
+  large: "h-12 px-6 type-headline",
+};
+
+const iconSizes: Record<ButtonSize, string> = {
+  small: "h-9 w-9",
+  medium: "h-9 w-9",
+  large: "h-11 w-11",
+};
+
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  (
+    {
+      variant = "tonal",
+      size = "medium",
+      asChild = false,
+      loading = false,
+      className,
+      children,
+      disabled,
+      ...props
+    },
+    ref,
+  ) => {
+    const Comp = asChild ? Slot : "button";
+    const isDisabled = disabled || loading;
+    return (
+      <Comp
+        ref={ref}
+        className={cn(
+          base,
+          variants[variant],
+          variant === "icon" ? iconSizes[size] : sizes[size],
+          className,
+        )}
+        disabled={asChild ? undefined : isDisabled}
+        aria-disabled={isDisabled || undefined}
+        aria-busy={loading || undefined}
+        {...props}
+      >
+        {loading ? (
+          <>
+            <span aria-hidden className="invisible">
+              {children}
+            </span>
+            <span
+              aria-hidden
+              className="absolute inset-0 flex items-center justify-center"
+            >
+              <span className="block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+            </span>
+          </>
+        ) : (
+          children
+        )}
+      </Comp>
+    );
+  },
+);
+Button.displayName = "Button";

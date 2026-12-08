@@ -1,0 +1,106 @@
+/**
+ * AgentStore design tokens — the single source of truth (brief §5).
+ * Every color, radius, duration and shadow in the app comes from here.
+ * Light theme is :root; dark theme is .dark on <html>. Values are exact
+ * from the Frontend/UI Master Build Prompt §5.
+ */
+:root {
+  /* Color — light */
+  --bg: #ffffff;
+  --bg-grouped: #f5f5f7;
+  --surface: #ffffff;
+  --surface-2: #f5f5f7;
+  --surface-3: #e8e8ed;
+  --line: rgba(0, 0, 0, 0.08);
+  --line-strong: rgba(0, 0, 0, 0.16);
+  --text: #1d1d1f;
+  --text-2: #6e6e73;
+  --text-3: #8a8a8e;
+  --accent: #0071e3;
+  --accent-text: #0066cc;
+  --accent-tint: rgba(0, 113, 227, 0.1);
+  --success: #1a7f37;
+  --warning: #b25e00;
+  --danger: #d70015;
+  --bar: rgba(255, 255, 255, 0.72);
+
+  /* Radius */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  /* Elevation (light) */
+  --e1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.06);
+  --e2: 0 8px 30px rgba(0, 0, 0, 0.12);
+  --e3: 0 24px 80px rgba(0, 0, 0, 0.22);
+
+  /* Motion */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --dur-hero: 500ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Z-index */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-nav: 20;
+  --z-dropdown: 30;
+  --z-sheet-backdrop: 40;
+  --z-sheet: 50;
+  --z-toast: 60;
+  --z-palette: 70;
+
+  color-scheme: light;
+}
+
+.dark {
+  /* Color — dark (designed, not inverted) */
+  --bg: #000000;
+  --bg-grouped: #000000;
+  --surface: #1c1c1e;
+  --surface-2: #2c2c2e;
+  --surface-3: #3a3a3c;
+  --line: rgba(255, 255, 255, 0.12);
+  --line-strong: rgba(255, 255, 255, 0.22);
+  --text: #f5f5f7;
+  --text-2: #a1a1a6;
+  --text-3: #6e6e73;
+  --accent: #0071e3;
+  --accent-text: #2997ff;
+  --accent-tint: rgba(41, 151, 255, 0.16);
+  --success: #30d158;
+  --warning: #ff9f0a;
+  --danger: #ff453a;
+  --bar: rgba(22, 22, 23, 0.72);
+
+  /* Elevation in dark mode: lighter surfaces + hairline, not shadows */
+  --e1: 0 0 0 0.5px var(--line);
+  --e2: 0 0 0 0.5px var(--line-strong);
+  --e3: 0 0 0 0.5px var(--line-strong);
+
+  color-scheme: dark;
+}
+
+/* Fallback material where backdrop-filter or transparency preferences say no */
+@supports not (backdrop-filter: blur(1px)) {
+  :root {
+    --bar: #ffffff;
+  }
+  .dark {
+    --bar: #161617;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --bar: #ffffff;
+  }
+  .dark {
+    --bar: #161617;
+  }
+}

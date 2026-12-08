@@ -1,0 +1,21 @@
+{
+  "name": "agentstore",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @agentstore/web dev",
+    "build": "pnpm --filter @agentstore/web build",
+    "start": "pnpm --filter @agentstore/web start",
+    "lint": "pnpm --filter @agentstore/web lint",
+    "typecheck": "pnpm --filter @agentstore/web typecheck",
+    "test": "pnpm --filter @agentstore/web test",
+    "verify": "pnpm --filter @agentstore/web verify"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": []
+  }
+}
