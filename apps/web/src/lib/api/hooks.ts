@@ -34,6 +34,8 @@ export const useSearch = (params: SearchParams | null) =>
     queryKey: ["search", params],
     queryFn: () => api.search(params as SearchParams),
     enabled: Boolean(params?.q),
+    // Previous results stay visible while new ones load (brief §9.5).
+    placeholderData: (prev) => prev,
   });
 export const useAutocomplete = (q: string) =>
   useQuery({

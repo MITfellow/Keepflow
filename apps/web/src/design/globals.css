@@ -223,6 +223,24 @@ p {
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   }
 }
+@media (min-width: 1024px) {
+  .leaderboard-aside {
+    position: sticky;
+    top: 57px;
+  }
+}
+.compare-table .compare-first-col {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  background: var(--bg);
+  min-width: 132px;
+}
+@media (min-width: 768px) {
+  .leaderboard-grid {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
+  }
+}
 .console-col {
   max-width: 720px;
 }

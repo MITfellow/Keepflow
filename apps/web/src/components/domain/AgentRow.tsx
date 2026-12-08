@@ -19,7 +19,7 @@ export function idleLabelFor(agent: Pick<AgentSummary, "pricing" | "waitlist">):
     case "subscription":
       return "Subscribe";
     case "usage":
-      return agent.pricing.displayText;
+      return "Hire";
   }
 }
 
