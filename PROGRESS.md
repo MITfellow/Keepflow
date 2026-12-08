@@ -4,8 +4,8 @@ Read this first at the start of every session. Updated after every meaningful un
 
 ## Current state
 
-- **Phase:** Planning complete — **AWAITING OWNER GO-AHEAD** (brief §2.5 checkpoint 1). No production code written yet; nothing to run in this repo yet.
-- **Milestone:** pre-M0. Next milestone after go-ahead: **M0 Foundations** (`docs/09-roadmap.md`).
+- **Phase:** Planning complete; hostile review complete and fixed. **Frontend track started** (owner supplied the Frontend/UI Master Build Prompt and said "continue"). Backend M0 still awaits the earlier go-ahead checkpoint — the one-page summary below stands; frontend P0/P1 proceeds per the new brief, stopping at its Checkpoint 1.
+- **Milestone:** pre-M0 (backend). Frontend: P0 foundations in progress.
 - **Date:** 2026-12-08.
 
 ## Done
@@ -15,10 +15,12 @@ Read this first at the start of every session. Updated after every meaningful un
 - Planning docs written: `docs/00-vision.md` … `docs/09-roadmap.md` + `docs/openapi.yaml`.
 - ADRs: 0001 location/legacy, 0002 stack, 0003 infra-without-Docker, 0004 sandbox-WSL2, 0005 scope boundaries, 0006 remote agents deferred.
 - Legacy repo (`C:\Users\DELL\Desktop\App Store`) Phase-1 UI mechanism finished and verified there (179 tests green, screenshots at 375/768/1280); Phase-2 skipped per owner. Its `docs/progress.md` records the pivot.
+- **Hostile self-review complete** (fresh-context subagent, all 22 planning files): 13 blockers, 14 majors, 9 minors — **all fixed and committed** (`docs: hostile review fixes`). Verified clean after fixes: `openapi.yaml` parses (PyYAML, 90 paths, all `$ref`s resolve), 214 unique R-xxx with 214 ACs, no leftover contradiction strings (grep scan empty). One reviewer finding (m7 healthz/readyz "missing") was incorrect — both were already in the spec; verified present.
+- **One-page summary to owner** (architecture / top risks / decisions needing input): planning docs committed; stack Next.js+Fastify+Drizzle+pg-boss (ADR-0002), WSL2 services+sandbox (no Docker, owner decision), declarative+code agents only (remote deferred, ADR-0006). Top risks: pg-boss outbox + gVisor/Firecracker availability unverified until M0; disk 13.3 GB free; no GitHub repo yet (CI activation needs owner approval); no model/payment keys (honest not-configured states designed); taxonomy/pricing canonicalization at M2. Decisions needing input: approve GitHub repo creation; approve M0 backend start. Frontend brief (below) now leads until its Checkpoint 1.
 
 ## In progress
 
-- Hostile self-review of planning docs (brief §15.4) → findings fixed → final one-page summary to owner → **wait for go-ahead**.
+- Frontend P0→P1 per the Frontend/UI Master Build Prompt: decisions + principles docs, scaffold `apps/web`, tokens/theme, `/design` specimen, primitives, shell → **Checkpoint 1 screenshots, then stop**.
 
 ## Next (after go-ahead)
 
