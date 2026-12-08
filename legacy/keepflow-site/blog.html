@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="index,follow,max-image-preview:large" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Journal — Keepflow</title>
+  <meta name="description" content="Notes from Keepflow on agent design, scopes, approval gates, and the review process behind the store." />
+  <link rel="canonical" href="https://keepflow.in/blog" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Keepflow" />
+  <meta property="og:url" content="https://keepflow.in/blog" />
+  <meta property="og:title" content="Journal — Keepflow" />
+  <meta property="og:description" content="Notes on agent design, scopes, approval gates, and the review process." />
+  <meta property="og:image" content="https://keepflow.in/og-image.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Journal — Keepflow" />
+  <meta name="twitter:description" content="Notes on agent design, scopes, approval gates, and the review process." />
+  <meta name="twitter:image" content="https://keepflow.in/og-image.svg" />
+
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"Blog","name":"Keepflow Journal","url":"https://keepflow.in/blog","description":"Notes on agent design, scopes, approval gates, and the review process.","isPartOf":{"@type":"WebSite","name":"Keepflow","url":"https://keepflow.in/"}}
+  </script>
+
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("keepflow-theme");
+        if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/store.css" />
+
+  <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-W465H4F7"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-W465H4F7" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+
+  <header class="nav" id="site-nav">
+    <div class="nav__inner">
+      <a class="brand" href="/" aria-label="Keepflow home"><img src="/logo.svg" alt="" width="26" height="23" />Keepflow</a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="/product">Agents</a>
+        <a href="/use-cases">Collections</a>
+        <a href="/how-it-works">How it works</a>
+        <a href="/blog" aria-current="page">Journal</a>
+        <a href="/about">About</a>
+      </nav>
+      <div class="nav__actions">
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to dark appearance" aria-pressed="false">
+          <svg class="lucide lucide-moon icon-moon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></svg>
+          <svg class="lucide lucide-sun icon-sun" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg>
+        </button>
+        <a class="icon-btn" href="/product" aria-label="Search agents"><svg class="lucide lucide-search" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg>
+        </a>
+        <a class="btn btn--primary btn--sm" href="/download">Get Keepflow</a>
+        <button class="icon-btn nav__burger" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu"><svg class="lucide lucide-menu" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero wrap">
+      <span class="kicker">Journal</span>
+      <h1>Notes on agents that stop.</h1>
+      <p>Short essays on scope, approval, review, and the unglamorous parts of making an agent trustworthy.</p>
+    </section>
+
+    <section class="section section--tight" style="padding-top:0">
+      <div class="wrap">
+        <div class="posts">
+          <article class="post">
+            <time datetime="2026-11-24">Nov 24, 2026</time>
+            <div>
+              <h3>Why we put a pause before the purchase</h3>
+              <p>A fast agent that buys the wrong thing is slower than a careful one. The pause is not friction for its own sake; it is where the agent proves it understood the amount, the seller, and the reason. We would rather ship a store that stops too often than one that surprises you once.</p>
+            </div>
+          </article>
+
+          <article class="post">
+            <time datetime="2026-11-12">Nov 12, 2026</time>
+            <div>
+              <h3>A scope list should fit on a napkin</h3>
+              <p>If you need a settings page to understand what an agent can touch, the scope is too broad. We ask makers to describe access in the same words a person would use: read the receipts, draft the reply, never send. Plain language is a security feature because it lets you say no with confidence.</p>
+            </div>
+          </article>
+
+          <article class="post">
+            <time datetime="2026-10-30">Oct 30, 2026</time>
+            <div>
+              <h3>The agent that reads the contract, not signs it</h3>
+              <p>Notary was one of the first listings we tested. It flags renewal dates, unusual liability terms, and the sentences a lawyer should read. It does not sign, initial, or agree to anything. The value is not that it replaces a lawyer; it is that you arrive at the conversation already knowing where to look.</p>
+            </div>
+          </article>
+
+          <article class="post">
+            <time datetime="2026-10-14">Oct 14, 2026</time>
+            <div>
+              <h3>What “reviewed” means on a listing</h3>
+              <p>It means four checks, not a vibe. The job is narrow. The scopes match the job. The dangerous steps pause. The trail is readable. When an agent changes its scopes or its pricing, it goes back through the same four checks. A listing that fails is removed rather than quietly patched.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--paper">
+      <div class="wrap split">
+        <div>
+          <span class="kicker">Read next</span>
+          <h2 class="h2" style="margin-top:14px">The rules, in full.</h2>
+          <p class="lead" style="margin-top:20px">This is where we think out loud. The trust model is where the rules actually live.</p>
+          <p style="margin-top:20px"><a class="link" href="/how-it-works">How Keepflow works
+            <svg class="lucide lucide-arrow-right" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
+          </a></p>
+        </div>
+        <div class="sticky-note">
+          <h3>No newsletter pop-up</h3>
+          <p>We would rather you read when you want to. If you want install access, the waitlist is on the download page.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <div class="footer__grid">
+        <div class="footer__brand"><a class="brand" href="/"><img src="/logo.svg" alt="" width="26" height="23" />Keepflow</a><p>The store for agents that ask before they act. Browse by job, scope the access, approve the finish.</p></div>
+        <div class="footer__col"><h4>Store</h4><a href="/product">All agents</a><a href="/use-cases">Collections</a><a href="/download">Get Keepflow</a></div>
+        <div class="footer__col"><h4>Company</h4><a href="/about">About</a><a href="/how-it-works">How it works</a><a href="/blog">Journal</a></div>
+        <div class="footer__col"><h4>Developers</h4><a href="/about#publish">Publish an agent</a><a href="/about#review">Review guidelines</a><a href="/how-it-works">Trust model</a></div>
+      </div>
+      <div class="footer__base"><span>© <span data-year>2026</span> Keepflow</span><span class="mono">keepflow.in</span></div>
+    </div>
+  </footer>
+
+  <script src="/store.js"></script>
+</body>
+</html>

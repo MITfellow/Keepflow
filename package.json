@@ -13,7 +13,7 @@
     "lint": "pnpm --filter @agentstore/web lint",
     "typecheck": "pnpm --filter @agentstore/web typecheck",
     "test": "pnpm --filter @agentstore/web test",
-    "verify": "pnpm --filter @agentstore/web verify && pnpm --filter @agentstore/api typecheck && pnpm --filter @agentstore/api lint && pnpm --filter @agentstore/api test",
+    "verify": "pnpm --filter @agentstore/web verify && pnpm --filter @agentstore/api typecheck && pnpm --filter @agentstore/api lint && pnpm --filter @agentstore/api test && pnpm --filter @agentstore/marketing lint && pnpm --filter @agentstore/marketing typecheck && pnpm --filter @agentstore/docs lint && pnpm --filter @agentstore/docs typecheck",
     "dev:api": "pnpm --filter @agentstore/api dev",
     "test:api": "pnpm --filter @agentstore/api test"
   },

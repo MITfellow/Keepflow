@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="index,follow,max-image-preview:large" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Keepflow — the store for agents</title>
+  <meta name="description" content="Keepflow is the store for agents. Find one for the job you keep putting off, give it only the access it needs, and approve anything that spends, sends, or shares." />
+  <link rel="canonical" href="https://keepflow.in/" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Keepflow" />
+  <meta property="og:url" content="https://keepflow.in/" />
+  <meta property="og:title" content="Keepflow — the store for agents" />
+  <meta property="og:description" content="Find an agent for the job you keep putting off. Grant only the access it needs. Approve anything that spends, sends, or shares." />
+  <meta property="og:image" content="https://keepflow.in/og-image.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Keepflow — the store for agents" />
+  <meta name="twitter:description" content="Find an agent for the job you keep putting off. Grant only the access it needs. Approve anything that spends, sends, or shares." />
+  <meta name="twitter:image" content="https://keepflow.in/og-image.svg" />
+
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebSite","name":"Keepflow","url":"https://keepflow.in/","description":"The store for AI agents. Browse by job, scope the access, approve the finish.","publisher":{"@type":"Organization","name":"Keepflow","url":"https://keepflow.in/","logo":"https://keepflow.in/logo.svg"}}
+  </script>
+
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("keepflow-theme");
+        if (t === "dark" || t === "light") {
+          document.documentElement.setAttribute("data-theme", t);
+        }
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/store.css" />
+
+  <!-- Google Tag Manager -->
+  <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-W465H4F7"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-W465H4F7" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+
+  <header class="nav" id="site-nav">
+    <div class="nav__inner">
+      <a class="brand" href="/" aria-label="Keepflow home">
+        <img src="/logo.svg" alt="" width="26" height="23" />
+        Keepflow
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="/product" aria-current="page">Agents</a>
+        <a href="/use-cases">Collections</a>
+        <a href="/how-it-works">How it works</a>
+        <a href="/blog">Journal</a>
+        <a href="/about">About</a>
+      </nav>
+      <div class="nav__actions">
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to dark appearance" aria-pressed="false">
+          <svg class="lucide lucide-moon icon-moon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></svg>
+          <svg class="lucide lucide-sun icon-sun" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg>
+        </button>
+        <a class="icon-btn" href="/product" aria-label="Search agents"><svg class="lucide lucide-search" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg>
+        </a>
+        <a class="btn btn--primary btn--sm" href="/download">Get Keepflow</a>
+        <button class="icon-btn nav__burger" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu"><svg class="lucide lucide-menu" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap">
+      <div class="hero__grid">
+        <div class="hero__copy">
+          <span class="kicker">Keepflow · the store for agents</span>
+          <h1 class="display">Agents that finish the work.</h1>
+          <p class="lead">Find an agent for the job you keep putting off. Give it only the access it needs — then approve anything that spends, sends, or shares.</p>
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="/product">Browse agents</a>
+            <a class="btn btn--ghost" href="/how-it-works">How it works</a>
+          </div>
+          <p class="hero__proof"><svg class="lucide lucide-shield-check" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+            We are early. Every agent is reviewed, scoped to the job, and reversible.
+          </p>
+        </div>
+
+        <div class="hero__visual">
+          <div class="console" role="img" aria-label="An agent named Scout comparing payroll vendors and pausing for approval before sending.">
+            <div class="console__bar" aria-hidden="true">
+              <i></i><i></i><i></i>
+              <span>keepflow / scout</span>
+            </div>
+            <div class="console__body">
+              <div class="console__agent">
+                <span class="tile tile--research" aria-hidden="true"><svg class="lucide lucide-search" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg></span>
+                <div>
+                  <strong>Scout</strong>
+                  <small>Research agent <span class="verified">· Verified</span></small>
+                </div>
+              </div>
+              <p class="console__task">Compare three payroll vendors for a <b>40-person team</b>.</p>
+              <div class="steps">
+                <div class="step">
+                  <span class="mark">✓</span>
+                  <span>Read vendor pricing pages</span>
+                  <span class="state">done</span>
+                </div>
+                <div class="step">
+                  <span class="mark">✓</span>
+                  <span>Extracted 12 plan limits</span>
+                  <span class="state">done</span>
+                </div>
+                <div class="step is-running">
+                  <span class="mark">•</span>
+                  <span>Built a comparison table</span>
+                  <span class="state">running</span>
+                </div>
+                <div class="step is-gate">
+                  <span class="mark">!</span>
+                  <span>Ready to share with finance</span>
+                  <span class="state">needs you</span>
+                </div>
+              </div>
+              <div class="console__permissions">
+                <p>Access · <b>web read, files read</b><br />No spending. No sending.</p>
+                <button class="approve" type="button" data-approve>Approve</button>
+              </div>
+            </div>
+          </div>
+          <div class="floating-note" aria-hidden="true">
+            <span class="dot"></span>
+            <span><b>Gate held.</b> Nothing has left your desk yet.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="featured">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <span class="kicker">Early preview</span>
+            <h2 class="h2" style="margin-top:18px">Start with one job.</h2>
+          </div>
+          <p>Start with the job that drains your week. One agent, one clear job — add the next only when you trust the trail.</p>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Filter agents by category" style="margin-bottom:28px">
+          <button class="tab is-active" type="button" role="tab" aria-selected="true" data-filter="all">All</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="productivity">Productivity</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="research">Research</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="finance">Finance</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="communication">Communication</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="home">Home</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="developer">Developer</button>
+        </div>
+
+        <div class="agents" data-catalog>
+          <article class="agent" data-agent-card data-name="Scout" data-maker="Northwind Studio" data-category="research" data-category-label="Research" data-job="Compare vendors and build a decision brief." data-blurb="Scout reads pricing pages, normalizes the plans, and leaves you with one table and a recommendation. It never contacts a vendor without your approval." data-rating="Early preview" data-price="Free" data-scopes="Web read|Files read|Notes write">
+            <div class="agent__top">
+              <span class="tile tile--research" aria-hidden="true"><svg class="lucide lucide-search" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg></span>
+              <button class="get" type="button" aria-label="Get Scout">Get</button>
+            </div>
+            <h3>Scout</h3>
+            <p class="agent__job">Compare vendors and build a decision brief.</p>
+            <div class="agent__meta"><span>Preview</span><span class="sep"></span><span>Research</span><span class="sep"></span><span>Free</span></div>
+          </article>
+
+          <article class="agent" data-agent-card data-name="Ledger" data-maker="Ledger Labs" data-category="finance" data-category-label="Finance" data-job="Reconcile receipts and file expense reports." data-blurb="Point Ledger at a folder of receipts. It matches each one to a transaction, flags what is missing, and prepares the report for your review before anything is submitted." data-rating="Early preview" data-price="Free" data-scopes="Files read|Bank read|Reports draft">
+            <div class="agent__top">
+              <span class="tile tile--finance" aria-hidden="true"><svg class="lucide lucide-receipt" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M12 17V7" /><path d="M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8" /><path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z" /></svg></span>
+              <button class="get" type="button" aria-label="Get Ledger">Get</button>
+            </div>
+            <h3>Ledger</h3>
+            <p class="agent__job">Reconcile receipts and file expense reports.</p>
+            <div class="agent__meta"><span>Preview</span><span class="sep"></span><span>Finance</span><span class="sep"></span><span>Free</span></div>
+          </article>
+
+          <article class="agent" data-agent-card data-name="Relay" data-maker="Relay Works" data-category="communication" data-category-label="Communication" data-job="Triage your inbox and draft replies in your voice." data-blurb="Relay sorts the inbox by what needs a decision, a reply, or nothing at all. Drafts stay in your drafts folder until you send them." data-rating="Early preview" data-price="$6/mo" data-scopes="Mail read|Mail draft|Calendar read">
+            <div class="agent__top">
+              <span class="tile tile--communication" aria-hidden="true"><svg class="lucide lucide-inbox" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" /><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11" /></svg></span>
+              <button class="get" type="button" aria-label="Get Relay">Get</button>
+            </div>
+            <h3>Relay</h3>
+            <p class="agent__job">Triage your inbox and draft replies in your voice.</p>
+            <div class="agent__meta"><span>Preview</span><span class="sep"></span><span>Communication</span><span class="sep"></span><span>$6/mo</span></div>
+          </article>
+
+          <article class="agent" data-agent-card data-name="Sift" data-maker="Sift Research" data-category="research" data-category-label="Research" data-job="Turn long documents into decision-ready summaries." data-blurb="Sift reads the report, the contract, or the thread and returns the three points that change your decision, with the page each came from." data-rating="Early preview" data-price="Free" data-scopes="Files read|Web read|Notes write">
+            <div class="agent__top">
+              <span class="tile tile--research" aria-hidden="true"><svg class="lucide lucide-file-text" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg></span>
+              <button class="get" type="button" aria-label="Get Sift">Get</button>
+            </div>
+            <h3>Sift</h3>
+            <p class="agent__job">Turn long documents into decision-ready summaries.</p>
+            <div class="agent__meta"><span>Preview</span><span class="sep"></span><span>Research</span><span class="sep"></span><span>Free</span></div>
+          </article>
+
+          <article class="agent" data-agent-card data-name="Brief" data-maker="Keepflow" data-category="productivity" data-category-label="Productivity" data-job="Prepare your morning across calendar, mail, and news." data-blurb="Brief assembles one short page: what changed, what is due, and the three things that actually need you today. It reads widely and writes nothing outside your desk." data-rating="Early preview" data-price="Free" data-scopes="Calendar read|Mail read|News read">
+            <div class="agent__top">
+              <span class="tile tile--productivity" aria-hidden="true"><svg class="lucide lucide-sun" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg></span>
+              <button class="get" type="button" aria-label="Get Brief">Get</button>
+            </div>
+            <h3>Brief</h3>
+            <p class="agent__job">Prepare your morning across calendar, mail, and news.</p>
+            <div class="agent__meta"><span>Preview</span><span class="sep"></span><span>Productivity</span><span class="sep"></span><span>Free</span></div>
+          </article>
+
+          <article class="agent" data-agent-card data-name="Forge" data-maker="Forge Tools" data-category="developer" data-category-label="Developer" data-job="Scaffold, review, and explain code changes." data-blurb="Forge reads the diff, explains what changed and why it might break, and drafts the follow-up tests. It opens a branch, never pushes to main, and never deploys without a human." data-rating="Early preview" data-price="$12/mo" data-scopes="Repo read|Branch write|Tests run">
+            <div class="agent__top">
+              <span class="tile tile--developer" aria-hidden="true"><svg class="lucide lucide-code" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m16 18 6-6-6-6" /><path d="m8 6-6 6 6 6" /></svg></span>
+              <button class="get" type="button" aria-label="Get Forge">Get</button>
+            </div>
+            <h3>Forge</h3>
+            <p class="agent__job">Scaffold, review, and explain code changes.</p>
+            <div class="agent__meta"><span>Preview</span><span class="sep"></span><span>Developer</span><span class="sep"></span><span>$12/mo</span></div>
+          </article>
+
+          <article class="agent" data-agent-card data-name="Parcel" data-maker="Parcel Co." data-category="home" data-category-label="Home" data-job="Track deliveries, file claims, and arrange returns." data-blurb="Parcel watches the tracking pages you already use, warns you before a return window closes, and prepares the claim. It does not book a courier or pay for postage without a yes." data-rating="Early preview" data-price="Free" data-scopes="Web read|Mail read|Return draft">
+            <div class="agent__top">
+              <span class="tile tile--home" aria-hidden="true"><svg class="lucide lucide-package" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /><path d="M12 22V12" /><polyline points="3.29 7 12 12 20.71 7" /><path d="m7.5 4.27 9 5.15" /></svg></span>
+              <button class="get" type="button" aria-label="Get Parcel">Get</button>
+            </div>
+            <h3>Parcel</h3>
+            <p class="agent__job">Track deliveries, file claims, and arrange returns.</p>
+            <div class="agent__meta"><span>Preview</span><span class="sep"></span><span>Home</span><span class="sep"></span><span>Free</span></div>
+          </article>
+
+          <article class="agent" data-agent-card data-name="Notary" data-maker="Notary Legal" data-category="finance" data-category-label="Finance" data-job="Read contracts and flag clauses that need a human." data-blurb="Notary marks the renewal dates, the unusual liability terms, and the sentences a lawyer should read. It explains what it found, and it does not sign anything." data-rating="Early preview" data-price="$9/mo" data-scopes="Files read|Web read|Summary write">
+            <div class="agent__top">
+              <span class="tile tile--finance" aria-hidden="true"><svg class="lucide lucide-shield-check" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg></span>
+              <button class="get" type="button" aria-label="Get Notary">Get</button>
+            </div>
+            <h3>Notary</h3>
+            <p class="agent__job">Read contracts and flag clauses that need a human.</p>
+            <div class="agent__meta"><span>Preview</span><span class="sep"></span><span>Finance</span><span class="sep"></span><span>$9/mo</span></div>
+          </article>
+        </div>
+
+        <div style="margin-top:32px">
+          <a class="link" href="/product">Browse all agents
+            <svg class="lucide lucide-arrow-right" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--paper">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <span class="kicker">Editors' shelf</span>
+            <h2 class="h2" style="margin-top:18px">Three worth a closer look.</h2>
+          </div>
+          <p>Chosen for finishing real work, without making a mess of it. The same rules apply to every install.</p>
+        </div>
+
+        <div class="editorial">
+          <article class="feature" data-agent-card data-name="Scout" data-maker="Northwind Studio" data-category="research" data-category-label="Research" data-job="Compare vendors and build a decision brief." data-blurb="Scout reads pricing pages, normalizes the plans, and leaves you with one table and a recommendation. It never contacts a vendor without your approval." data-rating="Early preview" data-price="Free" data-scopes="Web read|Files read|Notes write">
+            <div class="feature__art" aria-hidden="true"><svg class="lucide lucide-search" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg>
+            </div>
+            <span class="mono">Editor's pick · research</span>
+            <h3>Research that ends in a decision, not a folder of tabs.</h3>
+            <p>Scout reads the pricing pages, lines the plans up side by side, and brings back one clear table. Then it stops — and waits for you.</p>
+            <div class="feature__row">
+              <span class="tile tile--research" aria-hidden="true"><svg class="lucide lucide-search" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg></span>
+              <div><strong>Scout</strong><small>by Northwind Studio · Early preview</small></div>
+              <button class="get" type="button" aria-label="Get Scout" style="margin-left:auto">Get</button>
+            </div>
+          </article>
+
+          <div class="editorial__side">
+            <article class="mini">
+              <div>
+                <span class="tile tile--finance" aria-hidden="true"><svg class="lucide lucide-receipt" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M12 17V7" /><path d="M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8" /><path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z" /></svg></span>
+                <h3>Close the month without the shoebox.</h3>
+                <p>Ledger matches receipts to transactions and leaves the report ready for your eyes first.</p>
+              </div>
+              <a class="link" href="/product">Open Ledger
+                <svg class="lucide lucide-arrow-right" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
+              </a>
+            </article>
+            <article class="mini">
+              <div>
+                <span class="tile tile--productivity" aria-hidden="true"><svg class="lucide lucide-sun" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg></span>
+                <h3>Your morning, already sorted.</h3>
+                <p>Brief reads your calendar, mail, and the morning news, then leaves one short page on your desk.</p>
+              </div>
+              <a class="link" href="/product">Open Brief
+                <svg class="lucide lucide-arrow-right" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
+              </a>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="trust">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <span class="kicker">The rules</span>
+            <h2 class="h2" style="margin-top:18px">Built so you can say no.</h2>
+          </div>
+          <p>An agent is only useful if you can stop it. So we make the boundary clear before the first task — not after the first mistake.</p>
+        </div>
+
+        <div class="principles">
+          <div class="principle">
+            <span class="principle__icon" aria-hidden="true"><svg class="lucide lucide-sliders-horizontal" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M10 5H3" /><path d="M12 19H3" /><path d="M14 3v4" /><path d="M16 17v4" /><path d="M21 12h-9" /><path d="M21 19h-5" /><path d="M21 5h-7" /><path d="M8 10v4" /><path d="M8 12H3" /></svg></span>
+            <h3>Only the access it needs</h3>
+            <p>Agents ask for named access, never the keys to your account. Taking one scope back takes a tap — no uninstall needed.</p>
+          </div>
+          <div class="principle">
+            <span class="principle__icon" aria-hidden="true"><svg class="lucide lucide-lock" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg></span>
+            <h3>It pauses before it matters</h3>
+            <p>Spending, sending, sharing — anything hard to undo waits. The agent prepares it; you decide.</p>
+          </div>
+          <div class="principle">
+            <span class="principle__icon" aria-hidden="true"><svg class="lucide lucide-scroll-text" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M15 12h-5" /><path d="M15 8h-5" /><path d="M19 17V5a2 2 0 0 0-2-2H4" /><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" /></svg></span>
+            <h3>A visible trail</h3>
+            <p>Every step lands in one thread you can read: what it opened, what it changed, and where it stopped for you.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--tight">
+      <div class="wrap">
+        <div class="band">
+          <div>
+            <span class="kicker">For builders</span>
+            <h2 class="h2" style="margin-top:16px">Ship the agent.<br />Keep the credit.</h2>
+            <p>Say the job plainly, list the access it needs, and publish. We look after install, permissions, review, and the trail — so you can stay with the work itself.</p>
+            <div class="band__actions">
+              <a class="btn btn--light" href="/about#publish">Publish an agent</a>
+              <a class="btn btn--ghost" href="/how-it-works" style="color:#f4f4f6;border-color:rgba(255,255,255,.24)">Read the review guide</a>
+            </div>
+          </div>
+          <div class="code" aria-label="Example agent manifest">
+            <div class="code__bar"><span>agent.toml</span><span>example</span></div>
+<pre><span class="c"># one job, declared plainly</span>
+name  = <span class="s">"Ledger"</span>
+job   = <span class="s">"Reconcile receipts"</span>
+scopes = [<span class="s">"files:read"</span>, <span class="s">"mail:draft"</span>]
+approve = [<span class="s">"send"</span>, <span class="s">"pay"</span>]
+
+<span class="k">[limits]</span>
+monthly_spend = <span class="s">"0.00"</span>
+data_leaves_device = <span class="k">false</span></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="waitlist">
+      <div class="wrap split" style="align-items:center">
+        <div>
+          <span class="kicker">Early access</span>
+          <h2 class="h2" style="margin-top:18px">Opening slowly, on purpose.</h2>
+          <p class="lead" style="margin-top:20px;max-width:42ch">Join us and we will email you once, when the store is ready on your platform. No spam, no resale — and leaving takes one click.</p>
+        </div>
+        <div>
+          <form class="waitlist" data-waitlist data-source="home">
+            <input type="email" name="email" placeholder="you@example.com" aria-label="Email address" required autocomplete="email" spellcheck="false" />
+            <button class="btn btn--primary" type="submit">Join the list</button>
+          </form>
+          <div data-waitlist-success role="status" aria-live="polite" style="display:none"></div>
+          <p class="mono" style="color:var(--faint);margin-top:16px;line-height:1.7">We are early, so the list is still small. We open in small batches and read every reply ourselves.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <div class="footer__grid">
+        <div class="footer__brand">
+          <a class="brand" href="/"><img src="/logo.svg" alt="" width="26" height="23" />Keepflow</a>
+          <p>The store for agents that ask before they act. Browse by job, scope the access, approve the finish.</p>
+        </div>
+        <div class="footer__col">
+          <h4>Store</h4>
+          <a href="/product">All agents</a>
+          <a href="/use-cases">Collections</a>
+          <a href="/download">Get Keepflow</a>
+        </div>
+        <div class="footer__col">
+          <h4>Company</h4>
+          <a href="/about">About</a>
+          <a href="/how-it-works">How it works</a>
+          <a href="/blog">Journal</a>
+        </div>
+        <div class="footer__col">
+          <h4>Developers</h4>
+          <a href="/about#publish">Publish an agent</a>
+          <a href="/about#review">Review guidelines</a>
+          <a href="/how-it-works">Trust model</a>
+        </div>
+      </div>
+      <div class="footer__base">
+        <span>© <span data-year>2026</span> Keepflow</span>
+        <span class="mono">keepflow.in</span>
+      </div>
+    </div>
+  </footer>
+
+  <dialog class="sheet" id="agent-sheet" aria-labelledby="sheet-title">
+    <div class="sheet__head">
+      <span class="tile tile--research" data-sheet-tile aria-hidden="true"></span>
+      <div>
+        <h3 id="sheet-title" data-sheet-name>Agent</h3>
+        <div class="mono" data-sheet-maker></div>
+      </div>
+      <button class="sheet__close" type="button" data-sheet-close aria-label="Close"><svg class="lucide lucide-x" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+      </button>
+    </div>
+    <div class="sheet__body">
+      <p data-sheet-job style="font-weight:600;color:var(--ink)"></p>
+      <p data-sheet-blurb></p>
+      <div class="sheet__facts">
+        <div class="fact"><small>Category</small><strong data-sheet-category></strong></div>
+        <div class="fact"><small>Status</small><strong data-sheet-rating></strong></div>
+        <div class="fact"><small>Price</small><strong data-sheet-price></strong></div>
+        <div class="fact"><small>Approval</small><strong>Before send or spend</strong></div>
+      </div>
+      <div class="mono" style="color:var(--faint);margin-bottom:8px">Requested access</div>
+      <div class="sheet__scopes" data-sheet-scopes></div>
+      <div class="sheet__actions">
+        <a class="btn btn--primary" href="/download#waitlist" data-sheet-install>Join the waitlist</a>
+        <button class="btn btn--ghost" type="button" data-sheet-close>Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" crossorigin="anonymous"></script>
+  <script src="/supabase-config.js"></script>
+  <script src="/store.js"></script>
+</body>
+</html>

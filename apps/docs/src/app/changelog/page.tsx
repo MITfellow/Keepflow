@@ -1,0 +1,39 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Changelog",
+  description: "AgentStore changelog: what shipped, milestone by milestone.",
+};
+
+const ENTRIES = [
+  {
+    date: "2026-12-08",
+    title: "M0 foundations + M1 identity",
+    body: "Monorepo (pnpm, TypeScript strict), PostgreSQL via Drizzle with applied migrations, Fastify API with fail-closed readiness, OpenAPI generation pipeline (13 paths), idempotent seed catalog (3 publishers, 6 agents), scrypt passwords + hashed server-side sessions, workspaces/members/invites with tenant isolation, hash-chained audit log. Marketing site refreshed at keepflow.in; developer docs launched at docs.keepflow.in with the previous site's GTM/GA4 wiring preserved.",
+  },
+  {
+    date: "2026-12-08",
+    title: "Storefront complete (frontend)",
+    body: "Discover, Agents, Teams, Tools, agent detail with sandbox Try-It, Add/Hire flow, Run Console, Search, Charts, Compare, publisher pages, and the full workspace hub — with dark mode, command palette (⌘K), accessibility suite green, and visual baselines.",
+  },
+];
+
+export default function ChangelogPage() {
+  return (
+    <>
+      <h1>Changelog</h1>
+      <p className="muted">
+       Milestone-granular. If a feature is not listed here, it has not shipped
+        yet — see Concepts/Security for what is planned.
+      </p>
+      {ENTRIES.map((e) => (
+        <section key={e.title}>
+          <h2>
+            {e.title} <span className="muted">— {e.date}</span>
+          </h2>
+          <p>{e.body}</p>
+        </section>
+      ))}
+    </>
+  );
+}

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="index,follow,max-image-preview:large" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="color-scheme" content="light dark" />
+  <title>How it works — Keepflow</title>
+  <meta name="description" content="How Keepflow agents work: narrow scopes, approval gates before spending or sending, and a readable activity trail for every task." />
+  <link rel="canonical" href="https://keepflow.in/how-it-works" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Keepflow" />
+  <meta property="og:url" content="https://keepflow.in/how-it-works" />
+  <meta property="og:title" content="How it works — Keepflow" />
+  <meta property="og:description" content="Narrow scopes, approval gates before spending or sending, and a readable activity trail for every task." />
+  <meta property="og:image" content="https://keepflow.in/og-image.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="How it works — Keepflow" />
+  <meta name="twitter:description" content="Narrow scopes, approval gates before spending or sending, and a readable activity trail for every task." />
+  <meta name="twitter:image" content="https://keepflow.in/og-image.svg" />
+
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebPage","name":"How Keepflow works","url":"https://keepflow.in/how-it-works","description":"Narrow scopes, approval gates, and a readable activity trail.","isPartOf":{"@type":"WebSite","name":"Keepflow","url":"https://keepflow.in/"}}
+  </script>
+
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("keepflow-theme");
+        if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/store.css" />
+
+  <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-W465H4F7"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-W465H4F7" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+
+  <header class="nav" id="site-nav">
+    <div class="nav__inner">
+      <a class="brand" href="/" aria-label="Keepflow home"><img src="/logo.svg" alt="" width="26" height="23" />Keepflow</a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="/product">Agents</a>
+        <a href="/use-cases">Collections</a>
+        <a href="/how-it-works" aria-current="page">How it works</a>
+        <a href="/blog">Journal</a>
+        <a href="/about">About</a>
+      </nav>
+      <div class="nav__actions">
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to dark appearance" aria-pressed="false">
+          <svg class="lucide lucide-moon icon-moon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></svg>
+          <svg class="lucide lucide-sun icon-sun" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg>
+        </button>
+        <a class="icon-btn" href="/product" aria-label="Search agents"><svg class="lucide lucide-search" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg>
+        </a>
+        <a class="btn btn--primary btn--sm" href="/download">Get Keepflow</a>
+        <button class="icon-btn nav__burger" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu"><svg class="lucide lucide-menu" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero wrap">
+      <span class="kicker">Trust model</span>
+      <h1>The agent asks. You decide.</h1>
+      <p>One simple rule carries the whole store: an agent may prepare almost anything, but it cannot spend, send, share, or delete until a person says yes.</p>
+    </section>
+
+    <section class="section section--tight">
+      <div class="wrap">
+        <ol class="steps-list">
+          <li>
+            <span class="num">01 — Discover</span>
+            <div>
+              <h3>Find the job, not the hype.</h3>
+              <p>Listings are organized by the outcome you need: reconcile receipts, compare vendors, plan a week of meals. Each one names the maker, the price, and the access it wants before you install.</p>
+            </div>
+          </li>
+          <li>
+            <span class="num">02 — Scope</span>
+            <div>
+              <h3>Grant the narrowest access that works.</h3>
+              <p>Read is separate from write. Draft is separate from send. You can give an agent your receipts folder without giving it your mail, or your calendar without your contacts.</p>
+            </div>
+          </li>
+          <li>
+            <span class="num">03 — Run</span>
+            <div>
+              <h3>Watch the work, not a spinner.</h3>
+              <p>Each task writes plain steps to one activity thread: what it read, what it extracted, what it changed, and what it is waiting on. You can pause or stop it at any point.</p>
+            </div>
+          </li>
+          <li>
+            <span class="num">04 — Approve</span>
+            <div>
+              <h3>The dangerous step stops.</h3>
+              <p>Before a purchase, a message, a share, or a deletion, the agent stages the exact action and waits. Approving is a deliberate action with the amount, recipient, and content in front of you.</p>
+            </div>
+          </li>
+          <li>
+            <span class="num">05 — Review</span>
+            <div>
+              <h3>Keep a record you can read later.</h3>
+              <p>The trail stays with the task. Revoke a scope and the agent loses that access immediately; uninstall and its stored context goes with it.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section section--paper">
+      <div class="wrap split">
+        <div>
+          <span class="kicker">Scopes, plainly</span>
+          <h2 class="h2" style="margin-top:18px">Access is a list you can read.</h2>
+          <p class="lead" style="margin-top:20px">No blanket “full access.” Every agent lists what it needs, plainly, before you install anything.</p>
+          <div class="prose" style="margin-top:22px">
+            <p><strong>Read</strong> lets an agent look at files, mail, calendar, or a page. It cannot change them.</p>
+            <p><strong>Draft</strong> lets an agent write something for you to review — a reply, a report, a cart. It cannot send or buy.</p>
+            <p><strong>Act</strong> is the only scope that changes the world, and it always runs behind an approval gate. Agents can request it; they cannot grant it to themselves.</p>
+          </div>
+        </div>
+        <div class="sticky-note">
+          <h3>Example: Ledger's listing</h3>
+          <p style="margin-bottom:12px">Reconcile receipts and file expense reports.</p>
+          <div class="sheet__scopes" style="margin-bottom:0">
+            <span class="chip">Files · read</span>
+            <span class="chip">Bank · read</span>
+            <span class="chip">Reports · draft</span>
+            <span class="chip">Submit · approval</span>
+          </div>
+          <p style="margin-top:16px">It can see the receipts and build the report. It cannot submit a claim until you approve the exact report.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <span class="kicker">Defaults</span>
+            <h2 class="h2" style="margin-top:18px">Safe when you are not looking.</h2>
+          </div>
+          <p>Most failures are not dramatic. They are small permissions left open. Keepflow closes them by default.</p>
+        </div>
+        <div class="principles">
+          <div class="principle">
+            <span class="principle__icon" aria-hidden="true"><svg class="lucide lucide-hard-drive" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M10 16h.01" /><path d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" /><path d="M21.946 12.013H2.054" /><path d="M6 16h.01" /></svg></span>
+            <h3>Local first</h3>
+            <p>Files and browser sessions stay on your machine unless a task explicitly needs the network. The listing says which is which.</p>
+          </div>
+          <div class="principle">
+            <span class="principle__icon" aria-hidden="true"><svg class="lucide lucide-rotate-ccw" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg></span>
+            <h3>Revocable</h3>
+            <p>Remove a scope and the next step fails closed. There is no grace period where an agent keeps working with access you took back.</p>
+          </div>
+          <div class="principle">
+            <span class="principle__icon" aria-hidden="true"><svg class="lucide lucide-file-check" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="m9 15 2 2 4-4" /></svg></span>
+            <h3>Reviewable</h3>
+            <p>A listing is reviewed before it ships and re-checked when its scopes change. The review notes are part of the listing.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--tight">
+      <div class="wrap">
+        <div class="band">
+          <div>
+            <span class="kicker">The gate</span>
+            <h2 class="h2" style="margin-top:16px">The best feature is the pause.</h2>
+            <p>Every agent in the store runs behind the same gate. It is not a setting you have to remember to turn on. Spending, sending, and sharing are held for a human, by design.</p>
+            <div class="band__actions">
+              <a class="btn btn--light" href="/product">Browse agents</a>
+              <a class="btn btn--ghost" href="/download" style="color:#f4f4f6;border-color:rgba(255,255,255,.24)">Get Keepflow</a>
+            </div>
+          </div>
+          <div class="code" aria-label="Example approval record">
+            <div class="code__bar"><span>activity.log</span><span>held</span></div>
+<pre><span class="c"># one task, one readable trail</span>
+<span class="k">read</span>   files/receipts/2026-11/*.pdf
+<span class="k">match</span>  14 receipts → 14 transactions
+<span class="k">draft</span>  expenses_november.csv
+<span class="k">gate</span>   submit to finance
+         amount: <span class="s">$1,284.10</span>
+         waiting for: <span class="s">you</span></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap split">
+        <div class="prose">
+          <h2>Does an agent ever act without me?</h2>
+          <p>Only within scopes you granted and only for reversible, low-risk steps — reading, sorting, drafting, and staging. Anything that spends money, sends a message, shares data, or deletes something stops at the gate.</p>
+
+          <h2>What happens to my data if I uninstall?</h2>
+          <p>The agent's stored context is removed from your device, and its access tokens are revoked. Files you created stay where you put them.</p>
+
+          <h2>Can I use one agent's output in another?</h2>
+          <p>Yes. Handoffs happen through your activity thread, and the receiving agent only sees what you approve for it. One agent cannot quietly read another's data.</p>
+
+          <h2>How are agents reviewed?</h2>
+          <p>We check that the job is narrow, the scopes match the job, dangerous steps pause, and the activity trail is understandable. Listings are re-reviewed when the scopes or the payout model change.</p>
+        </div>
+        <div class="sticky-note">
+          <h3>Still deciding?</h3>
+          <p>Browse the shelf and open any listing. The scopes and the approval points are shown before you commit to anything.</p>
+          <p style="margin-top:18px"><a class="link" href="/product">Browse agents
+            <svg class="lucide lucide-arrow-right" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
+          </a></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <div class="footer__grid">
+        <div class="footer__brand"><a class="brand" href="/"><img src="/logo.svg" alt="" width="26" height="23" />Keepflow</a><p>The store for agents that ask before they act. Browse by job, scope the access, approve the finish.</p></div>
+        <div class="footer__col"><h4>Store</h4><a href="/product">All agents</a><a href="/use-cases">Collections</a><a href="/download">Get Keepflow</a></div>
+        <div class="footer__col"><h4>Company</h4><a href="/about">About</a><a href="/how-it-works">How it works</a><a href="/blog">Journal</a></div>
+        <div class="footer__col"><h4>Developers</h4><a href="/about#publish">Publish an agent</a><a href="/about#review">Review guidelines</a><a href="/how-it-works">Trust model</a></div>
+      </div>
+      <div class="footer__base"><span>© <span data-year>2026</span> Keepflow</span><span class="mono">keepflow.in</span></div>
+    </div>
+  </footer>
+
+  <script src="/store.js"></script>
+</body>
+</html>

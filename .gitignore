@@ -22,3 +22,6 @@ playwright-report/
 .idea/
 .DS_Store
 Thumbs.db
+
+apps/marketing/out/
+apps/docs/out/

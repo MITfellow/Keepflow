@@ -1,0 +1,73 @@
+# Render blueprint for AgentStore (keepflow.in).
+#
+# Create these services from this blueprint in the Render dashboard, then:
+# - attach custom domain keepflow.in      -> keepflow-marketing
+# - attach custom domain docs.keepflow.in -> keepflow-docs
+# - attach custom domain app.keepflow.in  -> agentstore-app
+# The previous static service ("keepflow", publish path ".") must be
+# deleted or repointed — its root files no longer exist in this repo.
+#
+# Analytics: GTM-W465H4F7 / GA4 G-11DHLHNSE7 are preserved via defaults in
+# apps/marketing/src/lib/site.ts and apps/docs/src/lib/site.ts (env
+# overrides NEXT_PUBLIC_GTM_ID / NEXT_PUBLIC_GA_ID). Set
+# NEXT_PUBLIC_GSC_TOKEN when the owner provides the Search Console token.
+
+services:
+  - type: web
+    name: keepflow-marketing
+    runtime: static
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @agentstore/marketing build
+    staticPublishPath: apps/marketing/out
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: X-Frame-Options
+        value: SAMEORIGIN
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=()
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com; frame-src https://www.googletagmanager.com;"
+
+  - type: web
+    name: keepflow-docs
+    runtime: static
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @agentstore/docs build
+    staticPublishPath: apps/docs/out
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: X-Frame-Options
+        value: SAMEORIGIN
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=()
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com; frame-src https://www.googletagmanager.com;"
+
+  - type: web
+    name: agentstore-app
+    runtime: node
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @agentstore/web build
+    startCommand: pnpm --filter @agentstore/web start
+    envVars:
+      - key: NODE_ENV
+        value: production
