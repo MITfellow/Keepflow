@@ -1,0 +1,2489 @@
+openapi: 3.1.0
+info:
+  title: AgentStore API
+  version: "1.0.0-baseline"
+  description: |
+    Source of truth for the AgentStore `/v1` API. Generated from Zod schemas in
+    `packages/contracts` (regeneration must produce no diff — CI enforces).
+    The baseline below covers the v1 core; each milestone adds its endpoint group
+    before its gate (see `docs/04-api.md` §2 for the full inventory with milestones).
+    Breaking changes require `/v2`; v1 changes are additive only.
+servers:
+  - url: http://127.0.0.1:8080
+    description: local development (loopback only)
+tags:
+  - { name: meta, description: Health and configuration state }
+  - { name: auth, description: Registration, login, factors, recovery, sessions }
+  - { name: workspaces, description: Tenancy, members, roles, tokens, settings, kill switch }
+  - { name: catalog, description: Agents, versions, publishers, categories, teams, tools, editorial }
+  - { name: search, description: Search and autocomplete }
+  - { name: installations, description: Added agents, configuration, updates, grants }
+  - { name: runs, description: Run lifecycle, streaming, trials }
+  - { name: approvals, description: Human-in-the-loop decisions }
+  - { name: schedules, description: Durable scheduled runs }
+  - { name: reviews, description: Reviews, votes, reports }
+  - { name: billing, description: Credits, ledger, plans, subscriptions, redemption }
+  - { name: connections, description: OAuth/tool connections }
+  - { name: notifications, description: In-app notifications and preferences }
+  - { name: privacy, description: Data export and deletion }
+  - { name: stats, description: Computed statistics and leaderboards }
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+paths:
+  /healthz:
+    get:
+      tags: [meta]
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Process is alive.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /readyz:
+    get:
+      tags: [meta]
+      summary: Readiness (DB, queue, migrations) — never leaks internals
+      security: []
+      responses:
+        "200":
+          description: All required subsystems ready.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: A required subsystem is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /v1/meta:
+    get:
+      tags: [meta]
+      summary: Honest configuration state (which integrations are configured)
+      security: []
+      responses:
+        "200":
+          description: Public meta information.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [appName, apiVersion, configured]
+                properties:
+                  appName: { type: string, examples: [AgentStore] }
+                  apiVersion: { type: string, examples: ["v1"] }
+                  configured:
+                    type: object
+                    description: False means the UI shows an honest "not configured" state.
+                    properties:
+                      modelProvider: { type: boolean }
+                      payments: { type: boolean }
+                      smtp: { type: boolean }
+  /v1/auth/signup:
+    post:
+      tags: [auth]
+      summary: Create account and personal workspace
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, minLength: 12, maxLength: 256 }
+      responses:
+        "201":
+          description: Account created; session cookie set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionUser" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Password login (may return a two-factor challenge)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                challengeId: { type: string, description: Required when answering a TOTP challenge }
+                code: { type: string, description: TOTP code when challengeId is present }
+      responses:
+        "200":
+          description: Session established, or two-factor challenge issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [authenticated, two_factor_required] }
+                  challengeId: { type: string, description: Present when two_factor_required }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Invalidate the current session server-side
+      responses:
+        "204": { description: Logged out. }
+  /v1/auth/session:
+    get:
+      tags: [auth]
+      summary: Current session
+      responses:
+        "200":
+          description: Session info.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionUser" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/auth/passkeys/begin:
+    post:
+      tags: [auth]
+      summary: WebAuthn registration/login challenge (single-use, 2 min TTL)
+      responses:
+        "200":
+          description: Challenge issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challengeId, options]
+                properties:
+                  challengeId: { type: string }
+                  options: { type: object, additionalProperties: true, description: WebAuthn options passed through to the browser }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/passkeys/finish:
+    post:
+      tags: [auth]
+      summary: Verify attestation/assertion and register or authenticate
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challengeId, response]
+              properties:
+                challengeId: { type: string }
+                response: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Credential registered or session established.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registered: { type: boolean }
+                  session: { $ref: "#/components/schemas/SessionUser" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/auth/totp/setup:
+    post:
+      tags: [auth]
+      summary: Begin TOTP enrolment (returns secret once, over the authenticated channel)
+      responses:
+        "200":
+          description: Pending enrolment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauthUri]
+                properties:
+                  secret: { type: string }
+                  otpauthUri: { type: string }
+  /v1/auth/totp/verify:
+    post:
+      tags: [auth]
+      summary: Confirm TOTP enrolment with a code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties: { code: { type: string, minLength: 6, maxLength: 6 } }
+      responses:
+        "204": { description: TOTP enabled. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/auth/recovery/request:
+    post:
+      tags: [auth]
+    summary: Request account recovery (always 202; emailConfigured=false is honest, not fake)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties: { email: { type: string, format: email } }
+      responses:
+        "202":
+          description: Accepted; response never reveals whether the account exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, emailConfigured]
+                properties:
+                  status: { type: string, enum: [accepted] }
+                  emailConfigured: { type: boolean }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/recovery/reset:
+    post:
+      tags: [auth]
+      summary: Consume single-use recovery token and set a new password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 12, maxLength: 256 }
+      responses:
+        "204": { description: Password replaced; all sessions revoked. }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/auth/sessions:
+    get:
+      tags: [auth]
+      summary: Active sessions (device list)
+      responses:
+        "200":
+          description: Session list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SessionInfo" }
+  /v1/auth/sessions/{id}:
+    delete:
+      tags: [auth]
+      summary: Revoke a session
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: Revoked (or already gone — idempotent). }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/workspaces:
+    get:
+      tags: [workspaces]
+      summary: Workspaces the caller belongs to
+      responses:
+        "200":
+          description: Workspace list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Workspace" } }
+    post:
+      tags: [workspaces]
+      summary: Create an additional workspace (caller becomes owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties: { name: { type: string, minLength: 1, maxLength: 80 } }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workspaces/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [workspaces]
+      summary: Workspace detail
+      responses:
+        "200":
+          description: Workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [workspaces]
+      summary: Update workspace (admin+)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { name: { type: string, minLength: 1, maxLength: 80 } }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workspaces/{id}/members:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [workspaces]
+      summary: Members
+      responses:
+        "200":
+          description: Member list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Member" } }
+    post:
+      tags: [workspaces]
+      summary: Invite a member (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { $ref: "#/components/schemas/WorkspaceRole" }
+      responses:
+        "201":
+          description: Invitation created (expires in 7 days).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [inviteId, expiresAt]
+                properties:
+                  inviteId: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workspaces/{id}/members/{userId}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/UserId" }
+    patch:
+      tags: [workspaces]
+      summary: Change member role (owner only for owner-affecting changes)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties: { role: { $ref: "#/components/schemas/WorkspaceRole" } }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      tags: [workspaces]
+      summary: Remove member (immediate access loss)
+      responses:
+        "204": { description: Removed. }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workspaces/{id}/settings:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [workspaces]
+      summary: Workspace settings
+      responses:
+        "200":
+          description: Settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceSettings" }
+    patch:
+      tags: [workspaces]
+      summary: Update settings (default approval mode, locale, theme)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceSettings" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceSettings" }
+  /v1/workspaces/{id}/kill-switch:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [workspaces]
+      summary: Enable/disable the workspace kill switch (stops all runs ≤5s when enabled)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties: { enabled: { type: boolean } }
+      responses:
+        "200":
+          description: State after the change.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, stoppedRuns]
+                properties:
+                  enabled: { type: boolean }
+                  stoppedRuns: { type: integer, description: Runs signalled to stop }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workspaces/{id}/tokens:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [workspaces]
+      summary: API tokens (metadata only — never the secret)
+      responses:
+        "200":
+          description: Token list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ApiToken" } }
+    post:
+      tags: [workspaces]
+      summary: Create an API token (secret returned exactly once)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, scopes]
+              properties:
+                name: { type: string, maxLength: 60 }
+                scopes: { type: array, items: { type: string }, minItems: 1 }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        "201":
+          description: Created; `secret` shown once.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiToken"
+                  - type: object
+                    required: [secret]
+                    properties: { secret: { type: string } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workspaces/{id}/tokens/{tokenId}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: tokenId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [workspaces]
+      summary: Revoke an API token
+      responses:
+        "204": { description: Revoked. }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/agents:
+    get:
+      tags: [catalog]
+      summary: Browse agents (filters, sort, cursor pagination)
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: capability, in: query, schema: { type: string } }
+        - { name: pricingModel, in: query, schema: { type: string, enum: [free, per_run, subscription, usage] } }
+        - { name: verified, in: query, schema: { type: boolean } }
+        - { name: autonomy, in: query, schema: { type: integer, minimum: 1, maximum: 5 } }
+        - { name: sort, in: query, schema: { type: string, enum: [relevance, rating, success_rate, newest, cheapest] } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Agent page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentPage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/agents/{slug}:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [catalog]
+      summary: Agent detail (public shape only)
+      responses:
+        "200":
+          description: Agent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/agents/{slug}/versions:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [catalog]
+      summary: Version history
+      responses:
+        "200":
+          description: Versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AgentVersion" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/agents/{slug}/permissions:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [catalog]
+      summary: Permissions detail (manifest + scan derived, per-scope risk)
+      responses:
+        "200":
+          description: Permission detail.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PermissionDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/agents/{slug}/stats:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [stats]
+      summary: Computed stats — every number carries sampleSize and date, or is null with reason
+      responses:
+        "200":
+          description: Stats.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentStats" }
+  /v1/agents/{slug}/reviews:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [reviews]
+      summary: Reviews (sort: most_helpful, most_favorable, most_critical, most_recent)
+      parameters:
+        - { name: sort, in: query, schema: { type: string, enum: [most_helpful, most_favorable, most_critical, most_recent] } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Review page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReviewPage" }
+    post:
+      tags: [reviews]
+      summary: Create or replace the caller's review (one per workspace per agent)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReviewInput" }
+      responses:
+        "200":
+          description: Stored (replaced).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Review" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/agents/{slug}/reports:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    post:
+      tags: [reviews]
+      summary: Report a problem (user report; details never logged to audit content)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, details]
+              properties:
+                reason: { type: string, enum: [spam, security, broken, inappropriate, other] }
+                details: { type: string, maxLength: 4000 }
+                versionId: { type: string }
+      responses:
+        "201":
+          description: Report stored; receipt returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reportId, status]
+                properties:
+                  reportId: { type: string }
+                  status: { type: string, enum: [open] }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/agents/{slug}/installation-draft:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [installations]
+      summary: Pre-add draft: exact scopes, risks, required tools, price — server-computed
+      responses:
+        "200":
+          description: Draft.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstallationDraft" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/agents/{slug}/trials:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    post:
+      tags: [runs]
+      summary: Start a sandbox trial run (dry-run recorder; metered; per-agent/per-user limits)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [input]
+              properties:
+                input: { type: string, maxLength: 8000 }
+                promptIndex: { type: integer, minimum: 0, maximum: 2 }
+      responses:
+        "201":
+          description: Trial run created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "409":
+          description: Trial limit reached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/agents/{slug}/grants:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [installations]
+      summary: Current grant set for this agent
+      responses:
+        "200":
+          description: Grant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grant" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [installations]
+      summary: Replace grant set (re-approval flow; may widen only via explicit review)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GrantInput" }
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grant" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/agents/compare:
+    get:
+      tags: [catalog]
+      summary: Side-by-side comparison (max 3)
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          schema: { type: string, description: "Comma-separated agent slugs, 2–3" }
+      responses:
+        "200":
+          description: Comparison rows from the same sources as detail pages.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agents, rows]
+                properties:
+                  agents: { type: array, items: { $ref: "#/components/schemas/AgentSummary" } }
+                  rows: { type: array, items: { $ref: "#/components/schemas/CompareRow" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/publishers/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [catalog]
+      summary: Read-only publisher page data
+      responses:
+        "200":
+          description: Publisher.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Publisher" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/publishers/{id}/trust:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [stats]
+      summary: Documented, computed trust score with methodology note
+      responses:
+        "200":
+          description: Trust score.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [score, methodology, sampleSize, computedAt]
+                properties:
+                  score: { type: number, nullable: true, description: Null when insufficient data }
+                  methodology: { type: string }
+                  sampleSize: { type: integer }
+                  computedAt: { type: string, format: date-time }
+  /v1/categories:
+    get:
+      tags: [catalog]
+      summary: Controlled category taxonomy
+      responses:
+        "200":
+          description: Categories.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Category" } }
+  /v1/tools:
+    get:
+      tags: [catalog]
+      summary: Browse tools by type
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [integration, skill, connector, browser, runtime, knowledge] } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Tool page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ToolPage" }
+  /v1/tools/{slug}:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [catalog]
+      summary: Tool detail (scopes, agents using it, setup guide)
+      responses:
+        "200":
+          description: Tool.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tool" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tools/{slug}/connect:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [connections]
+      summary: Start a real OAuth (code+PKCE) or token connection flow
+      responses:
+        "200":
+          description: Authorization URL + state (state is single-use, short-lived).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizeUrl, state]
+                properties:
+                  authorizeUrl: { type: string, format: uri }
+                  state: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tools/callback:
+    get:
+      tags: [connections]
+      summary: OAuth redirect target (state + code verified server-side)
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses:
+        "303":
+          description: Redirect to the storefront connection screen with result.
+          headers:
+            Location: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/connections:
+    get:
+      tags: [connections]
+      summary: Connected tools (server-derived validity, not a stored boolean)
+      responses:
+        "200":
+          description: Connections.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Connection" } }
+  /v1/connections/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      tags: [connections]
+      summary: Revoke a connection (subsequent dependent calls fail with a clear reason)
+      responses:
+        "204": { description: Revoked. }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/teams:
+    get:
+      tags: [catalog]
+      summary: Browse teams
+      parameters:
+        - { name: row, in: query, schema: { type: string, enum: [popular, starter, enterprise, use_case] } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Team page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamPage" }
+  /v1/teams/{slug}:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [catalog]
+      summary: Team detail (DAG, roles, combined permissions, sample runs)
+      responses:
+        "200":
+          description: Team.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Team" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/editorial:
+    get:
+      tags: [catalog]
+      summary: Editorial stories and collections
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [agent_of_day, team_of_week, use_case, collection, behind_the_agent, safety_spotlight, new_and_noteworthy] } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Story page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorialPage" }
+  /v1/editorial/{slug}:
+    parameters: [{ $ref: "#/components/parameters/Slug" }]
+    get:
+      tags: [catalog]
+      summary: Story with sanitized body and embedded live entity refs
+      responses:
+        "200":
+          description: Story.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorialStory" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/charts/{kind}:
+    parameters:
+      - name: kind
+        in: path
+        required: true
+        schema: { type: string, enum: [top_free, top_paid, trending, success_rate, fastest, cheapest, new_we_love, editors_choice, free_to_try] }
+    get:
+      tags: [stats]
+      summary: Chart rows computed from stored events (window + sample size included)
+      parameters:
+        - { name: windowDays, in: query, schema: { type: integer, minimum: 1, maximum: 90 } }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Chart.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Chart" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/leaderboards/{kind}:
+    parameters:
+      - name: kind
+        in: path
+        required: true
+        schema: { type: string, examples: [document_analysis] }
+    get:
+      tags: [stats]
+      summary: Benchmark leaderboard with methodology note and rank changes
+      responses:
+        "200":
+          description: Leaderboard.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Leaderboard" }
+  /v1/search:
+    get:
+      tags: [search]
+      summary: Hybrid search (fts + vector + trigram fusion)
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, maxLength: 300 } }
+        - { name: type, in: query, schema: { type: string, enum: [all, agents, teams, tools, publishers, use_cases] } }
+        - { name: sort, in: query, schema: { type: string, enum: [relevance, rating, success_rate, newest, cheapest] } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Search results.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResponse" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/search/autocomplete:
+    get:
+      tags: [search]
+      summary: Grouped suggestions with highlighted matches
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, maxLength: 100 } }
+      responses:
+        "200":
+          description: Suggestions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutocompleteResponse" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/installations:
+    get:
+      tags: [installations]
+      summary: Added agents for the active workspace
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [all, active, paused] } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Installation page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstallationPage" }
+    post:
+      tags: [installations]
+      summary: Add/hire an agent (Idempotency-Key required; provisioning steps are real)
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InstallInput" }
+      responses:
+        "201":
+          description: Installed (or replayed — see Idempotency-Replayed).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Installation" }
+          headers:
+            Idempotency-Replayed: { schema: { type: boolean } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/installations/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      tags: [installations]
+      summary: Configure (instructions, schedule ref, notifications, limits, domains)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfigureInput" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Installation" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [installations]
+      summary: Remove (grant revoked; history retained per retention policy)
+      responses:
+        "204": { description: Removed. }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/installations/{id}/pause:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [installations]
+      summary: Pause scheduled runs for this installation
+      responses:
+        "200":
+          description: Paused.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Installation" }
+  /v1/installations/{id}/resume:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [installations]
+      summary: Resume
+      responses:
+        "200":
+          description: Active.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Installation" }
+  /v1/updates:
+    get:
+      tags: [installations]
+      summary: Available updates (permission-widening ones flagged for review)
+      responses:
+        "200":
+          description: Update list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AvailableUpdate" } }
+  /v1/updates/apply:
+    post:
+      tags: [installations]
+      summary: Apply updates (blocked for widened scopes until reviewed)
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                installationIds: { type: array, items: { type: string } }
+                all: { type: boolean }
+      responses:
+        "200":
+          description: Applied (or partially applied with per-item results).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [installationId, status]
+                      properties:
+                        installationId: { type: string }
+                        status: { type: string, enum: [updated, needs_review, failed] }
+                        reason: { type: string }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/runs:
+    get:
+      tags: [runs]
+      summary: Run history (filters + cursor)
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, waiting_approval, completed, failed, stopped, expired] } }
+        - { name: agentId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Run page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunPage" }
+    post:
+      tags: [runs]
+      summary: Start a run (hold credits first; kill switch checked)
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunInput" }
+      responses:
+        "201":
+          description: Run created and queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+          headers:
+            Idempotency-Replayed: { schema: { type: boolean } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/runs/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [runs]
+      summary: Run detail (redacted steps)
+      responses:
+        "200":
+          description: Run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{id}/events:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [runs]
+      summary: SSE event stream (state, step, cost, approval, error) with Last-Event-ID resume
+      responses:
+        "200":
+          description: text/event-stream; event ids are monotonic per run.
+          content:
+            text/event-stream:
+              schema: { type: string, description: "Events: state | step | cost | approval | error (see docs/04-api.md §4)" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{id}/stop:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [runs]
+      summary: Stop a run (bounded stop; holds released)
+      responses:
+        "200":
+          description: Stop requested; state follows the lifecycle table.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/runs/{id}/rerun:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [runs]
+      summary: Rerun with the same input (new idempotency key required)
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "201":
+          description: New run created from stored input.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+  /v1/runs/{id}/export:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [runs]
+      summary: Export final output as Markdown or PDF
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, enum: [md, pdf] } }
+      responses:
+        "200":
+          description: Export document.
+          content:
+            text/markdown: { schema: { type: string } }
+            application/pdf: { schema: { type: string, format: binary } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/approvals:
+    get:
+      tags: [approvals]
+      summary: Pending approvals for the active workspace (count-badge source)
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Approval page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalPage" }
+  /v1/approvals/{id}/decide:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [approvals]
+      summary: Approve / edit-and-approve / deny (audited; expiry defaults to deny)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, edit, deny] }
+                editedRequest: { type: object, additionalProperties: true, description: Required when decision=edit; server validates against original scope }
+      responses:
+        "200":
+          description: Decision recorded; run resumes or terminates per lifecycle.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Approval" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/schedules:
+    get:
+      tags: [schedules]
+      summary: Scheduled runs
+      responses:
+        "200":
+          description: Schedule list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Schedule" } }
+    post:
+      tags: [schedules]
+      summary: Create a schedule (cron + IANA tz + missed-run policy)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScheduleInput" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Schedule" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/schedules/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      tags: [schedules]
+      summary: Update schedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScheduleInput" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Schedule" }
+    delete:
+      tags: [schedules]
+      summary: Delete schedule (history retained)
+      responses:
+        "204": { description: Deleted. }
+  /v1/reviews/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      tags: [reviews]
+      summary: Edit own review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReviewInput" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Review" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      tags: [reviews]
+      summary: Delete own review (aggregates recomputed)
+      responses:
+        "204": { description: Deleted. }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/reviews/{id}/votes:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [reviews]
+      summary: Helpful vote (one per workspace, changeable)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [helpful]
+              properties: { helpful: { type: boolean } }
+      responses:
+        "200":
+          description: Vote recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [helpful, count]
+                properties:
+                  helpful: { type: boolean }
+                  count: { type: integer }
+  /v1/billing/credits:
+    get:
+      tags: [billing]
+      summary: Balance computed from the ledger
+      responses:
+        "200":
+          description: Credits.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Credits" }
+  /v1/billing/ledger:
+    get:
+      tags: [billing]
+      summary: Ledger entries for the workspace (cursor-paginated)
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Ledger page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LedgerPage" }
+  /v1/billing/invoices:
+    get:
+      tags: [billing]
+      summary: Invoices/receipts
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Invoice page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Invoice" } }
+  /v1/plans:
+    get:
+      tags: [billing]
+      summary: Plan catalog (prices in integer minor units)
+      security: []
+      responses:
+        "200":
+          description: Plans.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Plan" } }
+  /v1/billing/subscriptions:
+    get:
+      tags: [billing]
+      summary: Current subscription
+      responses:
+        "200":
+          description: Subscription (or none).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subscription" }
+    post:
+      tags: [billing]
+      summary: Subscribe or change plan (test-mode provider; honest not-configured state otherwise)
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [planId]
+              properties: { planId: { type: string } }
+      responses:
+        "201":
+          description: Subscription created/changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subscription" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/billing/subscriptions/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      tags: [billing]
+      summary: Cancel (keeps history; stops renewal)
+      responses:
+        "200":
+          description: Cancelled at period end.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subscription" }
+  /v1/billing/topup:
+    post:
+      tags: [billing]
+      summary: Purchase credits (provider hosted flow; re-auth required; never touches raw card data)
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amountMinor, currency]
+              properties:
+                amountMinor: { type: integer, minimum: 100 }
+                currency: { type: string, pattern: "^[A-Z]{3}$" }
+      responses:
+        "201":
+          description: Payment session created (or not-configured error).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [session_created, not_configured] }
+                  sessionUrl: { type: string, format: uri }
+                  message: { type: string, description: Present when not_configured — shown verbatim in UI }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/redeem:
+    post:
+      tags: [billing]
+      summary: Redeem a code (single-use, atomic)
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties: { code: { type: string, maxLength: 64 } }
+      responses:
+        "200":
+          description: Redeemed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [amountMinor, currency]
+                properties:
+                  amountMinor: { type: integer }
+                  currency: { type: string }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/webhooks/payments/{provider}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [billing]
+      summary: Provider webhook (signature-verified, replay-protected, idempotent, out-of-order tolerant)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "204": { description: Processed or safely ignored (duplicate). }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/notifications:
+    get:
+      tags: [notifications]
+      summary: In-app notifications
+      parameters:
+        - { name: unreadOnly, in: query, schema: { type: boolean } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Notification page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationPage" }
+  /v1/notifications/read:
+    post:
+      tags: [notifications]
+      summary: Mark notifications read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string } }
+                all: { type: boolean }
+      responses:
+        "204": { description: Updated. }
+  /v1/notification-preferences:
+    get:
+      tags: [notifications]
+      summary: Preferences
+      responses:
+        "200":
+          description: Preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationPreferences" }
+    patch:
+      tags: [notifications]
+      summary: Update preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationPreferences" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationPreferences" }
+  /v1/me/export:
+    post:
+      tags: [privacy]
+      summary: Request full data export (structured files)
+      responses:
+        "202":
+          description: Export job accepted; completion delivered via notification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: { status: { type: string, enum: [accepted] } }
+  /v1/me/delete:
+    post:
+      tags: [privacy]
+      summary: Delete account (confirmation token required; financial/audit rows anonymized, not destroyed)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmationToken]
+              properties: { confirmationToken: { type: string } }
+      responses:
+        "202":
+          description: Deletion scheduled.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: { status: { type: string, enum: [accepted] } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/me/run-history:
+    delete:
+      tags: [privacy]
+      summary: Delete run history (with stated consequences; derived stats recompute)
+      responses:
+        "202":
+          description: Deletion accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: { status: { type: string, enum: [accepted] } }
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+      description: httpOnly, Secure, SameSite=Lax session cookie; CSRF token required on mutations.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API token (scoped, hashed at rest, revocable).
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 512 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128 }
+  responses:
+    ValidationError:
+      description: Request failed schema validation.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: No valid session or token.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Authenticated but not allowed (also used for cross-tenant ids — no existence leak).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found (also returned instead of 403 for cross-tenant resources).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: State conflict (duplicate version, already installed, idempotency mismatch…).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Rate limit exceeded.
+      headers:
+        Retry-After: { schema: { type: integer } }
+        X-RateLimit-Limit: { schema: { type: integer } }
+        X-RateLimit-Remaining: { schema: { type: integer } }
+        X-RateLimit-Reset: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string, description: Stable enum defined in packages/contracts }
+            message: { type: string, description: Human-readable, safe for display }
+            details:
+              type: array
+              items:
+                type: object
+                required: [path, issue]
+                properties:
+                  path: { type: string }
+                  issue: { type: string }
+            requestId: { type: string }
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        checks:
+          type: object
+          additionalProperties: { type: string, enum: [ok, fail] }
+    WorkspaceRole:
+      type: string
+      enum: [owner, admin, member, viewer]
+    SessionUser:
+      type: object
+      required: [userId, email, workspaces]
+      properties:
+        userId: { type: string }
+        email: { type: string, format: email }
+        totpEnabled: { type: boolean }
+        workspaces:
+          type: array
+          items:
+            type: object
+            required: [id, name, role, isPersonal]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              role: { $ref: "#/components/schemas/WorkspaceRole" }
+              isPersonal: { type: boolean }
+    SessionInfo:
+      type: object
+      required: [id, lastSeenAt, current]
+      properties:
+        id: { type: string }
+        deviceLabel: { type: string, nullable: true }
+        lastSeenAt: { type: string, format: date-time }
+        ipPrefix: { type: string, description: Truncated — never a full IP }
+        current: { type: boolean }
+    Workspace:
+      type: object
+      required: [id, name, isPersonal, role, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        isPersonal: { type: boolean }
+        organizationId: { type: string, nullable: true }
+        role: { $ref: "#/components/schemas/WorkspaceRole" }
+        createdAt: { type: string, format: date-time }
+    WorkspaceSettings:
+      type: object
+      properties:
+        defaultApprovalMode: { type: string, enum: [ask_every_time, ask_risky, autonomous] }
+        locale: { type: string, enum: [en, hi] }
+        theme: { type: string, enum: [system, light, dark] }
+        reducedMotion: { type: boolean }
+        autoUpdate: { type: boolean }
+        killSwitchEnabled: { type: boolean, description: Write via /kill-switch endpoint }
+    Member:
+      type: object
+      required: [userId, email, role, joinedAt]
+      properties:
+        userId: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: "#/components/schemas/WorkspaceRole" }
+        joinedAt: { type: string, format: date-time }
+    ApiToken:
+      type: object
+      required: [id, name, scopes, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        scopes: { type: array, items: { type: string } }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+    Category:
+      type: object
+      required: [id, label, agentCount]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        agentCount: { type: integer }
+    Pricing:
+      type: object
+      required: [model]
+      properties:
+        model: { type: string, enum: [free, per_run, subscription, usage] }
+        amountMinor: { type: integer, minimum: 0, nullable: true }
+        currency: { type: string, pattern: "^[A-Z]{3}$", nullable: true }
+        displayText: { type: string, description: Derived server-side from amountMinor }
+    Publisher:
+      type: object
+      required: [id, name, verified]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        bio: { type: string, nullable: true }
+        verified: { type: boolean, description: Operator-set only; never self-awarded }
+        agentCount: { type: integer }
+        averageRating: { type: number, nullable: true }
+        totalRuns: { type: integer }
+    AgentSummary:
+      type: object
+      required: [id, slug, name, tagline, publisher, pricing, categories]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        tagline: { type: string }
+        publisher: { $ref: "#/components/schemas/Publisher" }
+        pricing: { $ref: "#/components/schemas/Pricing" }
+        categories: { type: array, items: { type: string } }
+        autonomyLevel: { type: integer, minimum: 1, maximum: 5 }
+        contentRating: { type: string, enum: [everyone, teen, mature] }
+        verified: { type: boolean }
+        rating: { $ref: "#/components/schemas/Metric" }
+        successRate: { $ref: "#/components/schemas/Metric" }
+        icon: { $ref: "#/components/schemas/GeneratedIcon" }
+    Metric:
+      type: object
+      description: Every user-facing number carries sample size and date, or is null with a reason.
+      properties:
+        value: { type: number, nullable: true }
+        sampleSize: { type: integer }
+        asOf: { type: string, format: date-time, nullable: true }
+        reason: { type: string, nullable: true, description: e.g. not_enough_runs — UI shows the plain-language form }
+    GeneratedIcon:
+      type: object
+      description: Deterministic original artwork (gradient + glyph); no third-party assets.
+      required: [seed, glyph]
+      properties:
+        seed: { type: string }
+        glyph: { type: string, description: Glyph id from the in-repo glyph set }
+    AgentPage:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AgentSummary" } }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+        total: { type: integer }
+    Manifest:
+      type: object
+      description: Validated public manifest — full field rules in docs/05-agent-package-spec.md §2.
+      required: [manifestVersion, id, name, version, runtime, capabilityTier, permissions, pricing, autonomyLevel, dataHandling]
+      properties:
+        manifestVersion: { type: integer, enum: [1] }
+        id: { type: string }
+        name: { type: string }
+        tagline: { type: string }
+        description: { type: string }
+        version: { type: string }
+        categories: { type: array, items: { type: string } }
+        languages: { type: array, items: { type: string } }
+        contentRating: { type: string, enum: [everyone, teen, mature] }
+        urls:
+          type: object
+          properties:
+            support: { type: string, format: uri }
+            privacy: { type: string, format: uri }
+            terms: { type: string, format: uri }
+            status: { type: string, format: uri }
+            source: { type: string, format: uri }
+        runtime:
+          type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [declarative, code] }
+            resourceLimits:
+              type: object
+              properties:
+                cpuMillis: { type: integer }
+                memoryMiB: { type: integer }
+                pids: { type: integer }
+                wallSeconds: { type: integer }
+                maxSteps: { type: integer }
+        capabilityTier: { type: string, enum: [fast_small, balanced, deep_reasoning] }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/ManifestPermission" }
+        dataHandling:
+          type: object
+          required: [retention, thirdPartySharing, usedForTraining]
+          properties:
+            retention: { type: string, enum: [none, "30d", indefinite] }
+            thirdPartySharing: { type: boolean }
+            usedForTraining: { type: boolean }
+        pricing: { $ref: "#/components/schemas/Pricing" }
+        trialRunCount: { type: integer, minimum: 0, maximum: 10 }
+        maxCostPerRunMinor: { type: integer, nullable: true }
+        autonomyLevel: { type: integer, minimum: 1, maximum: 5 }
+        defaultApprovalMode: { type: string, enum: [ask_every_time, ask_risky, autonomous] }
+        inputSchema: { type: object, additionalProperties: true }
+        outputSchema: { type: object, additionalProperties: true }
+        exampleTasks: { type: array, items: { type: string } }
+    ManifestPermission:
+      type: object
+      required: [scope, resourcePattern, risk, justification, alwaysRequiresApproval]
+      properties:
+        scope: { type: string, enum: [read, write, send, spend, execute, browse, data_retention, third_party_share, use_for_training, approval_required] }
+        resourcePattern: { type: string }
+        risk: { type: string, enum: [low, medium, high] }
+        justification: { type: string }
+        alwaysRequiresApproval: { type: boolean }
+    AgentVersion:
+      type: object
+      required: [id, version, state, createdAt]
+      properties:
+        id: { type: string }
+        version: { type: string }
+        state: { type: string, enum: [draft, submitted, published, changes_requested, rejected, suspended, archived] }
+        changelog: { type: string }
+        createdAt: { type: string, format: date-time }
+        publishedAt: { type: string, format: date-time, nullable: true }
+        scanStatus: { type: string, enum: [passed, blocked, pending] }
+    AgentDetail:
+      type: object
+      required: [summary, version, manifest, permissions, stats]
+      properties:
+        summary: { $ref: "#/components/schemas/AgentSummary" }
+        version: { $ref: "#/components/schemas/AgentVersion" }
+        manifest: { $ref: "#/components/schemas/Manifest" }
+        permissions: { $ref: "#/components/schemas/PermissionDetail" }
+        stats: { $ref: "#/components/schemas/AgentStats" }
+        installedVersion: { type: string, nullable: true, description: Present only for the caller's own workspace }
+        trialRunsLeft: { type: integer, nullable: true }
+        related:
+          type: object
+          properties:
+            moreByPublisher: { type: array, items: { $ref: "#/components/schemas/AgentSummary" } }
+            alsoLike: { type: array, items: { $ref: "#/components/schemas/AgentSummary" } }
+            frequentlyAddedTogether: { type: array, items: { $ref: "#/components/schemas/AgentSummary" } }
+    PermissionDetail:
+      type: object
+      required: [scopes, dataPractices]
+      properties:
+        scopes:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ManifestPermission"
+              - type: object
+                properties:
+                  scanFinding: { type: string, nullable: true }
+                  grantState: { type: string, enum: [not_installed, granted, frozen_pending_reapproval] }
+        dataPractices:
+          type: object
+          properties:
+            retention: { type: string, enum: [none, "30d", indefinite] }
+            thirdPartySharing: { type: boolean }
+            thirdPartyNames: { type: array, items: { type: string } }
+            usedForTraining: { type: boolean }
+        approvalRequiredFor: { type: array, items: { type: string } }
+    AgentStats:
+      type: object
+      required: [rating, successRate, avgTaskSeconds, costPerTask, runsCompleted]
+      properties:
+        rating: { $ref: "#/components/schemas/Metric" }
+        successRate: { $ref: "#/components/schemas/Metric" }
+        avgTaskSeconds: { $ref: "#/components/schemas/Metric" }
+        costPerTask: { $ref: "#/components/schemas/Metric" }
+        runsCompleted: { $ref: "#/components/schemas/Metric" }
+        reliability30d: { $ref: "#/components/schemas/Metric" }
+        autonomyLevel: { type: integer, minimum: 1, maximum: 5 }
+        languages: { type: array, items: { type: string } }
+        chartPosition: { $ref: "#/components/schemas/Metric" }
+        evalSuites:
+          type: array
+          items:
+            type: object
+            required: [suite, suiteVersion, lastEvaluatedAt]
+            properties:
+              suite: { type: string }
+              suiteVersion: { type: string }
+              score: { $ref: "#/components/schemas/Metric" }
+              lastEvaluatedAt: { type: string, format: date-time }
+    Review:
+      type: object
+      required: [id, agentId, stars, verifiedRun, createdAt]
+      properties:
+        id: { type: string }
+        agentId: { type: string }
+        stars: { type: integer, minimum: 1, maximum: 5 }
+        title: { type: string }
+        body: { type: string }
+        tags: { type: array, items: { type: string } }
+        verifiedRun: { type: boolean, description: Server-derived from a completed non-sandbox run }
+        helpfulCount: { type: integer }
+        viewerVote: { type: boolean, nullable: true }
+        createdAt: { type: string, format: date-time }
+        editedAt: { type: string, format: date-time, nullable: true }
+        response: { type: string, nullable: true, description: Publisher response (operator-posted in this phase) }
+    ReviewInput:
+      type: object
+      required: [stars, title, body]
+      properties:
+        stars: { type: integer, minimum: 1, maximum: 5 }
+        title: { type: string, maxLength: 120 }
+        body: { type: string, maxLength: 4000 }
+        tags: { type: array, items: { type: string }, maxItems: 5 }
+    ReviewPage:
+      type: object
+      required: [items, histogram, average, count]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Review" } }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+        average: { type: number, nullable: true }
+        count: { type: integer }
+        histogram: { type: array, items: { type: integer }, minItems: 5, maxItems: 5, description: Counts for stars 1..5 }
+    InstallationDraft:
+      type: object
+      required: [agent, scopes, pricing, requiredTools]
+      properties:
+        agent: { $ref: "#/components/schemas/AgentSummary" }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ManifestPermission" } }
+        optionalScopes: { type: array, items: { $ref: "#/components/schemas/ManifestPermission" } }
+        pricing: { $ref: "#/components/schemas/Pricing" }
+        requiredTools: { type: array, items: { type: string } }
+        existingGrant: { $ref: "#/components/schemas/Grant" }
+    GrantInput:
+      type: object
+      required: [scopes, approvalMode]
+      properties:
+        scopes:
+          type: array
+          items:
+            type: object
+            required: [scope, resourcePattern, enabled]
+            properties:
+              scope: { type: string }
+              resourcePattern: { type: string }
+              enabled: { type: boolean }
+        spendCapMinor: { type: integer, minimum: 0 }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        allowedDomains: { type: array, items: { type: string }, maxItems: 50 }
+        approvalMode: { type: string, enum: [ask_every_time, ask_risky, autonomous] }
+    Grant:
+      allOf:
+        - $ref: "#/components/schemas/GrantInput"
+        - type: object
+          required: [workspaceId, agentId, updatedAt]
+          properties:
+            workspaceId: { type: string }
+            agentId: { type: string }
+            frozenUntilReapproval: { type: boolean }
+            updatedAt: { type: string, format: date-time }
+    InstallInput:
+      type: object
+      required: [agentId, grant]
+      properties:
+        agentId: { type: string }
+        versionId: { type: string, description: Optional pin; defaults to latest published }
+        grant: { $ref: "#/components/schemas/GrantInput" }
+        purchaseToken: { type: string, description: Required for paid agents after re-authentication }
+    ConfigureInput:
+      type: object
+      properties:
+        customInstructions: { type: string, maxLength: 8000 }
+        scheduleId: { type: string, nullable: true }
+        notifyOn: { type: array, items: { type: string } }
+        spendLimitMinor: { type: integer, minimum: 0 }
+        allowedDomains: { type: array, items: { type: string } }
+        paused: { type: boolean }
+    Installation:
+      type: object
+      required: [id, agentId, versionId, status, createdAt]
+      properties:
+        id: { type: string }
+        agentId: { type: string }
+        agent: { $ref: "#/components/schemas/AgentSummary" }
+        versionId: { type: string }
+        version: { type: string }
+        status: { type: string, enum: [active, paused, unavailable] }
+        updateAvailable: { type: boolean }
+        needsReapproval: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    InstallationPage:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Installation" } }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+    AvailableUpdate:
+      type: object
+      required: [installationId, fromVersion, toVersion, permissionChange]
+      properties:
+        installationId: { type: string }
+        fromVersion: { type: string }
+        toVersion: { type: string }
+        permissionChange: { type: string, enum: [none, widened, narrowed] }
+        addedScopes: { type: array, items: { type: string } }
+    RunState:
+      type: string
+      enum: [queued, starting, running, waiting_approval, completed, failed, stopped, expired]
+    Run:
+      type: object
+      required: [id, agentId, state, createdAt]
+      properties:
+        id: { type: string }
+        agentId: { type: string }
+        agent: { $ref: "#/components/schemas/AgentSummary" }
+        version: { type: string }
+        state: { $ref: "#/components/schemas/RunState" }
+        mode: { type: string, enum: [trial, full] }
+        inputSummary: { type: string }
+        costMinor: { type: integer }
+        currency: { type: string }
+        heldMinor: { type: integer }
+        errorCode: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time, nullable: true }
+    RunInput:
+      type: object
+      required: [installationId, input]
+      properties:
+        installationId: { type: string }
+        input: { type: string, maxLength: 32000 }
+    RunDetail:
+      allOf:
+        - $ref: "#/components/schemas/Run"
+        - type: object
+          properties:
+            steps: { type: array, items: { $ref: "#/components/schemas/RunStep" } }
+            approvals: { type: array, items: { $ref: "#/components/schemas/Approval" } }
+            output: { type: string, nullable: true, description: Final output (redacted) }
+            usage:
+              type: object
+              properties:
+                modelTokens: { type: integer }
+                toolCalls: { type: integer }
+                sandboxSeconds: { type: integer }
+    RunStep:
+      type: object
+      required: [seq, kind, at]
+      properties:
+        seq: { type: integer }
+        kind: { type: string, enum: [plan, tool, observation, draft, final, approval] }
+        display: { type: string, description: Human-readable, redacted }
+        payload: { type: object, additionalProperties: true, description: Redacted structured detail }
+        at: { type: string, format: date-time }
+    RunPage:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Run" } }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+    Approval:
+      type: object
+      required: [id, runId, state, request, expiresAt]
+      properties:
+        id: { type: string }
+        runId: { type: string }
+        stepSeq: { type: integer }
+        state: { type: string, enum: [pending, approved, edited, denied, expired] }
+        request:
+          type: object
+          required: [toolId, summary]
+          properties:
+            toolId: { type: string }
+            summary: { type: string, description: Plain language, e.g. "send an email to x" }
+            paramsRedacted: { type: object, additionalProperties: true }
+            risk: { type: string, enum: [low, medium, high] }
+        decision: { type: string, enum: [approve, edit, deny], nullable: true }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        expiresAt: { type: string, format: date-time }
+    ApprovalPage:
+      type: object
+      required: [items, pendingCount]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Approval" } }
+        pendingCount: { type: integer }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+    Schedule:
+      type: object
+      required: [id, installationId, cron, tz, state, nextRunAt]
+      properties:
+        id: { type: string }
+        installationId: { type: string }
+        cron: { type: string }
+        tz: { type: string, description: IANA zone }
+        state: { type: string, enum: [active, paused, deleted] }
+        missedPolicy: { type: string, enum: [skip, run_once] }
+        nextRunAt: { type: string, format: date-time, nullable: true }
+        lastRunAt: { type: string, format: date-time, nullable: true }
+    ScheduleInput:
+      type: object
+      required: [installationId, cron, tz]
+      properties:
+        installationId: { type: string }
+        cron: { type: string }
+        tz: { type: string }
+        missedPolicy: { type: string, enum: [skip, run_once] }
+    Tool:
+      type: object
+      required: [id, slug, name, type, scopes]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        tagline: { type: string }
+        type: { type: string, enum: [integration, skill, connector, browser, runtime, knowledge] }
+        scopes: { type: array, items: { type: string } }
+        setupGuide: { type: string, description: Sanitized markdown }
+        usedByAgents: { type: array, items: { $ref: "#/components/schemas/AgentSummary" } }
+        connectionState: { type: string, enum: [disconnected, connected, expired, revoked], nullable: true, description: Server-derived for the caller }
+    ToolPage:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Tool" } }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+    Connection:
+      type: object
+      required: [id, toolSlug, state, connectedAt]
+      properties:
+        id: { type: string }
+        toolSlug: { type: string }
+        toolName: { type: string }
+        state: { type: string, enum: [connected, expired, revoked] }
+        connectedAt: { type: string, format: date-time }
+        scopes: { type: array, items: { type: string } }
+    Team:
+      type: object
+      required: [id, slug, name, members, edges]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        summary: { type: string }
+        members:
+          type: array
+          items:
+            type: object
+            required: [agent, role]
+            properties:
+              agent: { $ref: "#/components/schemas/AgentSummary" }
+              role: { type: string }
+        edges:
+          type: array
+          items:
+            type: object
+            required: [from, to, handoff]
+            properties:
+              from: { type: string }
+              to: { type: string }
+              handoff: { type: object, additionalProperties: true }
+        combinedPermissions: { type: array, items: { $ref: "#/components/schemas/ManifestPermission" } }
+        estimatedCostPerRun: { $ref: "#/components/schemas/Metric" }
+        sharedBudgetMinor: { type: integer, nullable: true }
+    TeamPage:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Team" } }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+    EditorialStory:
+      type: object
+      required: [id, slug, kind, title, state]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        kind: { type: string, enum: [agent_of_day, team_of_week, use_case, collection, behind_the_agent, safety_spotlight, new_and_noteworthy] }
+        title: { type: string }
+        dek: { type: string }
+        heroSeed: { type: string, description: Generated original artwork seed }
+        bodyHtml: { type: string, description: Sanitized markdown output }
+        refs:
+          type: array
+          items:
+            type: object
+            required: [type, id]
+            properties:
+              type: { type: string, enum: [agent, team, tool] }
+              id: { type: string }
+        state: { type: string, enum: [draft, published] }
+        publishedAt: { type: string, format: date-time, nullable: true }
+    EditorialPage:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/EditorialStory" } }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+    Chart:
+      type: object
+      required: [kind, items, methodology]
+      properties:
+        kind: { type: string }
+        windowDays: { type: integer }
+        methodology: { type: string }
+        computedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items:
+            type: object
+            required: [rank, agent, metric]
+            properties:
+              rank: { type: integer }
+              rankChange: { type: integer, nullable: true }
+              agent: { $ref: "#/components/schemas/AgentSummary" }
+              metric: { $ref: "#/components/schemas/Metric" }
+    Leaderboard:
+      type: object
+      required: [kind, methodology, items]
+      properties:
+        kind: { type: string }
+        methodology: { type: string }
+        suiteVersion: { type: string, nullable: true }
+        computedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items:
+            type: object
+            required: [rank, agent]
+            properties:
+              rank: { type: integer }
+              agent: { $ref: "#/components/schemas/AgentSummary" }
+              score: { $ref: "#/components/schemas/Metric" }
+    SearchResponse:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [type, id, score]
+            properties:
+              type: { type: string, enum: [agent, team, tool, publisher, use_case] }
+              id: { type: string }
+              score: { type: number }
+              agent: { $ref: "#/components/schemas/AgentSummary" }
+              team: { $ref: "#/components/schemas/Team" }
+              tool: { $ref: "#/components/schemas/Tool" }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+        tookMs: { type: integer }
+        facets:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              required: [value, count]
+              properties:
+                value: { type: string }
+                count: { type: integer }
+    AutocompleteResponse:
+      type: object
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          items:
+            type: object
+            required: [group, items]
+            properties:
+              group: { type: string, enum: [agents, teams, tools, publishers, use_cases] }
+              items:
+                type: array
+                items:
+                  type: object
+                  required: [id, label]
+                  properties:
+                    id: { type: string }
+                    label: { type: string }
+                    highlight: { type: array, items: { type: integer, description: "[start,end) match ranges" } }
+    CompareRow:
+      type: object
+      required: [label, values]
+      properties:
+        label: { type: string }
+        values: { type: array, items: { type: string, nullable: true } }
+    Credits:
+      type: object
+      required: [balanceMinor, currency, heldMinor]
+      properties:
+        balanceMinor: { type: integer }
+        heldMinor: { type: integer }
+        currency: { type: string }
+        computedAt: { type: string, format: date-time, description: Ledger-derived }
+    LedgerPage:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/LedgerEntry" } }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+    LedgerEntry:
+      type: object
+      required: [id, transactionId, account, amountMinor, currency, at]
+      properties:
+        id: { type: string }
+        transactionId: { type: string }
+        kind: { type: string, enum: [hold, capture, release, grant, purchase, refund, adjust] }
+        account: { type: string }
+        amountMinor: { type: integer, description: Signed; entries per transaction sum to zero }
+        currency: { type: string }
+        reason: { type: string }
+        at: { type: string, format: date-time }
+    Plan:
+      type: object
+      required: [id, name, priceMinor, currency]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        priceMinor: { type: integer }
+        currency: { type: string }
+        interval: { type: string, enum: [none, month, year] }
+        includedRuns: { type: integer }
+        includedCreditsMinor: { type: integer }
+        features: { type: array, items: { type: string } }
+    Subscription:
+      type: object
+      required: [planId, state]
+      properties:
+        planId: { type: string }
+        state: { type: string, enum: [none, active, canceling, past_due] }
+        renewsAt: { type: string, format: date-time, nullable: true }
+        canceledAt: { type: string, format: date-time, nullable: true }
+    Invoice:
+      type: object
+      required: [id, totalMinor, currency, state, issuedAt]
+      properties:
+        id: { type: string }
+        totalMinor: { type: integer }
+        currency: { type: string }
+        state: { type: string, enum: [draft, open, paid, void] }
+        lines: { type: array, items: { type: object, additionalProperties: true } }
+        issuedAt: { type: string, format: date-time }
+        pdfUrl: { type: string, format: uri, nullable: true }
+    Notification:
+      type: object
+      required: [id, kind, read, createdAt]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [approval_needed, run_finished, run_failed, update_available, review_response, billing, system] }
+        title: { type: string }
+        body: { type: string }
+        href: { type: string, description: Server-generated deep link }
+        read: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    NotificationPage:
+      type: object
+      required: [items, unreadCount, hasMore]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+        unreadCount: { type: integer }
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+    NotificationPreferences:
+      type: object
+      properties:
+        inApp: { type: boolean }
+        email: { type: boolean }
+        webhookUrl: { type: string, format: uri, nullable: true }
+        kinds:
+          type: object
+          additionalProperties: { type: boolean }
+    AuditEvent:
+      type: object
+      required: [id, actor, action, target, at]
+      properties:
+        id: { type: string }
+        actor: { type: string }
+        action: { type: string }
+        target: { type: string }
+        inputSummary: { type: string, description: Safe summary — never raw content or secrets }
+        result: { type: string, enum: [success, denied, error] }
+        reason: { type: string, nullable: true }
+        at: { type: string, format: date-time }

@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+dist/
+.next/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment and secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Test/tooling artifacts (evidence goes to docs/evidence/ deliberately)
+test-results/
+playwright-report/
+.playwright-mcp/
+*.log
+
+# Editors/OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
