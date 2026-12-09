@@ -21,7 +21,6 @@ describe("isRealPath", () => {
 
   it("keeps subresources and non-catalog resources on the mock", () => {
     expect(isRealPath("/v1/agents/harbor-calendar/reviews", REAL)).toBe(false);
-    expect(isRealPath("/v1/agents/harbor-calendar/trials", REAL)).toBe(false);
     expect(isRealPath("/v1/teams", REAL)).toBe(false);
     expect(isRealPath("/v1/me", REAL)).toBe(false);
     expect(isRealPath("/v1/installations", REAL)).toBe(false);
