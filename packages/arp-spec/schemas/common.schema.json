@@ -1,0 +1,361 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arp://agentstore/schemas/common.schema.json",
+  "title": "ARP/1 shared vocabulary",
+  "description": "Shared types for ARP (arp/1) schemas. additionalProperties discipline: Meta and ErrorBody/details are tolerant per 03 section 6.3.4 + R-19 (receivers ignore unknown fields, must never persist or forward them); SecretRef/ArtifactRef/AmpMoney are closed objects (additionalProperties:false).",
+  "$defs": {
+    "Uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "description": "Canonical UUID string (platform ids). ARP treats run ids as opaque strings where 03 says so."
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 timestamp (UTC on the wire; 03 section 6.3.2)."
+    },
+    "StepPath": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^([A-Za-z0-9_.$~#][^\"\\\\]*)?$",
+      "description": "Wire step_path string form per 03 R-5 / 04 section 4.4: element ('/' element)*, element = name '#' counter | '$' branchIndex '#' counter, counter 0-based decimal scoped by (parent_path, name); saga compensations use '~name#counter' elements; backslash escapes \\ / # $ inside names. Empty string is the root path. Encoded permissively here (first char from the 04 alphabet, no quote/backslash anywhere); exact grammar precision is enforced by validators, not this pattern. Array form is invalid_argument (R-5)."
+    },
+    "Labels": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "secret",
+          "tainted",
+          "pii",
+          "trusted"
+        ]
+      },
+      "uniqueItems": true,
+      "description": "Security labels of a message payload (03 section 6.10.4). Closed enum: unknown label values MUST be rejected (invalid_argument), never ignored. Empty array means 'no special handling labels', NOT 'trusted'."
+    },
+    "TraceContext": {
+      "type": "object",
+      "properties": {
+        "traceparent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tracestate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "traceparent"
+      ],
+      "additionalProperties": true,
+      "description": "W3C Trace Context (03 section 6.3.2). Syntactically invalid traceparent strings are accepted and replaced by the host (R-13); non-string types are protocol_error."
+    },
+    "Meta": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sender-direction sequence number, scoped (run_id, attempt, direction), starts at 1 (03 section 6.3.3)."
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempt": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        },
+        "trace": {
+          "$ref": "common.schema.json#/$defs/TraceContext"
+        },
+        "deadline": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idempotency_key": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "seq",
+        "run_id",
+        "attempt",
+        "step_path",
+        "trace",
+        "deadline"
+      ],
+      "additionalProperties": true,
+      "description": "Mandatory per-message meta (03 section 6.3.2). run_id/attempt are null only pre-handshake (the initialize request). idempotency_key is REQUIRED-present on requests (non-null on state-mutating/external-effect requests), null on notifications. additionalProperties:true per R-19 tolerant receivers, but meta MUST never be persisted verbatim, used as a scratch space, or trusted for authorization (identity/tenant/scopes are session-resolved)."
+    },
+    "ErrorBody": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_argument",
+            "permission_denied",
+            "approval_denied",
+            "approval_expired",
+            "budget_exceeded",
+            "quota_exceeded",
+            "rate_limited",
+            "tool_failed",
+            "model_failed",
+            "content_blocked",
+            "taint_violation",
+            "not_found",
+            "conflict",
+            "precondition_failed",
+            "deadline_exceeded",
+            "cancelled",
+            "unavailable",
+            "nondeterminism_detected",
+            "history_limit_exceeded",
+            "unsupported",
+            "internal",
+            "protocol_error"
+          ],
+          "description": "Canonical prompt §6.8 code list (21) + protocol_error (framing/session level, 03 §6.3). Former draft extras (unauthenticated, payload_too_large, heartbeat_timeout, shutting_down, history_gap, checkpoint_invalid) are details.subcode values, not codes (Checkpoint 1 fix)."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "retry_after_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "subcode": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": true,
+          "description": "Method-specific structured context (03 section 6.8.1). details.subcode is the registry for SDK-local codes (R-9: e.g. saga_incomplete, approval_mismatch, bundle_verification_failed, history_forgery); missing-meta errors carry subcode 'missing_meta:<field>' (R-19). MUST NOT contain secrets/PII."
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorBody"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "docs_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "additionalProperties": true,
+      "description": "ARP typed error envelope (03 section 6.8.1), carried as JSON-RPC error.data. retry_after_ms/cause are nullable per M1 pinning (absent or null both mean 'none'). retryable is authoritative per instance. Receivers preserve unknown peer codes as strings (generic mapping); senders emit only the closed 21-code enum."
+    },
+    "SecretRef": {
+      "type": "object",
+      "properties": {
+        "$secret_ref": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "$secret_ref"
+      ],
+      "additionalProperties": false,
+      "description": "Host-held secret handle reference (ADR-0014): serializes a SecretHandle inside a declared credential-slot tool arg as {\"$secret_ref\": \"<handle_id>\"}. Never a value; never valid outside credential slots."
+    },
+    "ArtifactRef": {
+      "type": "object",
+      "properties": {
+        "$artifact": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "$artifact",
+        "sha256",
+        "bytes"
+      ],
+      "additionalProperties": false,
+      "description": "Spillover reference (03 section 6.10.2): exactly three keys, opaque artifact id in the same tenant+agent scope, pull-only via artifact.get; receivers MUST verify sha256/bytes against fetched content."
+    },
+    "AmpMoney": {
+      "type": "object",
+      "properties": {
+        "amount_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      },
+      "required": [
+        "amount_minor",
+        "currency"
+      ],
+      "additionalProperties": false,
+      "description": "Money in integer minor units with explicit 3-letter currency (ADR-0009). No floats anywhere on money paths."
+    },
+    "ReservationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Opaque host-issued budget reservation id (budget.reserve result; consumed by tool.call/model.* per R-11)."
+    },
+    "JsonValue": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        }
+      ],
+      "description": "Any JSON value (payloads are JSON data only, 03 section 6.10.1). Numbers canonicalize per JCS (ADR-0016)."
+    },
+    "Capability": {
+      "enum": [
+        "durable_replay",
+        "checkpoint",
+        "streaming_model",
+        "streaming_tool",
+        "memory",
+        "artifacts",
+        "ui",
+        "children",
+        "a2a",
+        "triggers",
+        "taint_labels"
+      ],
+      "description": "arp/1 capability registry (03 section 6.4.3). Unknown requested strings are ignored, never granted."
+    },
+    "RunSource": {
+      "enum": [
+        "production",
+        "developer_test",
+        "preview",
+        "eval",
+        "reviewer"
+      ],
+      "description": "run.source closed enum (ADR-0008); host-set, never agent-set."
+    },
+    "ExecutionMode": {
+      "enum": [
+        "durable",
+        "checkpoint"
+      ],
+      "description": "run_context.execution_mode (03 section 6.4.5): durable = replay/history-based; checkpoint = snapshot-based."
+    },
+    "Visibility": {
+      "enum": [
+        "user",
+        "internal"
+      ],
+      "description": "Step visibility (04 section 4.3): presentation filter only; internal steps remain recorded and auditable."
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Lowercase hex SHA-256 digest."
+    },
+    "Currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "ISO 4217 alpha-3 currency code."
+    }
+  }
+}

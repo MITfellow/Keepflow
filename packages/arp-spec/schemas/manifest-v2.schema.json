@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arp://agentstore/schemas/manifest-v2.schema.json",
+  "title": "Manifest v2 (agentstore.manifest.json)",
+  "description": "Generated Manifest v2 document (08 section 4). STRICT document: additionalProperties:false at the root and in closed sub-objects -- hand-edited or unknown fields are publish-gate rejections; forward compatibility is a manifest major bump, never silent acceptance (08 section 4.3). This schema intentionally does NOT apply the ARP wire R-19 tolerance.",
+  "type": "object",
+  "required": [
+    "name",
+    "version",
+    "sdk_version",
+    "arp_version",
+    "execution_mode",
+    "input_schema",
+    "output_schema",
+    "required_scopes",
+    "required_tools",
+    "composable",
+    "retention_policies",
+    "triggers",
+    "ui_capabilities",
+    "children"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "version": {
+      "$ref": "#/$defs/Semver"
+    },
+    "sdk_version": {
+      "$ref": "#/$defs/Semver"
+    },
+    "arp_version": {
+      "enum": [
+        "arp/1"
+      ]
+    },
+    "execution_mode": {
+      "enum": [
+        "durable-agent",
+        "declarative",
+        "hosted-tool"
+      ],
+      "description": "Handler-registration kind (PINNED from 08 section 4.1 examples; distinct from ARP run execution_mode durable|checkpoint)."
+    },
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "output_schema": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "required_scopes": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "agents:read",
+          "agents:write",
+          "releases:submit",
+          "analytics:read",
+          "finance:read",
+          "support:write",
+          "webhooks:manage",
+          "audit:read",
+          "runs:execute"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "required_tools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RequiredTool"
+      }
+    },
+    "required_capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/Capability"
+      },
+      "uniqueItems": true
+    },
+    "composable": {
+      "type": "boolean"
+    },
+    "retention_policies": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Retention policy for one data class (free-form keys until OPEN-1 closes)."
+      },
+      "description": "Per-data-class retention policies (08 section 4.1; slim shape pending OPEN-1)."
+    },
+    "triggers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManifestTrigger"
+      }
+    },
+    "ui_capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UiCapability"
+      }
+    },
+    "children": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ChildPin"
+      }
+    },
+    "pricing": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "enum": [
+            "free",
+            "fixed",
+            "usage"
+          ]
+        },
+        "amount_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "display_text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Minimal pricing declaration (not checkout; settlement stays in apps/api billing, ADR-0009)."
+    },
+    "content_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "manifest_canonical_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "signing": {
+      "type": "object",
+      "properties": {
+        "keyId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "algorithm": {
+          "const": "ed25519"
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "keyId",
+        "algorithm",
+        "signature"
+      ],
+      "additionalProperties": false,
+      "description": "Publisher-held signing block over canonical manifest bytes (08 section 4.1); platform never custodies private keys."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "description": "Strict semver (MAJOR.MINOR.PATCH with optional prerelease/build)."
+    },
+    "Scope": {
+      "enum": [
+        "agents:read",
+        "agents:write",
+        "releases:submit",
+        "analytics:read",
+        "finance:read",
+        "support:write",
+        "webhooks:manage",
+        "audit:read",
+        "runs:execute"
+      ]
+    },
+    "RequiredTool": {
+      "type": "object",
+      "properties": {
+        "tool_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tool_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "tool_id"
+      ],
+      "additionalProperties": false,
+      "description": "Required tool declaration (PINNED object shape; plain tool-id strings are not accepted in v2)."
+    },
+    "ManifestTrigger": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "schedule",
+            "webhook",
+            "event"
+          ]
+        },
+        "cron": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "event_name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "Manifest trigger declaration mirroring the ARP TriggerSpec kinds (schedule requires cron, webhook requires url, event requires event_name)."
+    },
+    "UiCapability": {
+      "type": "object",
+      "properties": {
+        "ui_schema_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "Markdown",
+              "CodeBlock",
+              "CodeDiff",
+              "Callout",
+              "CitationList",
+              "MetricCard",
+              "DataTable",
+              "Chart",
+              "KeyValueList",
+              "StatusBadge",
+              "StepTimeline",
+              "ProgressBar",
+              "ArtifactPreview",
+              "CostSummary",
+              "ActionRow",
+              "ApprovalCard",
+              "InlineForm"
+            ]
+          }
+        }
+      },
+      "required": [
+        "ui_schema_version"
+      ],
+      "additionalProperties": false,
+      "description": "Declared A5 usage: ui_schema_version plus component types actually used (08 section 4.1)."
+    },
+    "ChildPin": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent_version": {
+          "$ref": "#/$defs/Semver"
+        },
+        "content_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "agent_id",
+        "agent_version",
+        "content_digest"
+      ],
+      "additionalProperties": false,
+      "description": "Exact child/composable pin: agent_id + agent_version + content_digest all required."
+    }
+  }
+}

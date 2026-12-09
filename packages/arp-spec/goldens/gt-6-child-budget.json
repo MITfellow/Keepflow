@@ -1,0 +1,33 @@
+{
+  "id": "GT-6",
+  "title": "Child spawn + budget split: R-11 escrow at spawn, child isolation, escrow release reconciles",
+  "config": {
+    "runId": "gt6-run",
+    "manifestCapabilities": ["durable_replay", "children", "memory"],
+    "budget": { "currency": "USD", "totalMinor": 10000 },
+    "agent": { "requestedCapabilities": ["durable_replay", "children", "memory"] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok", "resultContains": { "run_context": { "budget_snapshot": { "total_minor": 10000, "reserved_minor": 0, "spent_minor": 0 } } } } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt6-run", "attempt": 1, "input": {}, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "budget.query", "params": {}, "expect": { "status": "ok", "resultContains": { "budget_snapshot": { "total_minor": 10000, "reserved_minor": 0, "spent_minor": 0 } } } },
+    { "from": "agent", "method": "budget.reserve", "params": { "amount_minor": 2000, "currency": "USD", "purpose": "parent-work" }, "idempotency_key": "gt6-res-1",
+      "expect": { "status": "ok", "resultContains": { "budget_snapshot": { "reserved_minor": 2000 } } } },
+    { "from": "agent", "method": "budget.split", "params": { "recipient": "subscope-a", "amount_minor": 250, "currency": "USD" }, "idempotency_key": "gt6-split-1",
+      "expect": { "status": "ok", "resultContains": { "budget_snapshot": { "reserved_minor": 2250, "spent_minor": 0 } } } },
+    { "from": "agent", "method": "run.spawn_child", "params": { "input": { "task": "child-work" }, "budget_cap_minor": 500 }, "idempotency_key": "gt6-spawn-1",
+      "expect": { "status": "ok", "state": { "budget_reserved_minor": 2750, "child_total_minor": 500, "child_status": "running", "child_parent_run_id": "gt6-run", "child_root_run_id": "gt6-run" } } },
+    { "from": "host", "action": "childReserve", "amount_minor": 600, "expect": { "status": "error", "code": "budget_exceeded" } },
+    { "from": "host", "action": "childSpend", "amount_minor": 300, "expect": { "state": { "child_spent_minor": 300 } } },
+    { "from": "agent", "method": "run.await", "params": { "child_run_id": "$child_run_id" }, "idempotency_key": "gt6-await-1",
+      "expect": { "status": "ok", "resultContains": { "status": "pending" } } },
+    { "from": "host", "action": "completeChild", "child_run_id": "$child_run_id", "outcome": "completed", "output": { "done": true },
+      "expect": { "state": { "child_status": "completed", "budget_reserved_minor": 2250, "budget_spent_minor": 300 } } },
+    { "from": "host", "action": "childArtifactGet", "artifact_id": "parent-scoped-artifact", "expect": { "status": "error", "code": "not_found" } },
+    { "from": "agent", "method": "budget.release", "params": { "reservation_id": "$reservation_id" }, "idempotency_key": "gt6-rel-1",
+      "expect": { "status": "ok", "resultContains": { "budget_snapshot": { "reserved_minor": 250, "spent_minor": 300 } } } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "child done" }, "idempotency_key": "gt6-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["budget.reserve.completed", "budget.split.completed", "run.spawn_child.completed", "run.await.completed", "child.completed.completed", "budget.release.completed", "run.completed"], "state": { "budget_total_minor": 10000, "budget_reserved_minor": 250, "budget_spent_minor": 300 } }
+}

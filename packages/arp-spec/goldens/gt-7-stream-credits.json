@@ -1,0 +1,33 @@
+{
+  "id": "GT-7",
+  "title": "Streamed model output + credits (replenish, contiguous 0..3, end); over-credit producer terminated; agent-produced artifact stream over-credit leg",
+  "config": {
+    "runId": "gt7-run",
+    "manifestCapabilities": ["durable_replay", "streaming_model", "artifacts"],
+    "agent": { "requestedCapabilities": ["durable_replay", "streaming_model", "artifacts"] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt7-run", "attempt": 1, "input": {}, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "model.generate", "params": { "messages": [{ "role": "user", "content": "stream please" }], "stream": true, "initial_stream_credits": { "chunks": 2, "bytes": 1000 } }, "idempotency_key": "gt7-model-abuse-1",
+      "expect": { "status": "ok", "resultContains": { "streaming": true }, "credits": { "chunksRemaining": 2, "bytesRemaining": 1000 } } },
+    { "from": "host", "action": "sendStreamChunk", "stream_id": "$stream_id", "data": "aa", "expect": { "credits": { "chunksRemaining": 1 } } },
+    { "from": "host", "action": "sendStreamChunk", "stream_id": "$stream_id", "data": "bb", "expect": { "credits": { "chunksRemaining": 0 } } },
+    { "from": "host", "action": "sendStreamChunk", "stream_id": "$stream_id", "data": "cc", "expect": { "status": "error", "code": "quota_exceeded", "streamStatus": "quota_exceeded", "streamErrorCode": "quota_exceeded" } },
+    { "from": "agent", "method": "model.generate", "params": { "messages": [{ "role": "user", "content": "stream again" }], "stream": true, "initial_stream_credits": { "chunks": 2, "bytes": 1000 } }, "idempotency_key": "gt7-model-1",
+      "expect": { "status": "ok", "resultContains": { "streaming": true }, "credits": { "chunksRemaining": 2 } } },
+    { "from": "host", "action": "sendStreamChunk", "stream_id": "$stream_id", "data": "aa", "expect": { "credits": { "chunksRemaining": 1 } } },
+    { "from": "host", "action": "sendStreamChunk", "stream_id": "$stream_id", "data": "bb", "expect": { "credits": { "chunksRemaining": 0 } } },
+    { "from": "agent", "method": "stream.credit", "params": { "stream_id": "$stream_id", "chunk_credits": 2, "byte_credits": 1000 }, "expect": { "credits": { "chunksRemaining": 2 } } },
+    { "from": "host", "action": "sendStreamChunk", "stream_id": "$stream_id", "data": "cc", "expect": { "credits": { "chunksRemaining": 1 } } },
+    { "from": "host", "action": "sendStreamChunk", "stream_id": "$stream_id", "data": "dd", "expect": { "credits": { "chunksRemaining": 0 } } },
+    { "from": "host", "action": "endStream", "stream_id": "$stream_id", "outcome": "completed", "expect": { "streamStatus": "completed" } },
+    { "from": "agent", "method": "artifact.put", "params": { "content": "ignored-inline", "stream": true, "initial_stream_credits": { "chunks": 1, "bytes": 5 } }, "idempotency_key": "gt7-art-1",
+      "expect": { "status": "ok", "resultContains": { "streaming": true }, "credits": { "chunksRemaining": 1, "bytesRemaining": 5 } } },
+    { "from": "agent", "method": "stream.chunk", "params": { "stream_id": "$stream_id", "chunk_seq": 0, "data": "123456" },
+      "expect": { "streamStatus": "quota_exceeded", "streamErrorCode": "quota_exceeded" } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "streams done" }, "idempotency_key": "gt7-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["model.generate.stream_started", "model.generate.stream_started", "stream.completed", "artifact.put.stream_started", "stream.quota_exceeded", "run.completed"] }
+}

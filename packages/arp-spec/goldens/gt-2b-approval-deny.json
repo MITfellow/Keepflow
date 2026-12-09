@@ -1,0 +1,23 @@
+{
+  "id": "GT-2-denied",
+  "title": "Tool call with approval (deny leg): tool attempt denied, run.fail permission_denied/approval_denied",
+  "config": {
+    "runId": "gt2d-run",
+    "manifestCapabilities": ["durable_replay", "ui"],
+    "tools": { "email.send": { "result": { "sent": true }, "requiresApproval": true } },
+    "agent": { "requestedCapabilities": ["durable_replay", "ui"] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt2d-run", "attempt": 1, "input": {}, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "approval.request", "params": { "prompt": "Allow sending email?", "scopes": ["email:send"] }, "idempotency_key": "gt2d-appr-1",
+      "expect": { "status": "ok", "resultContains": { "status": "pending" } } },
+    { "from": "host", "action": "resolveApproval", "approval_id": "$approval_id", "decision": "denied" },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "email.send", "approval_id": "$approval_id", "args": {} }, "idempotency_key": "gt2d-tool-1",
+      "expect": { "status": "error", "code": "permission_denied", "subcode": "approval_denied", "retryable": false, "sideEffects": { "email.send": 0 } } },
+    { "from": "agent", "method": "run.fail", "params": { "code": "permission_denied", "message": "Approval denied; action not taken.", "details": { "subcode": "approval_denied" } }, "idempotency_key": "gt2d-fail-1",
+      "expect": { "status": "ok", "terminated": true } }
+  ],
+  "final": { "historyKinds": ["approval.request.completed", "approval.resolved.completed", "run.failed"], "sideEffects": { "email.send": 0 }, "state": { "runState": "failed" } }
+}

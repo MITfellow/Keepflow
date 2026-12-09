@@ -41,7 +41,7 @@ yet; claiming otherwise would violate the evidence rule.
 
 | Req | Implementation | Test | Evidence | Status |
 |---|---|---|---|---|
-| S-001…S-008 (A. ARP core) | — (M1 `packages/arp-spec`) | — (07 conformance) | — | planned |
+| S-001…S-008 (A. ARP core) | `packages/arp-spec/schemas/*`, `src/simulator/*` | `packages/arp-spec/test/*` (94 tests) | `docs/evidence/sdk-m1.md` | implemented (M1; `verified` at M2 conformance vs real SDK/host) |
 | S-009…S-015 (B. Streaming) | — (M1/M2) | — | — | planned |
 | S-016…S-023 (C. Durable execution) | — (M3) | — | — | planned |
 | S-024…S-030 (D. Steps/sagas) | — (M3) | — | — | planned |

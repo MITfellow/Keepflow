@@ -52,6 +52,17 @@ jobs:
         run: pnpm --filter @agentstore/ui typecheck
       - name: UI Storybook build (component compile check)
         run: pnpm --filter @agentstore/ui build:storybook
+      - name: ARP spec typecheck + tests (canonical/PRNG/conformance)
+        run: |
+          pnpm --filter @agentstore/arp-spec typecheck
+          pnpm --filter @agentstore/arp-spec test
+      - name: Codegen typecheck + schema-drift gate
+        run: |
+          pnpm --filter @agentstore/codegen typecheck
+          pnpm --filter @agentstore/codegen test
+          pnpm --filter @agentstore/codegen check:ts
+          pnpm --filter @agentstore/codegen check:py
+          pnpm --filter @agentstore/codegen check:go
   apps:
     runs-on: ubuntu-latest
     steps:

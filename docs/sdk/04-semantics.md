@@ -273,9 +273,12 @@ Activity Code (§1.6), whose result is recorded and replayed as data.
   Comparisons, `ctx.sleepUntil` arithmetic (§5), and timestamped status
   strings all use this clock.
 - **`ctx.random()`** — deterministic PRNG keyed by `(run_id, seq)`, where
-  `seq` is a per-segment counter incremented once per `ctx.random()` call
-  in deterministic execution order (replay order = record order, §7.2). It
-  returns a double in `[0, 1)`. Required properties, algorithm-agnostic:
+  `seq` is a **single shared counter** incremented once per draw of *either*
+  kind (`ctx.random()` or `ctx.uuid()`) in deterministic execution order
+  (replay order = record order, §7.2) — ADR-0016 pins this (supersedes any
+  disjoint-counter reading). It returns a double in `[0, 1)`. Required
+  properties, algorithm-agnostic (algorithm now pinned by ADR-0016:
+  HMAC-SHA256 counter-mode stream, `uint64be/2^64` mapping):
   (P1) identical `(run_id, seq)` yields identical output on every host,
   language, attempt, and restart; (P2) output does not depend on
   `attempt_id`, worker, wall time, or any OS entropy source; (P3) distinct
@@ -286,19 +289,20 @@ Activity Code (§1.6), whose result is recorded and replayed as data.
   (P5) `ctx.random()` calls inside Activity Code are **not** this API —
   activity randomness is real and its outcome is recorded (§1.6); the two
   never share a counter.
-  The concrete algorithm, the byte encoding of `run_id` fed to the seeding
-  derivation, and the mapping from `seq` to stream state are **OPEN-O01**:
-  §7 fixes the properties, not the algorithm. No conforming cross-language
-  implementation may ship until 03/an ADR closes O01, because P1 across
-  languages is impossible without it. Range-specific helpers (integers,
+  The concrete algorithm is pinned by **ADR-0016** (HMAC-SHA256 counter-mode,
+  seed = `utf8("arp-prng-v1") || utf8(run_id) || u64be(seq)`; `run_id` fed as
+  canonical UUID-string UTF-8 bytes). §7's properties remain the contract;
+  ADR-0016 is the conforming instantiation (test vectors in
+  `packages/arp-spec/vectors/`). Range-specific helpers (integers,
   choices) are 05's surface and MUST be built on exactly this stream.
 - **`ctx.uuid()`** — deterministic identity derived from `(run_id, seq)`
-  over its own counter disjoint from `ctx.random()`'s (calls to one MUST
-  NOT perturb the other's sequence). Properties mirrors P1–P4: same call
+  over the **same shared counter** as `ctx.random()` (ADR-0016: each draw
+  of either kind consumes the next seq; calls to one therefore *do*
+  perturb the other's subsequent values — by design, pinned for
+  cross-language identity). Properties mirror P1–P4: same call
   point on replay yields the same value; no OS entropy; uniqueness across
   call points within a run by construction. Presentation form is RFC 4122
-  UUID text; derivation, version/variant bits, and collision posture across
-  runs are OPEN-O01 (same closure as `ctx.random()`).
+  UUID text; derivation is ADR-0016 (SHA-256 name-based, version 5).
 
 ### 3.4 Command fingerprint
 

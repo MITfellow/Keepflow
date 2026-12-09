@@ -1,0 +1,38 @@
+{
+  "name": "@agentstore/codegen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "agentstore-codegen": "./dist/cli.js"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "gen:ts": "tsc -p tsconfig.build.json && node dist/cli.js --write",
+    "check:ts": "tsc -p tsconfig.build.json && node dist/cli.js --check",
+    "check:check:ts": "tsc -p tsconfig.build.json && node dist/cli.js --check",
+    "gen:py": "tsx src/gen-py-go.ts py",
+    "gen:go": "tsx src/gen-py-go.ts go",
+    "check:py": "tsx src/gen-py-go.ts py --check",
+    "check:go": "tsx src/gen-py-go.ts go --check",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

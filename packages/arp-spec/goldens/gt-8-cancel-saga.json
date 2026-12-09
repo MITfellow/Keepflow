@@ -1,0 +1,35 @@
+{
+  "id": "GT-8",
+  "title": "Cancel + saga: grace cancel, shielded compensation, force-kill paused, resume without re-running completed compensation",
+  "config": {
+    "runId": "gt8-run",
+    "manifestCapabilities": ["durable_replay"],
+    "tools": {
+      "booking.create": { "result": { "booking": "B1" } },
+      "booking.cancel": { "result": { "cancelled": true } }
+    },
+    "agent": { "requestedCapabilities": ["durable_replay"] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt8-run", "attempt": 1, "input": {}, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "saga.register", "params": { "name": "booking", "step_path": "book#0" }, "idempotency_key": "gt8-saga-1", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "booking.create", "args": { "room": 1 } }, "idempotency_key": "gt8-K1",
+      "expect": { "status": "ok", "sideEffects": { "booking.create": 1 } } },
+    { "from": "host", "action": "hostCancel", "grace_deadline": "2026-12-09T12:00:30.000Z", "force_kill_deadline": "2026-12-09T12:02:00.000Z", "reason": "user-cancel",
+      "expect": { "state": { "sagaIncomplete": true } } },
+    { "from": "agent", "method": "tool.cancel", "params": { "target_id": "agent-req-unknown" }, "expect": { "status": "ok", "resultContains": { "cancelled": false } } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "booking.cancel", "args": { "booking": "B1" } }, "idempotency_key": "gt8-comp-1",
+      "expect": { "status": "ok", "sideEffects": { "booking.cancel": 1 } } },
+    { "from": "host", "action": "forceKill", "expect": { "state": { "paused": true, "sagaIncomplete": true } } },
+    { "from": "host", "action": "crash" },
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok", "resultContains": { "run_context": { "attempt": 2, "replay_info": { "is_replay": true } } } } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.resume", "params": { "run_id": "gt8-run", "attempt": 2, "replay_info": { "is_replay": true, "history_event_count": 3, "resume_seq": 1 } }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "booking.cancel", "args": { "booking": "B1" } }, "idempotency_key": "gt8-comp-1",
+      "expect": { "status": "ok", "sideEffects": { "booking.cancel": 1 }, "toolExecutions": { "booking.cancel": 1 } } },
+    { "from": "agent", "method": "run.fail", "params": { "code": "cancelled", "message": "Run cancelled; booking compensated." }, "idempotency_key": "gt8-fail-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["saga.register.completed", "tool.call.completed", "tool.call.completed", "run.failed"], "sideEffects": { "booking.create": 1, "booking.cancel": 1 }, "state": { "runState": "cancelled", "sagaIncomplete": false } }
+}

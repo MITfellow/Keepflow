@@ -1,0 +1,94 @@
+{
+  "protocol": "arp/1",
+  "tsSdk": {
+    "name": "@agentstore/agent",
+    "dir": "packages/sdk-ts"
+  },
+  "pySdk": {
+    "dist": "agentstore-agent",
+    "import": "agentstore_agent",
+    "dir": "packages/sdk-py"
+  },
+  "portalClients": {
+    "ts": {
+      "name": "@agentstore/sdk",
+      "dir": "packages/portal-client-ts"
+    },
+    "py": {
+      "dist": "agentstore-sdk",
+      "import": "agentstore_sdk",
+      "dir": "packages/portal-client-py"
+    }
+  },
+  "goClient": {
+    "module": "github.com/agentstore/sdk-go",
+    "dir": "packages/sdk-go"
+  },
+  "testTs": {
+    "name": "@agentstore/test",
+    "dir": "packages/test-ts"
+  },
+  "testPy": {
+    "dist": "agentstore-test",
+    "import": "agentstore_test",
+    "dir": "packages/test-py"
+  },
+  "toolServerTs": {
+    "name": "@agentstore/tool-server",
+    "dir": "packages/tool-server-ts"
+  },
+  "toolServerPy": {
+    "dist": "agentstore-tool-server",
+    "dir": "packages/tool-server-py"
+  },
+  "agentUi": {
+    "name": "@agentstore/agent-ui",
+    "dir": "packages/agent-ui"
+  },
+  "lintTs": {
+    "name": "@agentstore/lint-ts",
+    "dir": "packages/lint-ts",
+    "tool": "ESLint"
+  },
+  "lintPy": {
+    "name": "agentstore-lint-py",
+    "dir": "packages/lint-py",
+    "tool": "Ruff"
+  },
+  "codegen": {
+    "name": "@agentstore/codegen",
+    "dir": "packages/codegen"
+  },
+  "cli": {
+    "name": "@agentstore/cli",
+    "bin": "agentstore",
+    "dir": "packages/cli",
+    "agentGroupVerbs": [
+      "run",
+      "replay",
+      "emulator",
+      "lint",
+      "inspect",
+      "eval",
+      "codegen",
+      "signal",
+      "doctor"
+    ]
+  },
+  "runtimeHost": {
+    "dir": "services/runtime-host",
+    "modules": [
+      "history-store",
+      "timer-scheduler",
+      "memory",
+      "artifacts"
+    ]
+  },
+  "manifestFile": "agentstore.manifest.json",
+  "studioInterpreter": {
+    "description": "dogfood SDK agent",
+    "dir": "agents/studio-interpreter"
+  },
+  "referenceAgents": "agents/reference/",
+  "flagships": "agents/flagship/"
+}

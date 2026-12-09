@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "algorithm": "RFC 8785 JCS subset per ADR-0016 (UTF-16 key order, ECMA Number::toString, minimal string escaping)",
+  "generated_by": "independent Python implementation (hashlib/hmac/json) written from ADR-0016 text; not generated from TypeScript code",
+  "cases": [
+    {
+      "name": "nested-object-key-sorting",
+      "input": {
+        "b": 1,
+        "a": {
+          "d": 4,
+          "c": 3
+        },
+        "10": "ten",
+        "2": "two",
+        "A": "upper"
+      },
+      "expected": "{\"10\":\"ten\",\"2\":\"two\",\"A\":\"upper\",\"a\":{\"c\":3,\"d\":4},\"b\":1}"
+    },
+    {
+      "name": "utf16-key-sorting-beyond-bmp",
+      "input": {
+        "�": "replacement",
+        "𐀀": "supplementary",
+        "a": "ascii",
+        "": "private-use"
+      },
+      "expected": "{\"a\":\"ascii\",\"𐀀\":\"supplementary\",\"\":\"private-use\",\"�\":\"replacement\"}"
+    },
+    {
+      "name": "unicode-strings-raw",
+      "input": {
+        "text": "café — ☕ 🚀",
+        "emoji": "😀",
+        "combining": "é"
+      },
+      "expected": "{\"combining\":\"é\",\"emoji\":\"😀\",\"text\":\"café — ☕ 🚀\"}"
+    },
+    {
+      "name": "string-escapes",
+      "input": {
+        "s": "quote\" backslash\\ newline\n tab\t cr\r backspace\b formfeed\f ctrl\u0001 vt\u000b slash/"
+      },
+      "expected": "{\"s\":\"quote\\\" backslash\\\\ newline\\n tab\\t cr\\r backspace\\b formfeed\\f ctrl\\u0001 vt\\u000b slash/\"}"
+    },
+    {
+      "name": "numbers-integers",
+      "input": [
+        0,
+        19,
+        -19,
+        9007199254740991,
+        -9007199254740991,
+        123456789
+      ],
+      "expected": "[0,19,-19,9007199254740991,-9007199254740991,123456789]"
+    },
+    {
+      "name": "numbers-negative-zero",
+      "input": [
+        -0.0,
+        0.0,
+        -0.5
+      ],
+      "expected": "[0,0,-0.5]"
+    },
+    {
+      "name": "numbers-large-exponents",
+      "input": [
+        1e+21,
+        1e+30,
+        -1e+21,
+        1.2345678901234568e+20
+      ],
+      "expected": "[1e+21,1e+30,-1e+21,123456789012345680000]"
+    },
+    {
+      "name": "numbers-small-exponents",
+      "input": [
+        1e-07,
+        1e-06,
+        1.5e-07,
+        1e-05
+      ],
+      "expected": "[1e-7,0.000001,1.5e-7,0.00001]"
+    },
+    {
+      "name": "numbers-floats",
+      "input": [
+        0.30000000000000004,
+        4.5,
+        333333333.3333333,
+        0.002,
+        0.1,
+        1.0
+      ],
+      "expected": "[0.30000000000000004,4.5,333333333.3333333,0.002,0.1,1]"
+    },
+    {
+      "name": "empty-object",
+      "input": {},
+      "expected": "{}"
+    },
+    {
+      "name": "empty-array",
+      "input": [],
+      "expected": "[]"
+    },
+    {
+      "name": "empty-and-literals",
+      "input": {
+        "empty_obj": {},
+        "empty_arr": [],
+        "n": null,
+        "t": true,
+        "f": false,
+        "empty_str": ""
+      },
+      "expected": "{\"empty_arr\":[],\"empty_obj\":{},\"empty_str\":\"\",\"f\":false,\"n\":null,\"t\":true}"
+    }
+  ],
+  "fingerprints": [
+    {
+      "name": "tool-call-root-fetch-0",
+      "input": {
+        "type": "tool.call",
+        "step_path": "root/fetch#0",
+        "target": {
+          "tool_id": "weather.lookup",
+          "args": {
+            "city": "Paris",
+            "units": "metric"
+          },
+          "stream": false
+        }
+      },
+      "expected_canonical": "{\"step_path\":\"root/fetch#0\",\"target\":{\"args\":{\"city\":\"Paris\",\"units\":\"metric\"},\"stream\":false,\"tool_id\":\"weather.lookup\"},\"type\":\"tool.call\"}",
+      "expected_sha256": "a4821523e8ea37269c73b46d4f50e30554a9c14fe911f36645cf88a239e4767a"
+    },
+    {
+      "name": "step-invoke-fetch-0",
+      "input": {
+        "type": "step.invoke",
+        "step_path": "fetch#0",
+        "target": {
+          "name": "fetch_calendar",
+          "args": [
+            1,
+            null,
+            true
+          ]
+        }
+      },
+      "expected_canonical": "{\"step_path\":\"fetch#0\",\"target\":{\"args\":[1,null,true],\"name\":\"fetch_calendar\"},\"type\":\"step.invoke\"}",
+      "expected_sha256": "75944a88f0826ffe5c59d03e8e30dac4ffa8cafa0bef895faed0eaf48f10a055"
+    }
+  ]
+}

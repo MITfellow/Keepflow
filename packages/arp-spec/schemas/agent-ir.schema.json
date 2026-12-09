@@ -1,0 +1,634 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arp://agentstore/schemas/agent-ir.schema.json",
+  "title": "Agent IR graph (ir/1)",
+  "description": "Studio Agent IR document (axis A4, 08 section 1). IR documents are generated/validated artifacts, not wire frames: closed objects (additionalProperties:false) except stateSchema/input_schema payloads, which are JSON Schema documents. RESERVED STATE FIELDS: top-level state keys beginning '$arp' or '__arp' are host-reserved -- Studio/agent code MUST NOT read or write them; hosts may reject collisions. Published-graph immutability is enforced by the host/pipeline (ADR-0008), not by this schema alone.",
+  "type": "object",
+  "required": [
+    "id",
+    "version",
+    "nodes",
+    "edges",
+    "stateSchema"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^ir/[1-9][0-9]*$",
+      "description": "IR major in ir/<major> form (axis A4)."
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Node"
+      },
+      "minItems": 1
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Edge"
+      }
+    },
+    "stateSchema": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "budgets": {
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "total_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false,
+      "description": "Graph budget envelope in integer minor units (PINNED M1 shape; runtime enforcement via budget.* at execution)."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Node": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Node.model"
+        },
+        {
+          "$ref": "#/$defs/Node.tool"
+        },
+        {
+          "$ref": "#/$defs/Node.branch"
+        },
+        {
+          "$ref": "#/$defs/Node.loop"
+        },
+        {
+          "$ref": "#/$defs/Node.parallel"
+        },
+        {
+          "$ref": "#/$defs/Node.approval"
+        },
+        {
+          "$ref": "#/$defs/Node.input"
+        },
+        {
+          "$ref": "#/$defs/Node.sleep"
+        },
+        {
+          "$ref": "#/$defs/Node.sub_agent"
+        },
+        {
+          "$ref": "#/$defs/Node.ui"
+        },
+        {
+          "$ref": "#/$defs/Node.code_hook"
+        }
+      ],
+      "description": "Graph node discriminated by kind (11 kinds)."
+    },
+    "Node.model": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "model"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "Model node: host-routed logical model alias (optional; manifest default otherwise)."
+    },
+    "Node.tool": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "tool"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "toolRef": {
+          "$ref": "#/$defs/ToolRef"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "toolRef"
+      ],
+      "additionalProperties": false,
+      "description": "Tool invocation node with exact tool pin."
+    },
+    "Node.branch": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "branch"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "condition"
+      ],
+      "additionalProperties": false,
+      "description": "Branch node; condition is the PINNED opaque host-evaluated string expression (IR condition language is an M1 pin point; recorded verbatim in history)."
+    },
+    "Node.loop": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "loop"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "max_iterations": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "max_iterations"
+      ],
+      "additionalProperties": false,
+      "description": "Loop node bounded by max_iterations; condition optional exit predicate string."
+    },
+    "Node.parallel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "parallel"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "branches"
+      ],
+      "additionalProperties": false,
+      "description": "Parallel fan-out over branch node ids (PINNED field name branches)."
+    },
+    "Node.approval": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "approval"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "approve",
+              "deny",
+              "edit"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "prompt",
+        "actions"
+      ],
+      "additionalProperties": false,
+      "description": "Human approval node; actions are the offered decisions (PINNED enum)."
+    },
+    "Node.input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "input"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "prompt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "input_schema"
+      ],
+      "additionalProperties": false,
+      "description": "Structured input node; input_schema is a JSON Schema document."
+    },
+    "Node.sleep": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "sleep"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "delay_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "delay_ms"
+      ],
+      "additionalProperties": false,
+      "description": "Durable sleep; delay_ms authoritative per R-18 (wake_at is host-derived)."
+    },
+    "Node.sub_agent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "sub_agent"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "agentRef": {
+          "$ref": "#/$defs/IrAgentRef"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "agentRef"
+      ],
+      "additionalProperties": false,
+      "description": "Child agent node with exact pin (agent_id, agent_version, content_digest)."
+    },
+    "Node.ui": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "ui"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "component": {
+          "$ref": "agent-ui.schema.json#/$defs/Component"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "component"
+      ],
+      "additionalProperties": false,
+      "description": "Agent UI render node carrying one validated S-UI component."
+    },
+    "Node.code_hook": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "code_hook"
+        },
+        "title": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "common.schema.json#/$defs/Visibility"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
+        "timeouts": {
+          "$ref": "#/$defs/RetryTimeouts"
+        },
+        "hook_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "hook_id"
+      ],
+      "additionalProperties": false,
+      "description": "Code hook node resolved from the pinned artifact by hook_id."
+    },
+    "Edge": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        },
+        "condition": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "description": "Graph edge between node ids; condition is an optional opaque predicate string."
+    },
+    "RetryPolicy": {
+      "type": "object",
+      "properties": {
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "initialInterval": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxInterval": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "backoffMultiplier": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "jitter": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "nonRetryableErrors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Per-step retry policy adopting 04 section 4.2 field names verbatim. Intervals are MILLISECONDS (PINNED M1 unit; 04 left units open). All fields optional; defaults are host profile (OPEN-O04). nonRetryableErrors match by stable ARP error code string."
+    },
+    "RetryTimeouts": {
+      "type": "object",
+      "properties": {
+        "startToClose": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scheduleToClose": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "heartbeatTimeout": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "description": "Per-step timeouts (04 section 4.3, milliseconds PINNED). scheduleToClose expiry fails the step terminally; startToClose/heartbeatTimeout expiry fails the attempt retryable."
+    },
+    "ToolRef": {
+      "type": "object",
+      "properties": {
+        "tool_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tool_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "tool_id",
+        "tool_version"
+      ],
+      "additionalProperties": false,
+      "description": "Exact tool pin: tool_id + tool_version required; content_digest optional bytes pin."
+    },
+    "IrAgentRef": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "agent_id",
+        "agent_version",
+        "content_digest"
+      ],
+      "additionalProperties": false,
+      "description": "Exact agent pin (all three required): identity + version + bytes digest."
+    }
+  }
+}

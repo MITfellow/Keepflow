@@ -16,7 +16,7 @@
     "openapi:generate": "tsx src/openapi/generate.ts",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run --passWithNoTests --no-file-parallelism",
     "lint": "eslint src --max-warnings=0"
   },
   "dependencies": {

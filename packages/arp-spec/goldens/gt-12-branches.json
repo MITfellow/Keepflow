@@ -1,0 +1,23 @@
+{
+  "id": "GT-12",
+  "title": "Concurrent branches + join: permuted completions, deterministic join aggregate",
+  "config": {
+    "runId": "gt12-run",
+    "tools": {
+      "branch.a": { "result": { "branch": "a", "value": 1 } },
+      "branch.b": { "result": { "branch": "b", "value": 2 } },
+      "branch.c": { "result": { "branch": "c", "value": 3 } }
+    },
+    "agent": { "requestedCapabilities": [] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt12-run", "attempt": 1, "input": {}, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "branch.c", "args": {} }, "idempotency_key": "gt12-C1", "step_path": "branchC#0", "expect": { "status": "ok", "sideEffects": { "branch.c": 1 } } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "branch.a", "args": {} }, "idempotency_key": "gt12-A1", "step_path": "branchA#0", "expect": { "status": "ok", "sideEffects": { "branch.a": 1 } } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "branch.b", "args": {} }, "idempotency_key": "gt12-B1", "step_path": "branchB#0", "expect": { "status": "ok", "sideEffects": { "branch.b": 1 } } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "joined: a=1,b=2,c=3", "output": { "joined": { "a": 1, "b": 2, "c": 3 } } }, "idempotency_key": "gt12-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["tool.call.completed", "tool.call.completed", "tool.call.completed", "run.completed"], "sideEffects": { "branch.a": 1, "branch.b": 1, "branch.c": 1 } }
+}

@@ -1,0 +1,3834 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arp://agentstore/schemas/messages.schema.json",
+  "title": "ARP/1 message envelope and method catalog (78 methods)",
+  "description": "Closed arp/1 method registry: 78 methods (49 Agent-to-Host requests, 8 Agent-to-Host notifications, 5 Host-to-Agent requests, 11 Host-to-Agent notifications, 4 streaming, initialize; 03 section 6.5 + R-3). Per-method params/result are pinned in $defs as '<method>.params' / '<method>.result'. additionalProperties discipline: tolerant receivers per 03 section 6.3.4 + R-19 -- envelope top level, meta, params and result objects ignore unknown fields (additionalProperties:true) and MUST NOT persist or forward them; known-field type errors still reject (invalid_argument). Strictness lives in typed known fields, closed enums, and required fields, not in unknown-field rejection.",
+  "type": "object",
+  "required": [
+    "jsonrpc",
+    "meta"
+  ],
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "method": {
+      "enum": [
+        "initialize",
+        "history.read",
+        "history.append",
+        "checkpoint.save",
+        "checkpoint.load",
+        "step.begin",
+        "step.update",
+        "step.end",
+        "tool.call",
+        "tool.cancel",
+        "model.generate",
+        "model.embed",
+        "model.rerank",
+        "model.count_tokens",
+        "approval.request",
+        "input.request",
+        "ui.render",
+        "notify.user",
+        "memory.get",
+        "memory.put",
+        "memory.cas",
+        "memory.delete",
+        "memory.query",
+        "memory.list",
+        "memory.export",
+        "artifact.put",
+        "artifact.get",
+        "artifact.list",
+        "artifact.delete",
+        "timer.start",
+        "timer.cancel",
+        "signal.wait",
+        "signal.send",
+        "run.spawn_child",
+        "run.await",
+        "agent.call",
+        "budget.query",
+        "budget.reserve",
+        "budget.release",
+        "budget.split",
+        "secret.get",
+        "trigger.register",
+        "trigger.unregister",
+        "run.complete",
+        "run.fail",
+        "run.continue_as_new",
+        "wait.cancel",
+        "child.cancel",
+        "saga.register",
+        "patch.marker",
+        "initialized",
+        "log",
+        "metric",
+        "span",
+        "event.emit",
+        "error.report",
+        "heartbeat",
+        "status.set",
+        "run.start",
+        "run.resume",
+        "query.invoke",
+        "ping",
+        "shutdown.prepare",
+        "timer.fired",
+        "signal.deliver",
+        "approval.resolved",
+        "input.provided",
+        "child.completed",
+        "trigger.fired",
+        "budget.warning",
+        "pause",
+        "cancel",
+        "wait.cancelled",
+        "history.warning",
+        "stream.chunk",
+        "stream.end",
+        "stream.credit",
+        "stream.cancel"
+      ]
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "error": {
+      "$ref": "#/$defs/JsonRpcError"
+    },
+    "meta": {
+      "$ref": "common.schema.json#/$defs/Meta"
+    }
+  },
+  "additionalProperties": true,
+  "anyOf": [
+    {
+      "$ref": "#/$defs/ArpRequest"
+    },
+    {
+      "$ref": "#/$defs/ArpNotification"
+    },
+    {
+      "$ref": "#/$defs/ArpResponse"
+    }
+  ],
+  "$defs": {
+    "Limits": {
+      "type": "object",
+      "properties": {
+        "max_frame_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_history_events": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_history_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_inline_payload_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_concurrent_commands": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rate_limits": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true,
+      "description": "Handshake-negotiated limits (03 section 6.4.4). rate_limits bucket shape stays OPEN-14: free-form per-method/per-class map until pinned; conforming hosts emit integer values."
+    },
+    "ReplayInfo": {
+      "type": "object",
+      "properties": {
+        "is_replay": {
+          "type": "boolean"
+        },
+        "history_event_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resume_seq": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "is_replay",
+        "history_event_count",
+        "resume_seq"
+      ],
+      "additionalProperties": true,
+      "description": "Replay/resume info (03 section 6.4.5): resume_seq is the next expected Agent-to-Host transport seq in this attempt (OPEN-04 proposed meaning, pinned here)."
+    },
+    "BudgetSnapshot": {
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "total_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reserved_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "spent_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reservations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reservation_id": {
+                "$ref": "common.schema.json#/$defs/ReservationId"
+              },
+              "amount_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "purpose": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reservation_id",
+              "amount_minor",
+              "currency"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "currency",
+        "total_minor",
+        "reserved_minor",
+        "spent_minor"
+      ],
+      "additionalProperties": true,
+      "description": "Host-computed budget snapshot (PINNED M1 shape closing OPEN-15): integer minor units, explicit currency, reserved+spent <= total enforced host-side. Live truth arrives via budget.* results and budget.warning."
+    },
+    "RunContext": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "$ref": "common.schema.json#/$defs/RunSource"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "locale": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "granted_scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "budget_snapshot": {
+          "$ref": "#/$defs/BudgetSnapshot"
+        },
+        "parent_run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "root_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trigger_event": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "execution_mode": {
+          "$ref": "common.schema.json#/$defs/ExecutionMode"
+        },
+        "replay_info": {
+          "$ref": "#/$defs/ReplayInfo"
+        },
+        "chain_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "segment_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "predecessor_run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patched_set": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "content_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "signature_key_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "run_id",
+        "attempt",
+        "agent_id",
+        "agent_version",
+        "source",
+        "execution_mode",
+        "root_run_id",
+        "parent_run_id",
+        "replay_info",
+        "chain_id",
+        "segment_seq",
+        "predecessor_run_id",
+        "patched_set",
+        "content_digest",
+        "signature_key_id",
+        "granted_scopes",
+        "budget_snapshot"
+      ],
+      "additionalProperties": true,
+      "description": "Host-issued session truth (03 section 6.4.5 + R-6/R-10). chain_id/segment_seq/predecessor_run_id close continue_as_new lineage (R-6; segment_seq 0 for chain roots, predecessor null for roots). patched_set lists patched() patch ids deployed for the pinned version (R-3; empty when none). content_digest (= archive identity digest) and signature_key_id (publisher public key id) close bundle integrity (R-10); host verifies at spawn. trigger_event stays OPEN-08: free-form trigger payload snapshot or null."
+    },
+    "ModelPart": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "text",
+            "image_url"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": true,
+      "description": "One content part of a canonical model message (PINNED M1 shape for OPEN-08: text parts carry text; image_url parts carry url. No vendor wire format ever crosses ARP)."
+    },
+    "ModelContent": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelPart"
+          }
+        }
+      ],
+      "description": "Model message content: plain string or typed content parts (pinned M1 shape)."
+    },
+    "ModelMessage": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "system",
+            "user",
+            "assistant",
+            "tool"
+          ]
+        },
+        "content": {
+          "$ref": "#/$defs/ModelContent"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "additionalProperties": true,
+      "description": "ARP-canonical model message (PINNED M1 shape for OPEN-08). Hosts translate to/from vendor APIs internally; vendor JSON MUST NOT appear on the wire."
+    },
+    "Usage": {
+      "type": "object",
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true,
+      "description": "Token/cost usage reported by model/tool results (03 section 6.8/6.5)."
+    },
+    "StreamCredits": {
+      "type": "object",
+      "properties": {
+        "chunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "chunks",
+        "bytes"
+      ],
+      "additionalProperties": true,
+      "description": "Initial stream credits {chunks, bytes} (03 section 6.6(1))."
+    },
+    "StreamingAccepted": {
+      "type": "object",
+      "properties": {
+        "stream_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "streaming": {
+          "const": true
+        }
+      },
+      "required": [
+        "stream_id",
+        "streaming"
+      ],
+      "additionalProperties": true,
+      "description": "Streaming initiation accepted: producer streams via stream.chunk/stream.end (03 section 6.6)."
+    },
+    "TriggerSpec": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "schedule",
+            "webhook",
+            "event"
+          ]
+        },
+        "cron": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "event_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "filter": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": true,
+      "description": "Trigger spec (PINNED M1 grammar for OPEN-08): discriminated by kind -- schedule requires cron (+ optional IANA timezone); webhook requires url; event requires event_name (+ optional free-form filter object). Hosts reject specs outside this grammar."
+    },
+    "MemoryPredicate": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "eq",
+            "prefix",
+            "contains",
+            "and",
+            "or",
+            "not"
+          ]
+        },
+        "field": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MemoryPredicate"
+          }
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": true,
+      "description": "Memory query predicate (PINNED M1 language for OPEN-08): recursive tree -- eq/prefix/contains test value.path named by field (absent field = the entry value itself); and/or take args[] sub-predicates; not takes exactly one arg. Hosts reject anything outside this language with invalid_argument."
+    },
+    "MemoryItem": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "version"
+      ],
+      "additionalProperties": true,
+      "description": "Memory entry (value items). version is the opaque CAS token string (PINNED M1)."
+    },
+    "HistoryEvent": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        },
+        "command_fingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "payload_ref": {
+          "$ref": "common.schema.json#/$defs/ArtifactRef"
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        },
+        "recorded_at": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "event_id",
+        "kind",
+        "step_path",
+        "labels",
+        "recorded_at"
+      ],
+      "additionalProperties": true,
+      "description": "Durable history event envelope (host-recorded, R-1): host is sole appender of completion events; payload XOR payload_ref ($artifact spillover)."
+    },
+    "AgentRef": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "agent_id",
+        "agent_version"
+      ],
+      "additionalProperties": true,
+      "description": "Exact agent pin for spawn/call addressing (PINNED M1 shape for OPEN-23): agent_id + agent_version required; content_digest optional exact-bytes pin. Absent agent_ref on run.spawn_child means same-agent."
+    },
+    "SignalTarget": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "self",
+            "parent",
+            "child",
+            "broadcast"
+          ]
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": true,
+      "description": "Signal addressing (PINNED M1 shape for OPEN-23): self/parent/broadcast need no run_id; child requires run_id of a run in the sender's spawn tree."
+    },
+    "initialize.params": {
+      "type": "object",
+      "properties": {
+        "supported_versions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^arp/[1-9][0-9]*$"
+          },
+          "minItems": 1
+        },
+        "sdk": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "language": {
+              "type": "string",
+              "minLength": 1
+            },
+            "runtime_version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "version",
+            "language"
+          ],
+          "additionalProperties": true,
+          "description": "SDK identity block (03 section 6.4.2). language values beyond typescript|python|go are recorded, not rejected."
+        },
+        "requested_capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "last_acked_peer_seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "supported_versions",
+        "sdk",
+        "requested_capabilities"
+      ],
+      "additionalProperties": true,
+      "description": "Agent-to-Host handshake request (03 section 6.4.2). last_acked_peer_seq is the PINNED M1 carriage for the OPEN-04 reconnect cursor (highest peer-direction meta.seq received in this attempt; omit on fresh attempts)."
+    },
+    "initialize.result": {
+      "type": "object",
+      "properties": {
+        "selected_version": {
+          "type": "string",
+          "pattern": "^arp/[1-9][0-9]*$"
+        },
+        "granted_capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/Capability"
+          }
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "run_context": {
+          "$ref": "#/$defs/RunContext"
+        }
+      },
+      "required": [
+        "selected_version",
+        "granted_capabilities",
+        "limits",
+        "run_context"
+      ],
+      "additionalProperties": true,
+      "description": "Handshake result (03 section 6.4.4): granted = requested INTERSECT manifest INTERSECT tenant-tier INTERSECT host-supported; host MUST NOT grant unrequested capabilities."
+    },
+    "history.read.params": {
+      "type": "object",
+      "properties": {
+        "after_event_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        }
+      },
+      "additionalProperties": true,
+      "description": "Durable history read (replay mode). Cursor field pinned here as after_event_seq (OPEN-03)."
+    },
+    "history.read.result": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HistoryEvent"
+          }
+        },
+        "next_after_event_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "history_event_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "events",
+        "has_more",
+        "history_event_count"
+      ],
+      "additionalProperties": true
+    },
+    "history.append.params": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "command.scheduled"
+              },
+              "step_path": {
+                "$ref": "common.schema.json#/$defs/StepPath"
+              },
+              "payload": {
+                "$ref": "common.schema.json#/$defs/JsonValue"
+              },
+              "labels": {
+                "$ref": "common.schema.json#/$defs/Labels"
+              }
+            },
+            "required": [
+              "kind",
+              "step_path",
+              "payload"
+            ],
+            "additionalProperties": true,
+            "description": "Agent-originated history append (R-1: allowlist kind = command.scheduled only; host-only kinds are history forgery -> permission_denied + details.subcode=history_forgery)."
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "additionalProperties": true
+    },
+    "history.append.result": {
+      "type": "object",
+      "properties": {
+        "event_seqs": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "event_seqs"
+      ],
+      "additionalProperties": true
+    },
+    "checkpoint.save.params": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/JsonValue"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/ArtifactRef"
+            }
+          ]
+        },
+        "format_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "payload",
+        "format_version"
+      ],
+      "additionalProperties": true,
+      "description": "Opaque checkpoint persist; secret-labelled payloads rejected (R-14)."
+    },
+    "checkpoint.save.result": {
+      "type": "object",
+      "properties": {
+        "checkpoint_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "checkpoint_id",
+        "sha256",
+        "bytes"
+      ],
+      "additionalProperties": true
+    },
+    "checkpoint.load.params": {
+      "type": "object",
+      "properties": {
+        "checkpoint_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": true,
+      "description": "Omit checkpoint_id = latest."
+    },
+    "checkpoint.load.result": {
+      "type": "object",
+      "properties": {
+        "checkpoint_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/JsonValue"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/ArtifactRef"
+            }
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "format_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "checkpoint_id",
+        "payload",
+        "sha256",
+        "bytes",
+        "format_version"
+      ],
+      "additionalProperties": true
+    },
+    "step.begin.params": {
+      "type": "object",
+      "properties": {
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string"
+        },
+        "parent_step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": true,
+      "description": "step_id host-assigned when omitted (PINNED for OPEN-08)."
+    },
+    "step.begin.result": {
+      "type": "object",
+      "properties": {
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        }
+      },
+      "required": [
+        "step_id",
+        "step_path"
+      ],
+      "additionalProperties": true
+    },
+    "step.update.params": {
+      "type": "object",
+      "properties": {
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_id"
+      ],
+      "additionalProperties": true,
+      "description": "Ephemeral progress (PINNED field shapes for OPEN-08); host MAY coalesce/drop content but MUST respond."
+    },
+    "step.update.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Acknowledged (ephemeral; no durable meaning)."
+    },
+    "step.end.params": {
+      "type": "object",
+      "properties": {
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "result_summary": {
+          "type": "string"
+        },
+        "error": {
+          "$ref": "common.schema.json#/$defs/ErrorBody"
+        }
+      },
+      "required": [
+        "step_id",
+        "outcome"
+      ],
+      "additionalProperties": true
+    },
+    "step.end.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Step closed."
+    },
+    "tool.call.params": {
+      "type": "object",
+      "properties": {
+        "tool_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "stream": {
+          "type": "boolean"
+        },
+        "initial_stream_credits": {
+          "$ref": "#/$defs/StreamCredits"
+        },
+        "approval_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reservation_id": {
+          "$ref": "common.schema.json#/$defs/ReservationId"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "tool_id",
+        "args"
+      ],
+      "additionalProperties": true,
+      "description": "Tool invocation via gateway (EXT; idempotency_key REQUIRED and forwarded). reservation_id optional per R-11 (host auto-binds the step's open reservation when omitted; SDKs always send). timeout_ms is a relative hint (PINNED field name for OPEN-08); meta.deadline remains authoritative. args may embed $secret_ref values in declared credential slots (ADR-0014)."
+    },
+    "tool.call.result": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StreamingAccepted"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "result": {
+              "$ref": "common.schema.json#/$defs/JsonValue"
+            },
+            "labels": {
+              "$ref": "common.schema.json#/$defs/Labels"
+            },
+            "usage": {
+              "$ref": "#/$defs/Usage"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "additionalProperties": true,
+          "description": "Non-streaming tool result with host-stamped labels."
+        }
+      ],
+      "description": "Tool result: streaming initiation or completed result (03 section 6.5.2)."
+    },
+    "tool.cancel.params": {
+      "type": "object",
+      "properties": {
+        "target_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "target_id"
+      ],
+      "additionalProperties": true,
+      "description": "target_id is the JSON-RPC id of the in-flight tool.call (PINNED default for OPEN-23)."
+    },
+    "tool.cancel.result": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "additionalProperties": true,
+      "description": "false = already finished/unknown; not an error."
+    },
+    "model.generate.params": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelMessage"
+          },
+          "minItems": 1
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "stream": {
+          "type": "boolean"
+        },
+        "initial_stream_credits": {
+          "$ref": "#/$defs/StreamCredits"
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reservation_id": {
+          "$ref": "common.schema.json#/$defs/ReservationId"
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "messages"
+      ],
+      "additionalProperties": true,
+      "description": "Text generation (EXT). model is a host-routed logical alias. messages use the pinned canonical ModelMessage shape; vendor wire formats MUST NOT appear (OPEN-08 pinned)."
+    },
+    "model.generate.result": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StreamingAccepted"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/ModelContent"
+            },
+            "finish_reason": {
+              "type": "string"
+            },
+            "usage": {
+              "$ref": "#/$defs/Usage"
+            },
+            "model_ref": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "additionalProperties": true,
+          "description": "Non-streaming generation result."
+        }
+      ],
+      "description": "Model generation result: streaming initiation or completed content."
+    },
+    "model.embed.params": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "inputs"
+      ],
+      "additionalProperties": true,
+      "description": "Embedding request (EXT; no streaming in v1)."
+    },
+    "model.embed.result": {
+      "type": "object",
+      "properties": {
+        "vectors": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "vectors"
+      ],
+      "additionalProperties": true,
+      "description": "One vector per input, same order."
+    },
+    "model.rerank.params": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "query": {
+          "type": "string"
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "query",
+        "documents"
+      ],
+      "additionalProperties": true,
+      "description": "Reranking request (EXT)."
+    },
+    "model.rerank.result": {
+      "type": "object",
+      "properties": {
+        "ranked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "index",
+              "score"
+            ],
+            "additionalProperties": true,
+            "description": "Ranked document (input index preserved)."
+          }
+        }
+      },
+      "required": [
+        "ranked"
+      ],
+      "additionalProperties": true,
+      "description": "Ranked results preserving input indices."
+    },
+    "model.count_tokens.params": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ModelMessage"
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "input"
+      ],
+      "additionalProperties": true,
+      "description": "Token counting (RO). input reuses the generate-side canonical shape (PINNED for OPEN-08)."
+    },
+    "model.count_tokens.result": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "tokens"
+      ],
+      "additionalProperties": true
+    },
+    "approval.request.params": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "risk_summary": {
+          "type": "string"
+        },
+        "approval_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expires_at": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "additionalProperties": true,
+      "description": "Bounded human approval request (DUR, PEND). prompt is plain language; scopes name the exact action/scope-set (ADR-0015 binding). expires_at PINNED for OPEN-08: RFC 3339 expiry; absent = host policy default; expiry resolves as denied. group_id joins a wait race group (R-2). Secret-labelled prompts are taint_violation."
+    },
+    "approval.request.result": {
+      "type": "object",
+      "properties": {
+        "approval_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "expired"
+          ]
+        }
+      },
+      "required": [
+        "approval_id",
+        "status"
+      ],
+      "additionalProperties": true,
+      "description": "Pending ack; resolution via approval.resolved notification."
+    },
+    "input.request.params": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "input_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "prompt",
+        "input_schema"
+      ],
+      "additionalProperties": true,
+      "description": "Structured user input request (DUR, PEND). input_schema is a JSON Schema document in the 03 section 6.10.1 allowed subset ($ref/external refs forbidden)."
+    },
+    "input.request.result": {
+      "type": "object",
+      "properties": {
+        "input_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "provided"
+          ]
+        }
+      },
+      "required": [
+        "input_id",
+        "status"
+      ],
+      "additionalProperties": true,
+      "description": "Pending ack; resolution via input.provided notification."
+    },
+    "ui.render.params": {
+      "type": "object",
+      "properties": {
+        "render_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ui": {
+          "$ref": "agent-ui.schema.json#/$defs/UiPayload"
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "$ref": "agent-ui.schema.json#/$defs/RenderOp"
+          }
+        },
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        }
+      },
+      "additionalProperties": true,
+      "description": "S-UI render (OPT, Ephemeral). ui is a validated UiPayload (agent-ui catalogue, S-082); ops carry incremental replace/append/update operations (S-083). At least one of ui/ops SHOULD be present; hosts reject payloads outside the catalogue with invalid_argument."
+    },
+    "ui.render.result": {
+      "type": "object",
+      "properties": {
+        "render_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "render_id"
+      ],
+      "additionalProperties": true,
+      "description": "Server-assigned when the request omitted render_id."
+    },
+    "notify.user.params": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "success",
+            "warning",
+            "error"
+          ]
+        },
+        "render_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": true,
+      "description": "User-visible notification (EXT). severity enum PINNED for OPEN-08."
+    },
+    "notify.user.result": {
+      "type": "object",
+      "properties": {
+        "notification_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "notification_id"
+      ],
+      "additionalProperties": true
+    },
+    "memory.get.params": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "namespace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": true,
+      "description": "Default namespace is host policy (OPEN-12)."
+    },
+    "memory.get.result": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "version",
+        "labels"
+      ],
+      "additionalProperties": true
+    },
+    "memory.put.params": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "expected_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "create_only": {
+          "type": "boolean"
+        },
+        "ttl_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "additionalProperties": true,
+      "description": "Memory write (DUR). ttl_ms PINNED for OPEN-08 (relative TTL; absent = no expiry). Secret-labelled values rejected (R-14)."
+    },
+    "memory.put.result": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key",
+        "version"
+      ],
+      "additionalProperties": true
+    },
+    "memory.cas.params": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "namespace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "expected_version",
+        "value"
+      ],
+      "additionalProperties": true,
+      "description": "Compare-and-swap (DUR)."
+    },
+    "memory.cas.result": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key",
+        "version"
+      ],
+      "additionalProperties": true,
+      "description": "New CAS version on success."
+    },
+    "memory.delete.params": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "expected_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": true,
+      "description": "Absent key is deleted:false, not an error."
+    },
+    "memory.delete.result": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "additionalProperties": true
+    },
+    "memory.query.params": {
+      "type": "object",
+      "properties": {
+        "predicate": {
+          "$ref": "#/$defs/MemoryPredicate"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "predicate"
+      ],
+      "additionalProperties": true,
+      "description": "Predicate query (RO) in the pinned MemoryPredicate language (OPEN-08)."
+    },
+    "memory.query.result": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MemoryItem"
+          }
+        },
+        "next_cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": true
+    },
+    "memory.list.params": {
+      "type": "object",
+      "properties": {
+        "namespace": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "description": "Lists metadata only by default (OPEN-12 pinned)."
+    },
+    "memory.list.result": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "key",
+              "version"
+            ],
+            "additionalProperties": true,
+            "description": "Key metadata (no values)."
+          }
+        },
+        "next_cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": true
+    },
+    "memory.export.params": {
+      "type": "object",
+      "properties": {
+        "namespace": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "description": "Snapshot export (DUR+EXT, audited). format is a host-negotiated string (PINNED loose; default host JSON-lines of MemoryItem)."
+    },
+    "memory.export.result": {
+      "type": "object",
+      "properties": {
+        "export_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "artifact": {
+          "$ref": "common.schema.json#/$defs/ArtifactRef"
+        }
+      },
+      "required": [
+        "export_id"
+      ],
+      "additionalProperties": true,
+      "description": "Export id; artifact ref present when the snapshot is spilled as an artifact (OPEN-11 pinned)."
+    },
+    "artifact.put.params": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/JsonValue"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/ArtifactRef"
+            }
+          ]
+        },
+        "stream": {
+          "type": "boolean"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "additionalProperties": true,
+      "description": "Store a blob (DUR). filename is display metadata ONLY, never a path (03 section 6.12). stream:true producers send via stream.chunk to a host stream_id instead of inline content (streaming initiation accepted shape). Secret-labelled content rejected (R-14)."
+    },
+    "artifact.put.result": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StreamingAccepted"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "artifact_id",
+            "sha256",
+            "bytes"
+          ],
+          "additionalProperties": true,
+          "description": "Stored artifact identity."
+        }
+      ],
+      "description": "Artifact stored, or streaming accepted."
+    },
+    "artifact.get.params": {
+      "type": "object",
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "artifact_id"
+      ],
+      "additionalProperties": true,
+      "description": "Cross-tenant ids yield not_found (no existence leak)."
+    },
+    "artifact.get.result": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/JsonValue"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/ArtifactRef"
+            }
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "content",
+        "sha256",
+        "bytes"
+      ],
+      "additionalProperties": true,
+      "description": "Receiver MUST verify sha256/bytes against content (03 section 6.10.2). Delivery is via ARP only (OPEN-12 pinned default; signed URLs would leave the ARP boundary)."
+    },
+    "artifact.list.params": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "prefix": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "artifact.list.result": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "artifact_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "media_type": {
+                "type": "string"
+              },
+              "created_at": {
+                "$ref": "common.schema.json#/$defs/Timestamp"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "sha256",
+              "bytes",
+              "media_type",
+              "created_at"
+            ],
+            "additionalProperties": true,
+            "description": "Artifact metadata."
+          }
+        },
+        "next_cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": true
+    },
+    "artifact.delete.params": {
+      "type": "object",
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "artifact_id"
+      ],
+      "additionalProperties": true
+    },
+    "artifact.delete.result": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "additionalProperties": true
+    },
+    "timer.start.params": {
+      "type": "object",
+      "properties": {
+        "delay_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "wake_at": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        },
+        "timer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "delay_ms"
+      ],
+      "additionalProperties": true,
+      "description": "Durable wake-up (DUR). R-18: delay_ms is AUTHORITATIVE (host stores scheduled_for = recorded_at + delay_ms and echoes wake_at in the ack); wake_at is an advisory hint only. group_id joins a wait race group (R-2)."
+    },
+    "timer.start.result": {
+      "type": "object",
+      "properties": {
+        "timer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wake_at": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "timer_id",
+        "wake_at"
+      ],
+      "additionalProperties": true,
+      "description": "wake_at echoes the host-computed scheduled_for (R-18)."
+    },
+    "timer.cancel.params": {
+      "type": "object",
+      "properties": {
+        "timer_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "timer_id"
+      ],
+      "additionalProperties": true
+    },
+    "timer.cancel.result": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "additionalProperties": true,
+      "description": "false when already fired."
+    },
+    "signal.wait.params": {
+      "type": "object",
+      "properties": {
+        "signal_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wait_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "signal_name"
+      ],
+      "additionalProperties": true,
+      "description": "Durable signal wait (DUR, PEND). Buffered delivery may resolve immediately (04 semantics)."
+    },
+    "signal.wait.result": {
+      "type": "object",
+      "properties": {
+        "wait_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "delivered"
+          ]
+        },
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "wait_id",
+        "status"
+      ],
+      "additionalProperties": true,
+      "description": "Pending ack, or terminal delivered with buffered payload."
+    },
+    "signal.send.params": {
+      "type": "object",
+      "properties": {
+        "signal_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "$ref": "#/$defs/SignalTarget"
+        },
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "signal_name",
+        "target",
+        "payload"
+      ],
+      "additionalProperties": true,
+      "description": "Named signal send (DUR). Secret-labelled payloads rejected (R-14)."
+    },
+    "signal.send.result": {
+      "type": "object",
+      "properties": {
+        "delivered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queued": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true,
+      "description": "Best-effort counts (PINNED loose for OPEN-08)."
+    },
+    "run.spawn_child.params": {
+      "type": "object",
+      "properties": {
+        "agent_ref": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "input": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "budget_cap_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "input"
+      ],
+      "additionalProperties": true,
+      "description": "Child spawn (DUR+EXT). R-11: budget_cap_minor escrows atomically at spawn (no split-before-spawn); secret-labelled inputs rejected."
+    },
+    "run.spawn_child.result": {
+      "type": "object",
+      "properties": {
+        "child_run_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "child_run_id"
+      ],
+      "additionalProperties": true
+    },
+    "run.await.params": {
+      "type": "object",
+      "properties": {
+        "child_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "child_run_id"
+      ],
+      "additionalProperties": true,
+      "description": "Await child (DUR, PEND). timeout_ms PINNED for OPEN-08 (relative; meta.deadline still applies)."
+    },
+    "run.await.result": {
+      "type": "object",
+      "properties": {
+        "child_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "outcome": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "error": {
+          "$ref": "common.schema.json#/$defs/ErrorBody"
+        }
+      },
+      "required": [
+        "child_run_id",
+        "status"
+      ],
+      "additionalProperties": true,
+      "description": "Pending ack, or immediate terminal outcome when the child already finished."
+    },
+    "agent.call.params": {
+      "type": "object",
+      "properties": {
+        "agent_ref": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "input": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "budget_cap_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "agent_ref",
+        "input"
+      ],
+      "additionalProperties": true,
+      "description": "Synchronous spawn+await fused (EXT). Gates on a2a capability."
+    },
+    "agent.call.result": {
+      "type": "object",
+      "properties": {
+        "output": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "output"
+      ],
+      "additionalProperties": true
+    },
+    "budget.query.params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "No parameters (RO)."
+    },
+    "budget.query.result": {
+      "type": "object",
+      "properties": {
+        "budget_snapshot": {
+          "$ref": "#/$defs/BudgetSnapshot"
+        }
+      },
+      "required": [
+        "budget_snapshot"
+      ],
+      "additionalProperties": true
+    },
+    "budget.reserve.params": {
+      "type": "object",
+      "properties": {
+        "amount_minor": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "purpose": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount_minor",
+        "currency"
+      ],
+      "additionalProperties": true,
+      "description": "Reserve funds (DUR). Non-positive/non-integer is invalid_argument."
+    },
+    "budget.reserve.result": {
+      "type": "object",
+      "properties": {
+        "reservation_id": {
+          "$ref": "common.schema.json#/$defs/ReservationId"
+        },
+        "budget_snapshot": {
+          "$ref": "#/$defs/BudgetSnapshot"
+        }
+      },
+      "required": [
+        "reservation_id",
+        "budget_snapshot"
+      ],
+      "additionalProperties": true
+    },
+    "budget.release.params": {
+      "type": "object",
+      "properties": {
+        "reservation_id": {
+          "$ref": "common.schema.json#/$defs/ReservationId"
+        },
+        "amount_minor": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "reservation_id"
+      ],
+      "additionalProperties": true,
+      "description": "Omit amount_minor = full release (DUR)."
+    },
+    "budget.release.result": {
+      "type": "object",
+      "properties": {
+        "budget_snapshot": {
+          "$ref": "#/$defs/BudgetSnapshot"
+        }
+      },
+      "required": [
+        "budget_snapshot"
+      ],
+      "additionalProperties": true
+    },
+    "budget.split.params": {
+      "type": "object",
+      "properties": {
+        "child_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recipient": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amount_minor": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      },
+      "required": [
+        "amount_minor",
+        "currency"
+      ],
+      "additionalProperties": true,
+      "description": "Intra-run sub-scope carve-out (DUR; R-11: budget.split serves intra-run sub-scopes only, cross-run escrow is run.spawn_child's budget_cap_minor). Exactly one of child_run_id/recipient identifies the recipient (PINNED)."
+    },
+    "budget.split.result": {
+      "type": "object",
+      "properties": {
+        "transfer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "child_budget_snapshot": {
+          "$ref": "#/$defs/BudgetSnapshot"
+        },
+        "budget_snapshot": {
+          "$ref": "#/$defs/BudgetSnapshot"
+        }
+      },
+      "required": [
+        "budget_snapshot"
+      ],
+      "additionalProperties": true,
+      "description": "transfer_id/child_budget_snapshot present when the recipient is a child run (PINNED for OPEN-15)."
+    },
+    "secret.get.params": {
+      "type": "object",
+      "properties": {
+        "secret_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "purpose": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "secret_name"
+      ],
+      "additionalProperties": true,
+      "description": "Fetch a granted secret handle by logical name (RO, audited allow AND deny). Name only; never a store path/URL. Dedupe-exempt (R-4/R-14). Not-granted and non-existent both return permission_denied (existence-hiding, ADR-0014)."
+    },
+    "secret.get.result": {
+      "type": "object",
+      "properties": {
+        "handle_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "const": "secret"
+          },
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "handle_id",
+        "labels"
+      ],
+      "additionalProperties": true,
+      "description": "ADR-0014/R-14: returns ONLY {handle_id, labels:[\"secret\"]} -- never the value. Response meta MUST also carry labels:[\"secret\"]."
+    },
+    "trigger.register.params": {
+      "type": "object",
+      "properties": {
+        "trigger_spec": {
+          "$ref": "#/$defs/TriggerSpec"
+        }
+      },
+      "required": [
+        "trigger_spec"
+      ],
+      "additionalProperties": true,
+      "description": "Durable trigger registration (DUR). Spec grammar pinned in TriggerSpec (OPEN-08)."
+    },
+    "trigger.register.result": {
+      "type": "object",
+      "properties": {
+        "trigger_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "trigger_id"
+      ],
+      "additionalProperties": true
+    },
+    "trigger.unregister.params": {
+      "type": "object",
+      "properties": {
+        "trigger_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "trigger_id"
+      ],
+      "additionalProperties": true
+    },
+    "trigger.unregister.result": {
+      "type": "object",
+      "properties": {
+        "unregistered": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unregistered"
+      ],
+      "additionalProperties": true
+    },
+    "run.complete.params": {
+      "type": "object",
+      "properties": {
+        "output_summary": {
+          "type": "string"
+        },
+        "output": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        }
+      },
+      "additionalProperties": true,
+      "description": "Terminal success (DUR). output PINNED for OPEN-08: full output as a JSON value (spill via $artifact when oversize); output_summary is the human-readable digest."
+    },
+    "run.complete.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Terminal ack; post-terminal requests are conflict (03 section 6.5.0(3))."
+    },
+    "run.fail.params": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_argument",
+            "unsupported",
+            "protocol_error",
+            "unauthenticated",
+            "permission_denied",
+            "taint_violation",
+            "not_found",
+            "conflict",
+            "precondition_failed",
+            "rate_limited",
+            "quota_exceeded",
+            "payload_too_large",
+            "deadline_exceeded",
+            "cancelled",
+            "heartbeat_timeout",
+            "shutting_down",
+            "unavailable",
+            "budget_exceeded",
+            "history_gap",
+            "checkpoint_invalid",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": true,
+      "description": "Terminal failure (DUR). code outside the closed 21-code set is invalid_argument (host records internal and flags the agent). details may carry a subcode string recorded verbatim (R-9)."
+    },
+    "run.fail.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Terminal ack."
+    },
+    "run.continue_as_new.params": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/JsonValue"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/ArtifactRef"
+            }
+          ]
+        },
+        "input": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "carry": {
+          "type": "object",
+          "properties": {
+            "memory": {
+              "type": "boolean"
+            },
+            "budget": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "memory",
+            "budget"
+          ],
+          "additionalProperties": true,
+          "description": "Carry flags (R-6): whether memory/budget carry to the successor segment."
+        }
+      },
+      "required": [
+        "state",
+        "carry"
+      ],
+      "additionalProperties": true,
+      "description": "continueAsNew (DUR). R-6: state becomes successor initial input (durable) or checkpoint payload (checkpoint mode); callable only at command boundaries."
+    },
+    "run.continue_as_new.result": {
+      "type": "object",
+      "properties": {
+        "new_run_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "new_run_id"
+      ],
+      "additionalProperties": true
+    },
+    "wait.cancel.params": {
+      "type": "object",
+      "properties": {
+        "wait_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "wait_id"
+      ],
+      "additionalProperties": true,
+      "description": "Cancel a pending wait (R-2/R-3; OPT). Losing race-group waits are auto-cancelled host-side."
+    },
+    "wait.cancel.result": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "additionalProperties": true
+    },
+    "child.cancel.params": {
+      "type": "object",
+      "properties": {
+        "child_run_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "child_run_id"
+      ],
+      "additionalProperties": true,
+      "description": "Cancel a spawned child (R-3; DUR). First recorded outcome wins vs natural completion (04)."
+    },
+    "child.cancel.result": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "additionalProperties": true
+    },
+    "saga.register.params": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        }
+      },
+      "required": [
+        "name",
+        "step_path"
+      ],
+      "additionalProperties": true,
+      "description": "Saga registration (R-3; DUR): host records the registration; compensations execute as ordinary recorded steps in LIFO order (04 section 4.5)."
+    },
+    "saga.register.result": {
+      "type": "object",
+      "properties": {
+        "registration_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "registration_id"
+      ],
+      "additionalProperties": true,
+      "description": "PINNED: host-assigned saga registration id."
+    },
+    "patch.marker.params": {
+      "type": "object",
+      "properties": {
+        "patch_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "patch_id"
+      ],
+      "additionalProperties": true,
+      "description": "patched() marker (R-3; DUR): host records the marker event before ack; subsequent commands replay after it."
+    },
+    "patch.marker.result": {
+      "type": "object",
+      "properties": {
+        "patch_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "patch_id"
+      ],
+      "additionalProperties": true
+    },
+    "initialized.params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Handshake gate (03 section 6.4.1): MUST be the agent's first post-handshake message."
+    },
+    "initialized.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "log.params": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "level",
+        "message"
+      ],
+      "additionalProperties": true,
+      "description": "Ephemeral log line; level enum PINNED for OPEN-08. Host MUST scan/redact; MUST NOT persist secret-labelled content verbatim."
+    },
+    "log.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "metric.params": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "number"
+        },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": true,
+      "description": "Ephemeral metric sample. dimensions are metric labels, NOT meta.labels (security labels)."
+    },
+    "metric.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "span.params": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "traceparent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        },
+        "end": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": true,
+      "description": "W3C-aligned span event; observability only."
+    },
+    "span.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "event.emit.params": {
+      "type": "object",
+      "properties": {
+        "event_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "event_name",
+        "payload"
+      ],
+      "additionalProperties": true,
+      "description": "Fire-and-forget app event; ephemeral by default (durable recording requires history.append)."
+    },
+    "event.emit.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "error.report.params": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "$ref": "common.schema.json#/$defs/ErrorBody"
+        },
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "additionalProperties": true,
+      "description": "Non-terminal redacted error signal (R-9 SDK-local aborts ride here with details.subcode). Does not fail the run/step by itself."
+    },
+    "error.report.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "heartbeat.params": {
+      "type": "object",
+      "properties": {
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        }
+      },
+      "additionalProperties": true,
+      "description": "Liveness (R-12): absent step_path = process liveness (miss fences the attempt, non-terminal restart); present = activity heartbeat for that step (timeout fails the step attempt retryable)."
+    },
+    "heartbeat.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "status.set.params": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": true,
+      "description": "Advisory display status only (host run state remains authoritative; enum values OPEN-19 left free-form display strings by PIN). MUST NOT drive lifecycle transitions."
+    },
+    "status.set.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "run.start.params": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "input": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "step_path": {
+          "$ref": "common.schema.json#/$defs/StepPath"
+        }
+      },
+      "required": [
+        "run_id",
+        "attempt",
+        "input"
+      ],
+      "additionalProperties": true,
+      "description": "Begin a fresh run (sent only after initialized). step_path is the root path (empty string in wire form; R-5 supersedes the old [] array sketch)."
+    },
+    "run.start.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Accepted."
+    },
+    "run.resume.params": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "replay_info": {
+          "$ref": "#/$defs/ReplayInfo"
+        },
+        "checkpoint_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "common.schema.json#/$defs/ArtifactRef"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "attempt",
+        "replay_info"
+      ],
+      "additionalProperties": true,
+      "description": "Resume after crash/pause/reconnect. checkpoint_ref PINNED for OPEN-08: checkpoint id string or $artifact spillover reference."
+    },
+    "run.resume.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Accepted; agent replays/loads per execution_mode."
+    },
+    "query.invoke.params": {
+      "type": "object",
+      "properties": {
+        "query_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "query_name",
+        "payload"
+      ],
+      "additionalProperties": true,
+      "description": "Dev Console query handler invocation; MUST NOT mutate agent state; results are untrusted debug data."
+    },
+    "query.invoke.result": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "payload"
+      ],
+      "additionalProperties": true,
+      "description": "unsupported when no such handler is registered (OPEN-19 registration pinned host-side)."
+    },
+    "ping.params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Liveness probe; agent MUST answer at Layer 0 even when user code is busy."
+    },
+    "ping.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Pong semantics; no state effect."
+    },
+    "shutdown.prepare.params": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grace_deadline": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "reason",
+        "grace_deadline"
+      ],
+      "additionalProperties": true,
+      "description": "Graceful shutdown warning (03 section 6.7.2)."
+    },
+    "shutdown.prepare.result": {
+      "type": "object",
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ready"
+      ],
+      "additionalProperties": true,
+      "description": "Agent reports flushed/quiesced; host escalates after grace_deadline."
+    },
+    "timer.fired.params": {
+      "type": "object",
+      "properties": {
+        "timer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fired_at": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        },
+        "wake_at": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "timer_id",
+        "fired_at",
+        "wake_at"
+      ],
+      "additionalProperties": true,
+      "description": "Timer expiry; SDK dedupes on timer_id."
+    },
+    "timer.fired.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "signal.deliver.params": {
+      "type": "object",
+      "properties": {
+        "signal_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "signal_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "sender_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "signal_id",
+        "signal_name",
+        "payload"
+      ],
+      "additionalProperties": true,
+      "description": "Signal arrival; signal_id is the dedupe key across reconnect replay."
+    },
+    "signal.deliver.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "approval.resolved.params": {
+      "type": "object",
+      "properties": {
+        "approval_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision": {
+          "enum": [
+            "approved",
+            "denied",
+            "expired"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval_id",
+        "decision"
+      ],
+      "additionalProperties": true,
+      "description": "Approval outcome; expiry = deny semantics."
+    },
+    "approval.resolved.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "input.provided.params": {
+      "type": "object",
+      "properties": {
+        "input_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "input_id",
+        "value"
+      ],
+      "additionalProperties": true,
+      "description": "User/system input arrived."
+    },
+    "input.provided.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "child.completed.params": {
+      "type": "object",
+      "properties": {
+        "child_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "result_summary": {
+          "type": "string"
+        },
+        "output": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "error": {
+          "$ref": "common.schema.json#/$defs/ErrorBody"
+        }
+      },
+      "required": [
+        "child_run_id",
+        "outcome"
+      ],
+      "additionalProperties": true,
+      "description": "Child finished. output PINNED for OPEN-08: full child output inline (or $artifact spillover via JsonValue object) alongside result_summary."
+    },
+    "child.completed.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "trigger.fired.params": {
+      "type": "object",
+      "properties": {
+        "trigger_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "event_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fired_at": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        },
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "trigger_id",
+        "event_id",
+        "fired_at",
+        "payload"
+      ],
+      "additionalProperties": true,
+      "description": "Trigger fired; event_id is the dedupe key (at-least-once firing); starts/continues work."
+    },
+    "trigger.fired.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "budget.warning.params": {
+      "type": "object",
+      "properties": {
+        "budget_snapshot": {
+          "$ref": "#/$defs/BudgetSnapshot"
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "budget_snapshot"
+      ],
+      "additionalProperties": true,
+      "description": "Advisory threshold crossing (threshold = fraction of total consumed, PINNED loose for OPEN-15). Not a denial by itself. History-capacity signals use history.warning, never this (R-11)."
+    },
+    "budget.warning.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "pause.params": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": true,
+      "description": "Park at next step boundary; resumption is run.resume (no paired resume notification in arp/1)."
+    },
+    "pause.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "cancel.params": {
+      "type": "object",
+      "properties": {
+        "grace_deadline": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "force_kill_deadline": {
+          "$ref": "common.schema.json#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "grace_deadline"
+      ],
+      "additionalProperties": true,
+      "description": "Cooperative cancellation (R-7): grace_deadline REQUIRED; shielded saga cleanup may run until force_kill_deadline (host-set, MUST be > grace_deadline). Duplicate cancels are no-ops."
+    },
+    "cancel.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "wait.cancelled.params": {
+      "type": "object",
+      "properties": {
+        "wait_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "wait_id"
+      ],
+      "additionalProperties": true,
+      "description": "Wait cancelled: explicit wait.cancel or race-group loser auto-cancel (R-2)."
+    },
+    "wait.cancelled.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "history.warning.params": {
+      "type": "object",
+      "properties": {
+        "history_event_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_history_events": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "history_event_count"
+      ],
+      "additionalProperties": true,
+      "description": "History-capacity warning (R-3/R-11: history signals never ride budget.warning). threshold = fraction of max_history_events consumed (PINNED shape)."
+    },
+    "history.warning.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "stream.chunk.params": {
+      "type": "object",
+      "properties": {
+        "stream_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chunk_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "data": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        },
+        "labels": {
+          "$ref": "common.schema.json#/$defs/Labels"
+        }
+      },
+      "required": [
+        "stream_id",
+        "chunk_seq",
+        "data"
+      ],
+      "additionalProperties": true,
+      "description": "One stream chunk; chunk_seq 0-based contiguous; oversize data MUST be $artifact-spilled (03 section 6.6(6))."
+    },
+    "stream.chunk.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "stream.end.params": {
+      "type": "object",
+      "properties": {
+        "stream_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chunk_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "reason": {
+          "enum": [
+            "completed",
+            "cancelled",
+            "failed",
+            "quota_exceeded"
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "stream_id",
+        "reason"
+      ],
+      "additionalProperties": true,
+      "description": "Terminal stream marker; partial data without stream.end is never a completed result. sha256 present for artifact-backed streams."
+    },
+    "stream.end.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "stream.credit.params": {
+      "type": "object",
+      "properties": {
+        "stream_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chunk_credits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "byte_credits": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "stream_id"
+      ],
+      "additionalProperties": true,
+      "description": "Additive credit deltas (PINNED for OPEN-11: deltas, not cumulative counters)."
+    },
+    "stream.credit.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "stream.cancel.params": {
+      "type": "object",
+      "properties": {
+        "stream_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "enum": [
+            "cancelled",
+            "quota_exceeded",
+            "protocol_error"
+          ]
+        }
+      },
+      "required": [
+        "stream_id",
+        "reason"
+      ],
+      "additionalProperties": true,
+      "description": "Abort a stream (either peer); producer MUST stop promptly and send stream.end{cancelled} unless transport is dead."
+    },
+    "stream.cancel.result": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "Notifications have no response (present for catalog completeness)."
+    },
+    "JsonRpcError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            -32700,
+            -32600,
+            -32601,
+            -32602,
+            -32000
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data": {
+          "$ref": "common.schema.json#/$defs/ErrorBody"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "data"
+      ],
+      "additionalProperties": true,
+      "description": "JSON-RPC error wrapper (03 section 6.8.1/6.8.2): integer code is the protocol class, data.code is the normative ARP classification. Bare ErrorBody values also appear as payloads (run.fail params, error.report, child.completed.error)."
+    },
+    "ArpRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "enum": [
+            "initialize",
+            "history.read",
+            "history.append",
+            "checkpoint.save",
+            "checkpoint.load",
+            "step.begin",
+            "step.update",
+            "step.end",
+            "tool.call",
+            "tool.cancel",
+            "model.generate",
+            "model.embed",
+            "model.rerank",
+            "model.count_tokens",
+            "approval.request",
+            "input.request",
+            "ui.render",
+            "notify.user",
+            "memory.get",
+            "memory.put",
+            "memory.cas",
+            "memory.delete",
+            "memory.query",
+            "memory.list",
+            "memory.export",
+            "artifact.put",
+            "artifact.get",
+            "artifact.list",
+            "artifact.delete",
+            "timer.start",
+            "timer.cancel",
+            "signal.wait",
+            "signal.send",
+            "run.spawn_child",
+            "run.await",
+            "agent.call",
+            "budget.query",
+            "budget.reserve",
+            "budget.release",
+            "budget.split",
+            "secret.get",
+            "trigger.register",
+            "trigger.unregister",
+            "run.complete",
+            "run.fail",
+            "run.continue_as_new",
+            "wait.cancel",
+            "child.cancel",
+            "saga.register",
+            "patch.marker",
+            "run.start",
+            "run.resume",
+            "query.invoke",
+            "ping",
+            "shutdown.prepare"
+          ]
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/Meta"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params",
+        "meta"
+      ],
+      "additionalProperties": true,
+      "description": "ARP request (either direction): id REQUIRED (ARP senders use non-empty strings; integer/null accepted per M1 envelope pin), params MUST be an object ({} when empty)."
+    },
+    "ArpNotification": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "enum": [
+            "initialized",
+            "log",
+            "metric",
+            "span",
+            "event.emit",
+            "error.report",
+            "heartbeat",
+            "status.set",
+            "timer.fired",
+            "signal.deliver",
+            "approval.resolved",
+            "input.provided",
+            "child.completed",
+            "trigger.fired",
+            "budget.warning",
+            "pause",
+            "cancel",
+            "wait.cancelled",
+            "history.warning",
+            "stream.chunk",
+            "stream.end",
+            "stream.credit",
+            "stream.cancel"
+          ]
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/Meta"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params",
+        "meta"
+      ],
+      "additionalProperties": true,
+      "description": "ARP notification: MUST NOT carry id; idempotency_key in meta MUST be null.",
+      "not": {
+        "required": [
+          "id"
+        ]
+      }
+    },
+    "ArpResponse": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "error": {
+          "$ref": "#/$defs/JsonRpcError"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/Meta"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "meta"
+      ],
+      "additionalProperties": true,
+      "description": "ARP response: exactly one of result/error; echoes request id exactly.",
+      "anyOf": [
+        {
+          "required": [
+            "result"
+          ]
+        },
+        {
+          "required": [
+            "error"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "method"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "params"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

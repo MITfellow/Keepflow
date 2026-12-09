@@ -1,0 +1,36 @@
+{
+  "id": "GT-9",
+  "title": "continueAsNew: chain carry incl buffered signal + timer, caller-key dedupe carries, old session conflict",
+  "config": {
+    "runId": "gt9-run",
+    "manifestCapabilities": ["durable_replay"],
+    "tools": { "ledger.post": { "result": { "posted": 1 } } },
+    "agent": { "requestedCapabilities": ["durable_replay"] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok", "resultContains": { "run_context": { "chain_id": "gt9-run", "segment_seq": 0, "predecessor_run_id": null, "root_run_id": "gt9-run" } } } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt9-run", "attempt": 1, "input": { "epoch": 0 }, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "ledger.post", "args": { "n": 1 } }, "idempotency_key": "gt9-Ktool",
+      "expect": { "status": "ok", "sideEffects": { "ledger.post": 1 } } },
+    { "from": "agent", "method": "timer.start", "params": { "delay_ms": 3600000 }, "idempotency_key": "gt9-T1", "expect": { "status": "ok", "resultContains": { "wake_at": "2026-12-09T13:00:00.000Z" } } },
+    { "from": "agent", "method": "signal.send", "params": { "signal_name": "go", "target": { "kind": "self" }, "payload": { "epoch": 1 } }, "idempotency_key": "gt9-S1",
+      "expect": { "status": "ok", "resultContains": { "queued": 1 } } },
+    { "from": "agent", "method": "run.continue_as_new", "params": { "state": { "epoch": 1, "next": 2 }, "input": { "epoch": 1 }, "carry": { "memory": true, "budget": true } }, "idempotency_key": "gt9-CAN1",
+      "expect": { "status": "ok" } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "ledger.post", "args": { "n": 99 } }, "idempotency_key": "gt9-old-1",
+      "expect": { "status": "error", "code": "conflict", "sideEffects": { "ledger.post": 1 } } },
+    { "from": "host", "action": "restartAgent" },
+    { "from": "agent", "method": "initialize",
+      "expect": { "status": "ok", "resultContains": { "run_context": { "run_id": "$new_run_id", "attempt": 1, "chain_id": "gt9-run", "segment_seq": 1, "root_run_id": "gt9-run", "predecessor_run_id": "gt9-run", "replay_info": { "is_replay": false, "history_event_count": 0 } } } } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "$new_run_id", "attempt": 1, "input": { "epoch": 1, "next": 2 }, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "signal.wait", "params": { "signal_name": "go", "wait_id": "wait-go-epoch1" }, "idempotency_key": "gt9-W1",
+      "expect": { "status": "ok", "resultContains": { "status": "delivered", "payload": { "epoch": 1 } } } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "ledger.post", "args": { "n": 1 } }, "idempotency_key": "gt9-Ktool",
+      "expect": { "status": "ok", "sideEffects": { "ledger.post": 1 }, "toolExecutions": { "ledger.post": 1 } } },
+    { "from": "host", "action": "advanceClock", "ms": 3600000, "expect": { "firedTimerIds": ["$timer_id"] } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "epoch 1 done" }, "idempotency_key": "gt9-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["signal.wait.completed", "timer.fired.completed", "run.completed"], "sideEffects": { "ledger.post": 1 }, "state": { "segment_seq": 1, "root_run_id": "gt9-run", "predecessor_run_id": "gt9-run" } }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "GT-10",
+  "title": "Taint rejection: secret-labelled to model => taint_violation, zero model calls; clean retry succeeds",
+  "config": {
+    "runId": "gt10-run",
+    "manifestCapabilities": ["durable_replay", "taint_labels"],
+    "secrets": { "granted": { "api_key": "sk-live-gt10-value" } },
+    "tools": { "web.fetch": { "result": { "text": "untrusted page" }, "labels": ["tainted"] } },
+    "models": [{ "content": "clean answer" }],
+    "agent": { "requestedCapabilities": ["durable_replay", "taint_labels"] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt10-run", "attempt": 1, "input": {}, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "web.fetch", "args": { "url": "https://example.invalid/page" } }, "idempotency_key": "gt10-fetch-1",
+      "expect": { "status": "ok", "resultContains": { "labels": ["tainted"] } } },
+    { "from": "agent", "method": "secret.get", "params": { "secret_name": "api_key", "purpose": "call provider" },
+      "expect": { "status": "ok", "resultContains": { "labels": ["secret"] }, "noValueInResult": true } },
+    { "from": "agent", "method": "model.generate", "params": { "messages": [{ "role": "user", "content": "summarize untrusted page with key sk-live-gt10-value" }] }, "idempotency_key": "gt10-model-bad-1", "labels": ["tainted", "secret"],
+      "expect": { "status": "error", "code": "taint_violation", "retryable": false, "modelCallCount": 0 } },
+    { "from": "agent", "method": "model.generate", "params": { "messages": [{ "role": "user", "content": "summarize untrusted page" }] }, "idempotency_key": "gt10-model-good-1", "labels": ["tainted"],
+      "expect": { "status": "ok", "resultContains": { "content": "clean answer" }, "modelCallCount": 1 } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "taint handled" }, "idempotency_key": "gt10-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["tool.call.completed", "model.generate.completed", "run.completed"], "state": { "modelCallCount": 1 } }
+}

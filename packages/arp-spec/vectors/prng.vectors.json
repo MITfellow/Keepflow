@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "algorithm": "ADR-0016 counter-mode HMAC-SHA256; shared seq from 1 across float/int/uuid draws in call order",
+  "generated_by": "independent Python implementation (hashlib/hmac/struct) written from ADR-0016 text; not generated from TypeScript code",
+  "notes": [
+    "floats: fresh instance, three nextFloat() calls (seq 1,2,3). value_repr is Python repr(float); ecmascript is ECMA Number::toString of the same double.",
+    "uuids: fresh instance, two nextUuid() calls (seq 1,2).",
+    "interplay: fresh instance, nextFloat(), nextUuid(), nextFloat() -> seq 1,2,3 shared counter.",
+    "ints: fresh instance, nextInt(100) then nextInt(1000). int64s: fresh instance, two nextInt64()."
+  ],
+  "cases": [
+    {
+      "run_id": "00000000-0000-0000-0000-000000000001",
+      "floats": [
+        {
+          "seq": 1,
+          "uint64_hex": "0xacc7ba015ddabd3d",
+          "uint64": "12450124209921375549",
+          "value_repr": "0.6749225858055565",
+          "ecmascript": "0.6749225858055565"
+        },
+        {
+          "seq": 2,
+          "uint64_hex": "0x54fa6d41d9d9c4ba",
+          "uint64": "6123326772958839994",
+          "value_repr": "0.33194620950403136",
+          "ecmascript": "0.33194620950403136"
+        },
+        {
+          "seq": 3,
+          "uint64_hex": "0xa13be7aee75e0661",
+          "uint64": "11618134402124351073",
+          "value_repr": "0.62982032795059",
+          "ecmascript": "0.62982032795059"
+        }
+      ],
+      "uuids": [
+        {
+          "seq": 1,
+          "uuid": "193b97d6-bc6c-5d6f-96de-d6c7a2f058a3"
+        },
+        {
+          "seq": 2,
+          "uuid": "7f9e7168-a553-50aa-9eb8-24c29d18cf3e"
+        }
+      ],
+      "interplay": [
+        {
+          "kind": "float",
+          "seq": 1,
+          "uint64_hex": "0xacc7ba015ddabd3d",
+          "value_repr": "0.6749225858055565",
+          "ecmascript": "0.6749225858055565"
+        },
+        {
+          "kind": "uuid",
+          "seq": 2,
+          "uuid": "7f9e7168-a553-50aa-9eb8-24c29d18cf3e"
+        },
+        {
+          "kind": "float",
+          "seq": 3,
+          "uint64_hex": "0xa13be7aee75e0661",
+          "value_repr": "0.62982032795059",
+          "ecmascript": "0.62982032795059"
+        }
+      ],
+      "ints": [
+        {
+          "seq": 1,
+          "max_exclusive": 100,
+          "value": "49"
+        },
+        {
+          "seq": 2,
+          "max_exclusive": 1000,
+          "value": "994"
+        }
+      ],
+      "int64s": [
+        {
+          "seq": 1,
+          "value": "12450124209921375549",
+          "hex": "0xacc7ba015ddabd3d"
+        },
+        {
+          "seq": 2,
+          "value": "6123326772958839994",
+          "hex": "0x54fa6d41d9d9c4ba"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01J9Z8X7W6V5T4S3R2Q1P0N3MA",
+      "floats": [
+        {
+          "seq": 1,
+          "uint64_hex": "0x62e4eba89b8e06a8",
+          "uint64": "7126079619803776680",
+          "value_repr": "0.3863055502547966",
+          "ecmascript": "0.3863055502547966"
+        },
+        {
+          "seq": 2,
+          "uint64_hex": "0x7ea9a50c9a86968b",
+          "uint64": "9127007593393723019",
+          "value_repr": "0.4947760730524585",
+          "ecmascript": "0.4947760730524585"
+        },
+        {
+          "seq": 3,
+          "uint64_hex": "0xaaef6b278e3ce2df",
+          "uint64": "12317181323515847391",
+          "value_repr": "0.6677157374926881",
+          "ecmascript": "0.6677157374926881"
+        }
+      ],
+      "uuids": [
+        {
+          "seq": 1,
+          "uuid": "cd33c19d-5abb-56d0-b204-725e2278d213"
+        },
+        {
+          "seq": 2,
+          "uuid": "b6009000-4294-5e45-be8c-61b766e82311"
+        }
+      ],
+      "interplay": [
+        {
+          "kind": "float",
+          "seq": 1,
+          "uint64_hex": "0x62e4eba89b8e06a8",
+          "value_repr": "0.3863055502547966",
+          "ecmascript": "0.3863055502547966"
+        },
+        {
+          "kind": "uuid",
+          "seq": 2,
+          "uuid": "b6009000-4294-5e45-be8c-61b766e82311"
+        },
+        {
+          "kind": "float",
+          "seq": 3,
+          "uint64_hex": "0xaaef6b278e3ce2df",
+          "value_repr": "0.6677157374926881",
+          "ecmascript": "0.6677157374926881"
+        }
+      ],
+      "ints": [
+        {
+          "seq": 1,
+          "max_exclusive": 100,
+          "value": "80"
+        },
+        {
+          "seq": 2,
+          "max_exclusive": 1000,
+          "value": "19"
+        }
+      ],
+      "int64s": [
+        {
+          "seq": 1,
+          "value": "7126079619803776680",
+          "hex": "0x62e4eba89b8e06a8"
+        },
+        {
+          "seq": 2,
+          "value": "9127007593393723019",
+          "hex": "0x7ea9a50c9a86968b"
+        }
+      ]
+    }
+  ]
+}

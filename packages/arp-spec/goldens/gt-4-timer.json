@@ -1,0 +1,21 @@
+{
+  "id": "GT-4",
+  "title": "Timer wake: delay_ms authoritative, survives crash, duplicate timer.fired deduped",
+  "config": { "runId": "gt4-run", "manifestCapabilities": ["durable_replay"], "agent": { "requestedCapabilities": ["durable_replay"] } },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt4-run", "attempt": 1, "input": {}, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "timer.start", "params": { "delay_ms": 60000, "wake_at": "2026-12-09T12:00:00.000Z" }, "idempotency_key": "gt4-T1",
+      "expect": { "status": "ok", "resultContains": { "wake_at": "2026-12-09T12:01:00.000Z", "scheduled_for": "2026-12-09T12:01:00.000Z" } } },
+    { "from": "host", "action": "crash" },
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok", "resultContains": { "run_context": { "attempt": 2, "replay_info": { "is_replay": true } } } } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.resume", "params": { "run_id": "gt4-run", "attempt": 2, "replay_info": { "is_replay": true, "history_event_count": 1, "resume_seq": 1 } }, "expect": { "status": "ok" } },
+    { "from": "host", "action": "advanceClock", "ms": 59000, "expect": { "firedTimerIds": [] } },
+    { "from": "host", "action": "advanceClock", "ms": 1000, "expect": { "firedTimerIds": ["$timer_id"] } },
+    { "from": "host", "method": "timer.fired", "params": { "timer_id": "$timer_id", "fired_at": "2026-12-09T12:01:00.000Z", "wake_at": "2026-12-09T12:01:00.000Z" }, "expect": { "deduped": true } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "woke" }, "idempotency_key": "gt4-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["timer.start.completed", "timer.fired.completed", "run.completed"], "state": { "agentDedupedTimerCount": 1 } }
+}

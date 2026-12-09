@@ -1,0 +1,20 @@
+{
+  "id": "GT-5",
+  "title": "Signal + query: pending wait, snapshot-pure query, duplicate signal deduped, unknown query unsupported",
+  "config": { "runId": "gt5-run", "manifestCapabilities": ["durable_replay"], "agent": { "requestedCapabilities": ["durable_replay"] } },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt5-run", "attempt": 1, "input": {}, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "signal.wait", "params": { "signal_name": "go", "wait_id": "wait-go-1" }, "idempotency_key": "gt5-W1",
+      "expect": { "status": "ok", "resultContains": { "wait_id": "wait-go-1", "status": "pending" }, "historyLength": 1 } },
+    { "from": "host", "method": "query.invoke", "params": { "query_name": "status", "payload": {} },
+      "expect": { "status": "ok", "resultContains": { "payload": { "pure": true, "mutated": false } }, "historyLength": 1 } },
+    { "from": "host", "method": "query.invoke", "params": { "query_name": "nope", "payload": {} },
+      "expect": { "status": "error", "code": "unsupported", "historyLength": 1 } },
+    { "from": "host", "action": "deliverSignal", "signal_name": "go", "payload": { "go": true }, "signal_id": "sig-1" },
+    { "from": "host", "method": "signal.deliver", "params": { "signal_id": "sig-1", "signal_name": "go", "payload": { "go": true } }, "expect": { "deduped": true } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "signalled" }, "idempotency_key": "gt5-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["signal.wait.completed", "signal.delivered.completed", "run.completed"], "state": { "agentDedupedSignalCount": 1 } }
+}

@@ -1,0 +1,789 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arp://agentstore/schemas/agent-ui.schema.json",
+  "title": "UiPayload: versioned S-UI component list",
+  "description": "Validated S-UI catalogue (axis A5). CLOSED catalogue per S-082: component variants are additionalProperties:false and unknown component types MUST be rejected before render with a typed error (never partially rendered). All text props are untrusted plain text, escaped on render (S-085). Render ops are incremental and ordered (S-083) and idempotent by op identity (S-086). ui_schema_version is the A5 major embedded in every payload.",
+  "type": "object",
+  "required": [
+    "ui_schema_version",
+    "components"
+  ],
+  "properties": {
+    "ui_schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Component"
+      },
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Component": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Component.Markdown"
+        },
+        {
+          "$ref": "#/$defs/Component.CodeBlock"
+        },
+        {
+          "$ref": "#/$defs/Component.CodeDiff"
+        },
+        {
+          "$ref": "#/$defs/Component.Callout"
+        },
+        {
+          "$ref": "#/$defs/Component.CitationList"
+        },
+        {
+          "$ref": "#/$defs/Component.MetricCard"
+        },
+        {
+          "$ref": "#/$defs/Component.DataTable"
+        },
+        {
+          "$ref": "#/$defs/Component.Chart"
+        },
+        {
+          "$ref": "#/$defs/Component.KeyValueList"
+        },
+        {
+          "$ref": "#/$defs/Component.StatusBadge"
+        },
+        {
+          "$ref": "#/$defs/Component.StepTimeline"
+        },
+        {
+          "$ref": "#/$defs/Component.ProgressBar"
+        },
+        {
+          "$ref": "#/$defs/Component.ArtifactPreview"
+        },
+        {
+          "$ref": "#/$defs/Component.CostSummary"
+        },
+        {
+          "$ref": "#/$defs/Component.ActionRow"
+        },
+        {
+          "$ref": "#/$defs/Component.ApprovalCard"
+        },
+        {
+          "$ref": "#/$defs/Component.InlineForm"
+        }
+      ],
+      "description": "S-UI component discriminated by type (17 catalogue types). Optional id enables update ops."
+    },
+    "Component.Markdown": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "Markdown"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false,
+      "description": "Plain-text markdown block (rendered escaped, S-085)."
+    },
+    "Component.CodeBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "CodeBlock"
+        },
+        "code": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "code"
+      ],
+      "additionalProperties": false,
+      "description": "Code block; language is a display hint only."
+    },
+    "Component.CodeDiff": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "CodeDiff"
+        },
+        "diff": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "diff"
+      ],
+      "additionalProperties": false,
+      "description": "Unified-diff block (plain text)."
+    },
+    "Component.Callout": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "Callout"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "info",
+            "success",
+            "warning",
+            "error"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false,
+      "description": "Callout note with restrained tone."
+    },
+    "Component.CitationList": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "CitationList"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": true,
+            "description": "One citation (label required; url plain https link)."
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ],
+      "additionalProperties": false,
+      "description": "Citation list."
+    },
+    "Component.MetricCard": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "MetricCard"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false,
+      "description": "Single metric headline."
+    },
+    "Component.DataTable": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "DataTable"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "required": [
+        "type",
+        "columns",
+        "rows"
+      ],
+      "additionalProperties": false,
+      "description": "Tabular data; rows are cell arrays aligned to columns."
+    },
+    "Component.Chart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "Chart"
+        },
+        "chart_type": {
+          "enum": [
+            "bar",
+            "line",
+            "pie"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "chart_type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Chart; data payload shape is renderer-defined per chart_type (PINNED loose)."
+    },
+    "Component.KeyValueList": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "KeyValueList"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": true,
+            "description": "One key/value pair."
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ],
+      "additionalProperties": false,
+      "description": "Definition list."
+    },
+    "Component.StatusBadge": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "StatusBadge"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tone": {
+          "enum": [
+            "info",
+            "success",
+            "warning",
+            "error",
+            "neutral"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "label"
+      ],
+      "additionalProperties": false,
+      "description": "Inline status badge (never color-alone meaning; label carries the text)."
+    },
+    "Component.StepTimeline": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "StepTimeline"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "running",
+                  "completed",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "status"
+            ],
+            "additionalProperties": true,
+            "description": "One timeline step."
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "steps"
+      ],
+      "additionalProperties": false,
+      "description": "Execution step timeline (journalled steps only)."
+    },
+    "Component.ProgressBar": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "ProgressBar"
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "additionalProperties": false,
+      "description": "Progress 0..100 percent (PINNED value unit)."
+    },
+    "Component.ArtifactPreview": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "ArtifactPreview"
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "artifact_id"
+      ],
+      "additionalProperties": false,
+      "description": "Artifact preview reference (display metadata only)."
+    },
+    "Component.CostSummary": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "CostSummary"
+        },
+        "amount_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "amount_minor",
+        "currency"
+      ],
+      "additionalProperties": false,
+      "description": "Cost in integer minor units (PINNED props; mirrors AmpMoney)."
+    },
+    "Component.ActionRow": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "ActionRow"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "style": {
+                "enum": [
+                  "primary",
+                  "secondary",
+                  "danger"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": true,
+            "description": "One row action."
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "actions"
+      ],
+      "additionalProperties": false,
+      "description": "Row of buttons; ids round-trip to the agent."
+    },
+    "Component.ApprovalCard": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "ApprovalCard"
+        },
+        "approval_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "type",
+        "approval_id",
+        "prompt"
+      ],
+      "additionalProperties": false,
+      "description": "Approval surface bound to an approval_id (ADR-0015)."
+    },
+    "Component.InlineForm": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "InlineForm"
+        },
+        "form_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "enum": [
+                  "text",
+                  "number",
+                  "boolean",
+                  "textarea"
+                ]
+              },
+              "required": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "type"
+            ],
+            "additionalProperties": true,
+            "description": "One form field."
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "form_id",
+        "fields"
+      ],
+      "additionalProperties": false,
+      "description": "Structured inline form (values return via input.provided)."
+    },
+    "RenderOp": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RenderOp.replace"
+        },
+        {
+          "$ref": "#/$defs/RenderOp.append"
+        },
+        {
+          "$ref": "#/$defs/RenderOp.update"
+        }
+      ],
+      "description": "Incremental render operation (S-083): replace|append|update."
+    },
+    "RenderOp.replace": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "replace"
+        },
+        "component": {
+          "$ref": "#/$defs/Component"
+        }
+      },
+      "required": [
+        "op",
+        "component"
+      ],
+      "additionalProperties": false,
+      "description": "Replace the whole rendered tree with component."
+    },
+    "RenderOp.append": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "append"
+        },
+        "component": {
+          "$ref": "#/$defs/Component"
+        }
+      },
+      "required": [
+        "op",
+        "component"
+      ],
+      "additionalProperties": false,
+      "description": "Append component to the current tree."
+    },
+    "RenderOp.update": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "update"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "patch": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "patch"
+      ],
+      "additionalProperties": false,
+      "description": "Patch props of the component with this id (patch is a partial props object; tolerant per R-19)."
+    },
+    "UiPayload": {
+      "type": "object",
+      "required": [
+        "ui_schema_version",
+        "components"
+      ],
+      "properties": {
+        "ui_schema_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Component"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "description": "Versioned S-UI payload (root schema of this file; UiPayload alias for cross-file refs)."
+    }
+  }
+}

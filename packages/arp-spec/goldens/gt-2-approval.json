@@ -1,0 +1,24 @@
+{
+  "id": "GT-2",
+  "title": "Tool call with approval (grant leg)",
+  "config": {
+    "runId": "gt2-run",
+    "manifestCapabilities": ["durable_replay", "ui"],
+    "tools": { "email.send": { "result": { "sent": true }, "requiresApproval": true } },
+    "agent": { "requestedCapabilities": ["durable_replay", "ui"] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok", "resultContains": { "granted_capabilities": ["durable_replay", "ui"] } } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt2-run", "attempt": 1, "input": { "to": "a@example.com" }, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "step.begin", "params": { "name": "book" }, "idempotency_key": "gt2-step-1", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "approval.request", "params": { "prompt": "Allow sending email to a@example.com?", "scopes": ["email:send"] }, "idempotency_key": "gt2-appr-1",
+      "expect": { "status": "ok", "resultContains": { "status": "pending" }, "historyKinds": ["step.begin.completed", "approval.request.completed"] } },
+    { "from": "host", "action": "resolveApproval", "approval_id": "$approval_id", "decision": "approved" },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "email.send", "approval_id": "$approval_id", "args": { "to": "a@example.com" } }, "idempotency_key": "gt2-tool-1",
+      "expect": { "status": "ok", "resultContains": { "result": { "sent": true } }, "sideEffects": { "email.send": 1 } } },
+    { "from": "agent", "method": "step.end", "params": { "step_id": "$step_id", "outcome": "completed" }, "idempotency_key": "gt2-stepend-1", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "sent" }, "idempotency_key": "gt2-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["step.begin.completed", "approval.request.completed", "approval.resolved.completed", "tool.call.completed", "step.end.completed", "run.completed"], "sideEffects": { "email.send": 1 } }
+}

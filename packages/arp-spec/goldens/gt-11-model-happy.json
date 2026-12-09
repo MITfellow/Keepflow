@@ -1,0 +1,29 @@
+{
+  "id": "GT-11",
+  "title": "Model happy path: non-streaming generate, structured object, embed, count_tokens",
+  "config": {
+    "runId": "gt11-run",
+    "models": [
+      { "content": "Hello from the model", "usage": { "input_tokens": 3, "output_tokens": 4, "total_tokens": 7 } },
+      { "content": "{\"answer\":42,\"unit\":\"USD\"}", "usage": { "input_tokens": 5, "output_tokens": 6, "total_tokens": 11 } },
+      { "vectors": [[0.1, 0.2], [0.3, 0.4]], "usage": { "input_tokens": 2, "output_tokens": 0, "total_tokens": 2 } },
+      { "tokens": 42 }
+    ],
+    "agent": { "requestedCapabilities": [] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok" } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt11-run", "attempt": 1, "input": { "q": "hi" }, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "model.generate", "params": { "messages": [{ "role": "user", "content": "hi" }] }, "idempotency_key": "gt11-g1",
+      "expect": { "status": "ok", "resultContains": { "content": "Hello from the model", "usage": { "total_tokens": 7 } } } },
+    { "from": "agent", "method": "model.generate", "params": { "messages": [{ "role": "user", "content": "Return JSON {answer: number, unit: string}" }] }, "idempotency_key": "gt11-g2",
+      "expect": { "status": "ok", "resultContains": { "content": "{\"answer\":42,\"unit\":\"USD\"}" } } },
+    { "from": "agent", "method": "model.embed", "params": { "inputs": ["a", "b"] }, "idempotency_key": "gt11-e1",
+      "expect": { "status": "ok", "resultContains": { "vectors": [[0.1, 0.2], [0.3, 0.4]] } } },
+    { "from": "agent", "method": "model.count_tokens", "params": { "input": "hello world" },
+      "expect": { "status": "ok", "resultContains": { "tokens": 42 } } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "models done", "output": { "answer": 42 } }, "idempotency_key": "gt11-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["model.generate.completed", "model.generate.completed", "model.embed.completed", "run.completed"], "state": { "modelCallCount": 4 } }
+}

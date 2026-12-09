@@ -1,0 +1,16 @@
+{
+  "id": "GT-1",
+  "title": "Hello world: handshake, start, complete",
+  "config": { "runId": "gt1-run" },
+  "steps": [
+    { "from": "agent", "method": "initialize", "params": { "supported_versions": ["arp/1"], "requested_capabilities": [] },
+      "expect": { "status": "ok", "resultContains": { "selected_version": "arp/1", "granted_capabilities": [], "run_context": { "source": "developer_test", "execution_mode": "durable", "replay_info": { "is_replay": false, "resume_seq": 1 }, "segment_seq": 0, "predecessor_run_id": null } } } },
+    { "from": "agent", "method": "initialized", "params": {}, "expect": { "ready": true } },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt1-run", "attempt": 1, "input": { "task": "hello" }, "step_path": "" },
+      "expect": { "status": "ok" } },
+    { "from": "agent", "method": "log", "params": { "level": "info", "message": "starting" } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "done", "output": { "ok": true } }, "idempotency_key": "gt1-complete-1",
+      "expect": { "status": "ok", "terminated": true } }
+  ],
+  "final": { "historyKinds": ["run.completed"], "state": { "runState": "completed", "terminated": true } }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "GT-3",
+  "title": "Crash and replay: attempt 2, resume_seq 1, dedupe no double effect, conflict on different params",
+  "config": {
+    "runId": "gt3-run",
+    "manifestCapabilities": ["durable_replay"],
+    "tools": { "weather.lookup": { "script": [{ "error": { "code": "unavailable", "message": "downstream down", "retryable": true } }, { "result": { "temp": 21 } }] } },
+    "agent": { "requestedCapabilities": ["durable_replay"] }
+  },
+  "steps": [
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok", "resultContains": { "run_context": { "attempt": 1, "replay_info": { "is_replay": false } } } } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.start", "params": { "run_id": "gt3-run", "attempt": 1, "input": { "city": "Paris" }, "step_path": "" }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "weather.lookup", "args": { "city": "Paris" } }, "idempotency_key": "gt3-K1",
+      "expect": { "status": "error", "code": "unavailable", "retryable": true, "sideEffects": { "weather.lookup": 0 }, "toolExecutions": { "weather.lookup": 1 } } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "weather.lookup", "args": { "city": "Paris" } }, "idempotency_key": "gt3-K1",
+      "expect": { "status": "ok", "resultContains": { "result": { "temp": 21 } }, "sideEffects": { "weather.lookup": 1 }, "toolExecutions": { "weather.lookup": 2 } } },
+    { "from": "host", "action": "crash" },
+    { "from": "agent", "method": "initialize", "expect": { "status": "ok", "resultContains": { "run_context": { "attempt": 2, "replay_info": { "is_replay": true, "resume_seq": 1 } } } } },
+    { "from": "agent", "method": "initialized", "params": {} },
+    { "from": "host", "method": "run.resume", "params": { "run_id": "gt3-run", "attempt": 2, "replay_info": { "is_replay": true, "history_event_count": 1, "resume_seq": 1 } }, "expect": { "status": "ok" } },
+    { "from": "agent", "method": "history.read", "params": { "after_event_seq": -1, "limit": 10 },
+      "expect": { "status": "ok", "resultContains": { "history_event_count": 1 } } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "weather.lookup", "args": { "city": "Paris" } }, "idempotency_key": "gt3-K1",
+      "expect": { "status": "ok", "sideEffects": { "weather.lookup": 1 }, "toolExecutions": { "weather.lookup": 2 } } },
+    { "from": "agent", "method": "tool.call", "params": { "tool_id": "weather.lookup", "args": { "city": "London" } }, "idempotency_key": "gt3-K1",
+      "expect": { "status": "error", "code": "conflict", "sideEffects": { "weather.lookup": 1 } } },
+    { "from": "agent", "method": "run.complete", "params": { "output_summary": "replayed" }, "idempotency_key": "gt3-complete-1", "expect": { "status": "ok" } }
+  ],
+  "final": { "historyKinds": ["tool.call.completed", "run.completed"], "sideEffects": { "weather.lookup": 1 }, "toolExecutions": { "weather.lookup": 2 } }
+}
