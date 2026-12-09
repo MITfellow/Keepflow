@@ -5,6 +5,7 @@ import type { Db } from "../db/client.js";
 import { approvals, runs, runEvents, agentFiles, agents, agentVersions, installations, workspaces } from "../db/schema.js";
 import { getAgentDetail } from "../catalog/service.js";
 import { executeTool } from "../gateway/service.js";
+import { createApproval, evaluateForWorkspace } from "../kernel/service.js";
 import { redactSecrets } from "../gateway/redact.js";
 import { runInWslSandbox, SandboxUnavailableError } from "./sandbox.js";
 import { assertRunTransition, isTerminal } from "./lifecycle.js";
@@ -288,10 +289,11 @@ export async function executeRun(
     const files = versionId
       ? await db.select().from(agentFiles).where(eq(agentFiles.agentVersionId, versionId))
       : [];
-    const entrypoint = files
+    const entryCandidates = files
       .map((f) => f.path)
       .filter((p) => p.startsWith("entrypoint/"))
-      .sort()[0];
+      .sort();
+    const entrypoint = entryCandidates.find((p) => /\.(mjs|cjs|js)$/i.test(p)) ?? entryCandidates[0];
 
     const runIdAtFail = run.id;
     const fail = async (code: string, message: string): Promise<typeof runs.$inferSelect> => {
@@ -353,6 +355,73 @@ export async function executeRun(
 
     if (!versionId || !entrypoint) {
       return fail("sandbox_not_configured", "This code agent has no stored entrypoint files. Import it as a ZIP package first.");
+    }
+
+    // Enforce kernel policy for code runs (deny-by-default grants, spend cap,
+    // approval mode, injection scan). Kill switch was checked above.
+    const primaryPermission =
+      agent.permissions.find((p) => p.risk === "high" || p.alwaysRequiresApproval) ??
+      agent.permissions[0] ?? { scope: "code.run", resourcePattern: "workspace", risk: "medium" as const, alwaysRequiresApproval: true };
+    const decision = await evaluateForWorkspace(
+      db,
+      run.workspaceId,
+      {
+        scope: primaryPermission.scope,
+        resourcePattern: primaryPermission.resourcePattern,
+        risk: (primaryPermission.risk as "low" | "medium" | "high") ?? "medium",
+        alwaysRequiresApproval: primaryPermission.alwaysRequiresApproval ?? true,
+        untrustedText: run.task,
+        costMinor: agent.pricing.amountMinor ?? 0,
+        spendCapMinor: instRows[0].spendCapMinor,
+      },
+      agent.slug,
+    );
+    if (!decision) return fail("workspace_not_found", "Workspace not found.");
+    if (decision.outcome === "deny") {
+      return fail(decision.code, decision.reasons.join(" "));
+    }
+    if (decision.outcome === "needs_approval") {
+      const approval = await createApproval(db, {
+        workspaceId: run.workspaceId,
+        runId: run.id,
+        actor,
+        title: `Approve ${agent.name} code run`,
+        preview: `Allow ${agent.name} to run code for: ${run.task.slice(0, 120)}`,
+        details: {
+          toolSlug: "code-runner",
+          action: "run",
+          scope: primaryPermission.scope,
+          resourcePattern: primaryPermission.resourcePattern,
+          risk: primaryPermission.risk,
+          reason: decision.code,
+          kind: "code_sandbox",
+        },
+        risk: primaryPermission.risk,
+      });
+      if (approval) {
+        await appendEvent(db, run.id, {
+          type: "approval.requested",
+          runId: run.id,
+          at: Date.now(),
+          approvalId: approval.id,
+          title: `Approve ${agent.name} code run`,
+          preview: "A code-agent run is waiting for your approval.",
+          details: { scope: primaryPermission.scope, risk: primaryPermission.risk, reason: decision.code },
+          risk: (primaryPermission.risk as "low" | "medium" | "high") ?? "medium",
+          expiresAt: approval.expiresAt.getTime(),
+        });
+        run = await transition(db, run, "waiting_approval", {
+          checkpoint: {
+            toolSlug: "code-runner",
+            action: "run",
+            scope: primaryPermission.scope,
+            resourcePattern: primaryPermission.resourcePattern,
+            risk: primaryPermission.risk,
+            kind: "code_sandbox",
+          } as unknown as Record<string, unknown>,
+        });
+        return run;
+      }
     }
     try {
       const result = await runInWslSandbox({
@@ -541,7 +610,7 @@ export async function resumeRun(
   if (run.status !== "waiting_approval") return run;
 
   const checkpoint = run.checkpoint as
-    | { toolSlug: string; action: string; scope: string; resourcePattern: string; risk: string }
+    | { toolSlug: string; action: string; scope: string; resourcePattern: string; risk: string; kind?: string }
     | null;
   const input = (run.input ?? {}) as { agentSlug?: string };
   const agent = input.agentSlug ? await getAgentDetail(db, input.agentSlug) : null;
@@ -557,7 +626,31 @@ export async function resumeRun(
   const approval = approvalRows[0];
   if (!approval || approval.state === "pending") return run; // still waiting
 
-  if (approval.state === "denied" || approval.state === "expired") {
+  // Approval must match the exact checkpoint it was meant to authorize.
+  const details = (approval.details ?? {}) as Record<string, unknown>;
+  const binds =
+    details["scope"] === checkpoint.scope &&
+    details["resourcePattern"] === checkpoint.resourcePattern &&
+    details["action"] === checkpoint.action &&
+    details["toolSlug"] === checkpoint.toolSlug &&
+    (!checkpoint.kind || details["kind"] === checkpoint.kind);
+  if (!binds) {
+    let updated = await transition(db, run, "failed", { finishedAt: new Date() });
+    await appendEvent(db, run.id, { type: "run.failed", runId: run.id, at: Date.now(), code: "approval_mismatch", message: "Approval did not match the pending action; nothing was executed." });
+    updated = (await db.select().from(runs).where(eq(runs.id, run.id)))[0] ?? updated;
+    return updated;
+  }
+
+  // Kill switch is enforced before executing any previously approved action.
+  const wsRows = await db.select().from(workspaces).where(eq(workspaces.id, run.workspaceId));
+  if (wsRows[0]?.killSwitchEnabled) {
+    let updated = await transition(db, run, "failed", { finishedAt: new Date() });
+    await appendEvent(db, run.id, { type: "run.failed", runId: run.id, at: Date.now(), code: "kill_switch_active", message: "Workspace kill switch is on — the approved action was not executed." });
+    updated = (await db.select().from(runs).where(eq(runs.id, run.id)))[0] ?? updated;
+    return updated;
+  }
+
+  if (approval.state === "denied" || approval.state === "expired" || (approval.state === "edited" && checkpoint.kind === "code_sandbox")) {
     let updated = await transition(db, run, "failed", { finishedAt: new Date() });
     await appendEvent(db, run.id, {
       type: "run.failed",
@@ -570,7 +663,7 @@ export async function resumeRun(
     return updated;
   }
 
-  // Approved/edited: run the approved tool step, then finish.
+  // Approved/edited: run the approved step, then finish.
   let current = await transition(db, run, "running", { checkpoint: null });
   await appendEvent(db, current.id, {
     type: "approval.resolved",
@@ -579,6 +672,48 @@ export async function resumeRun(
     approvalId: approval.id,
     decision: approval.state,
   });
+
+  if (checkpoint.kind === "code_sandbox") {
+    // Execute the approved code sandbox. Policy/kill switch were re-checked above.
+    const agentRows = await db.select({ id: agents.id }).from(agents).where(eq(agents.slug, agent.slug));
+    const versionRows = agentRows[0]
+      ? await db.select().from(agentVersions).where(and(eq(agentVersions.agentId, agentRows[0].id), eq(agentVersions.version, agent.version)))
+      : [];
+    const versionId = versionRows[0]?.id;
+    const files = versionId ? await db.select().from(agentFiles).where(eq(agentFiles.agentVersionId, versionId)) : [];
+    const entryCandidates = files.map((f) => f.path).filter((p) => p.startsWith("entrypoint/")).sort();
+    const entrypoint = entryCandidates.find((p) => /\.(mjs|cjs|js)$/i.test(p)) ?? entryCandidates[0];
+    if (!versionId || !entrypoint) {
+      const failed = await transition(db, current, "failed", { finishedAt: new Date() });
+      await appendEvent(db, failed.id, { type: "run.failed", runId: failed.id, at: Date.now(), code: "sandbox_not_configured", message: "Code agent entrypoint is missing." });
+      return (await db.select().from(runs).where(eq(runs.id, failed.id)))[0] ?? failed;
+    }
+    try {
+      const result = await runInWslSandbox({
+        files: files.map((f) => ({ path: f.path, content: f.content })),
+        entrypointPath: entrypoint,
+        task: current.task,
+        wallSeconds: 30,
+      });
+      if (result.status !== "completed") {
+        const code = result.status === "timeout" ? "sandbox_timeout" : "sandbox_failed";
+        const failed = await transition(db, current, "failed", { finishedAt: new Date() });
+        await appendEvent(db, failed.id, { type: "run.failed", runId: failed.id, at: Date.now(), code, message: redactSecrets(result.stderr || "Sandbox execution failed.").slice(0, 200) });
+        return (await db.select().from(runs).where(eq(runs.id, failed.id)))[0] ?? failed;
+      }
+      const costMinor = agent.pricing.amountMinor ?? 10;
+      await appendEvent(db, current.id, { type: "output.delta", runId: current.id, at: Date.now(), text: redactSecrets(result.outputText).slice(0, 4000) });
+      current = await transition(db, current, "completed", { finishedAt: new Date(), costMinor, output: { text: redactSecrets(result.outputText), providerKind: "wsl2-sandbox", toolExecuted: false, resumedAfterApproval: approval.state } });
+      await appendEvent(db, current.id, { type: "run.completed", runId: current.id, at: Date.now(), totalCostMinor: costMinor, durationMs: 0 });
+      return current;
+    } catch (e) {
+      const code = e instanceof SandboxUnavailableError ? "sandbox_unavailable" : "sandbox_failed";
+      const failed = await transition(db, current, "failed", { finishedAt: new Date() });
+      await appendEvent(db, failed.id, { type: "run.failed", runId: failed.id, at: Date.now(), code, message: redactSecrets(e instanceof Error ? e.message : "Sandbox execution failed.").slice(0, 200) });
+      return (await db.select().from(runs).where(eq(runs.id, failed.id)))[0] ?? failed;
+    }
+  }
+
   await runToolStep(db, current, agent, actor, true, checkpoint);
 
   const output = (current.output ?? {}) as { text?: string };

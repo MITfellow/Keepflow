@@ -355,7 +355,32 @@ describeDb("runtime (live DB)", () => {
       headers: { cookie },
     });
     expect(res.statusCode).toBe(201);
-    const body = res.json() as { status: string; output?: { text?: string; providerKind?: string } };
+    // Code runs are kernel-gated: the run pauses for approval first
+    // (deny-by-default grants / approval mode), then executes in the
+    // sandbox only after an approved resume.
+    const gated = res.json() as { id: string; status: string };
+    expect(gated.status).toBe("waiting_approval");
+    const pending = await app.inject({
+      method: "GET",
+      url: `/v1/workspaces/${workspaceId}/approvals?state=pending`,
+      headers: { cookie },
+    });
+    const approval = (pending.json() as { items: Array<{ id: string; runId: string }> }).items.find(
+      (a) => a.runId === gated.id,
+    );
+    expect(approval).toBeTruthy();
+    await app.inject({
+      method: "POST",
+      url: `/v1/approvals/${approval?.id}/decide`,
+      payload: { decision: "approved" },
+      headers: { cookie },
+    });
+    const resumed = await app.inject({
+      method: "POST",
+      url: `/v1/runs/${gated.id}/resume`,
+      headers: { cookie },
+    });
+    const body = resumed.json() as { status: string; output?: { text?: string; providerKind?: string } };
     expect(body.status).toBe("completed");
     expect(body.output?.text).toContain("sandbox-done:hello sandbox");
     expect(body.output?.providerKind).toBe("wsl2-sandbox");
