@@ -41,6 +41,9 @@ describe("openapi generation", () => {
       "/v1/agents/{slug}/versions/{version}",
       "/v1/publishers/{slug}",
       "/v1/categories",
+      "/v1/search",
+      "/v1/search/autocomplete",
+      "/v1/search/facets",
     ]) {
       expect(spec.paths, path).toHaveProperty(path);
     }

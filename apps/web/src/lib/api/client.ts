@@ -60,6 +60,9 @@ export function isRealPath(path: string, realBase: string = BASE): boolean {
   if (/^\/v1\/agents\/[^/?]+\/?(\?.*)?$/.test(path)) return true;
   if (path.startsWith("/v1/publishers/")) return true;
   if (path === "/v1/categories" || path.startsWith("/v1/categories?")) return true;
+  if (path === "/v1/search" || path.startsWith("/v1/search?")) return true;
+  if (path.startsWith("/v1/search/autocomplete")) return true;
+  if (path.startsWith("/v1/search/facets")) return true;
   return false;
 }
 

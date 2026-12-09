@@ -6,6 +6,7 @@ import { z } from "zod";
 import { pingDb } from "./db/client.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCatalogRoutes } from "./routes/catalog.js";
+import { registerSearchRoutes } from "./routes/search.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
 
@@ -89,6 +90,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerAuthRoutes(instance, config.databaseUrl);
     registerWorkspaceRoutes(instance, config.databaseUrl);
     registerCatalogRoutes(instance, config.databaseUrl);
+    registerSearchRoutes(instance, config.databaseUrl);
 
     instance.get(
       "/healthz",

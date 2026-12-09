@@ -7,6 +7,11 @@ export const metadata: Metadata = {
 
 const ENTRIES = [
   {
+    date: "2026-12-09",
+    title: "M4 search",
+    body: "Hybrid search over the catalog: PostgreSQL full-text (tsvector) blended with pg_trgm similarity for typo tolerance, OR-token natural-language matching, filters and facet counts, and autocomplete. Measured on a 237-query labeled set: recall@10 0.94, NDCG@10 0.85, p95 latency 8 ms (docs/evidence/m4-search-eval.json). Search quality is re-measured by `pnpm search:eval` in apps/api. The Search tab now reads the real API.",
+  },
+  {
     date: "2026-12-08",
     title: "M2 catalog + package pipeline",
     body: "Package validator/scanner with stable rejection codes and a 31-fixture malicious corpus, Ed25519 signing over canonical JSON, idempotent admin-CLI imports (content-hash keyed), version lifecycle state machine with immutable published versions, and the public catalog API (agents, pinned versions, publishers, categories). Reference packages import and publish through the CLI.",

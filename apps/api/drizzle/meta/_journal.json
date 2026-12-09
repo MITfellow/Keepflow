@@ -22,6 +22,20 @@
       "when": 1796736908486,
       "tag": "0002_content_hash_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796736908487,
+      "tag": "0003_search_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796736908488,
+      "tag": "0004_search_fts_widen",
+      "breakpoints": true
     }
   ]
 }

@@ -35,6 +35,9 @@ const ROWS: Row[] = [
   { method: "GET", path: "/v1/agents/{slug}/versions/{version}", auth: "—", desc: "Agent detail pinned to one published version." },
   { method: "GET", path: "/v1/publishers/{slug}", auth: "—", desc: "Publisher profile with computed published-agent count." },
   { method: "GET", path: "/v1/categories", auth: "—", desc: "Categories across published agents with counts." },
+  { method: "GET", path: "/v1/search", auth: "—", desc: "Hybrid search (full-text + trigram typo tolerance) over published agents and publishers. Params: q, type, category, pricingModel, minRating, verified, autonomy, modelTier, maxCostMinor, maxTaskSeconds, sort, cursor, limit. Teams/tools sections are empty until their milestones." },
+  { method: "GET", path: "/v1/search/autocomplete", auth: "—", desc: "Prefix/typo-tolerant suggestions: agents, publishers, use-case categories." },
+  { method: "GET", path: "/v1/search/facets", auth: "—", desc: "Facet counts (categories, pricing models, tiers, autonomy, verified) over the matched set." },
 ];
 
 export default function ApiPage() {
@@ -50,8 +53,9 @@ export default function ApiPage() {
 
       <div className="status-note">
         <strong>Implemented today:</strong> health/readiness/meta, auth,
-        session, me, workspaces, members, invites, and the public catalog
-        (agents, pinned versions, publishers, categories).{" "}
+        session, me, workspaces, members, invites, the public catalog
+        (agents, pinned versions, publishers, categories), and hybrid
+        search (FTS + trigram) with autocomplete and facets.{" "}
         <strong>Planned:</strong> installs, runs + approvals + streaming,
         billing, reviews, teams. Planned endpoints are not listed here until
         they exist.

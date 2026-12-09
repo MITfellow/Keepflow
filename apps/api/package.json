@@ -11,6 +11,7 @@
     "db:ping": "tsx src/db/ping.ts",
     "db:seed": "tsx src/db/seed.ts",
     "admin": "tsx src/cli/admin.ts",
+    "search:eval": "tsx src/search/evaluate.ts",
     "openapi:generate": "tsx src/openapi/generate.ts",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",

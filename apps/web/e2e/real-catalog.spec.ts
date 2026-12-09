@@ -42,4 +42,11 @@ test.describe("real catalog (M3)", () => {
     await page.goto("/charts");
     await expect(page.getByText("Harbor Calendar").first()).toBeVisible({ timeout: 20_000 });
   });
+
+  test("search tab ranks real catalog results (M4)", async ({ page }) => {
+    await page.goto("/search?q=calendar");
+    await expect(page.getByText("Harbor Calendar").first()).toBeVisible({ timeout: 20_000 });
+    await page.goto("/search?q=harber%20calender");
+    await expect(page.getByText("Harbor Calendar").first()).toBeVisible({ timeout: 20_000 });
+  });
 });

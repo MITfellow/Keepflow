@@ -27,6 +27,12 @@ describe("isRealPath", () => {
     expect(isRealPath("/v1/installations", REAL)).toBe(false);
   });
 
+  it("routes M4 search reads to the real API", () => {
+    expect(isRealPath("/v1/search?q=inbox", REAL)).toBe(true);
+    expect(isRealPath("/v1/search/autocomplete?q=har", REAL)).toBe(true);
+    expect(isRealPath("/v1/search/facets?q=x", REAL)).toBe(true);
+  });
+
   it("is fully mock when no real base is configured", () => {
     expect(isRealPath("/v1/agents", "")).toBe(false);
     expect(isRealPath("/v1/agents/harbor-calendar", "")).toBe(false);
