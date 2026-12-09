@@ -1,2 +1,0 @@
-ALTER TABLE "agent_versions" ADD COLUMN "content_hash" text DEFAULT '' NOT NULL;--> statement-breakpoint
-ALTER TABLE "agent_versions" ADD CONSTRAINT "agent_versions_agent_version_unique" UNIQUE("agent_id","version");
