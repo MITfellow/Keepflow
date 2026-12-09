@@ -1,6 +1,6 @@
 # 03 — Data model
 
-PostgreSQL is the system of record. All money in integer minor units (ISO 4217 minor units), all timestamps `timestamptz` UTC. Tenancy: **workspace** is the tenant boundary; every tenant-scoped table carries `workspace_id` and is protected by row-level security (R-010). Schema implemented with Drizzle + SQL migrations; RLS in SQL, not application code only.
+PostgreSQL is the system of record. All money in integer minor units (ISO 4217 minor units), all timestamps `timestamptz` UTC. Tenancy: **workspace** is the tenant boundary; every tenant-scoped table carries `workspace_id` and is protected by server-side authorization checks today; row-level security policies do NOT yet exist in migrations — planned (portal migration 0017 adds workspace+org policies). Schema implemented with Drizzle + SQL migrations.
 
 ## 1. Entity diagrams
 

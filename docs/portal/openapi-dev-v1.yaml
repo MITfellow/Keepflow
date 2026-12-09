@@ -1,0 +1,1167 @@
+openapi: 3.1.0
+info:
+  title: AgentStore Developer Portal API
+  version: "1.0.0-dev"
+  description: |
+    Publisher-facing `/dev/v1` API. Mirrors the consumer `/v1` envelope,
+    idempotency, cursor-pagination, and contract rules (see docs/04-api.md)
+    with the deltas in docs/portal/04-dev-api.md. Shapes are planned here and
+    will be generated from Zod schemas in packages/contracts at implementation.
+    Identity (organization + role) is always resolved server-side; cross-tenant
+    ids return 404. Extensions deferred per milestone are listed in
+    04-dev-api.md section 7.
+servers:
+  - url: http://127.0.0.1:8080
+    description: local development (loopback only)
+tags:
+  - { name: organizations, description: Orgs, members, invitations, tokens, signing keys, SSO (M-P1) }
+  - { name: listings, description: Listings, drafts (autosave), assets, uploads }
+  - { name: releases, description: Releases, checks, review, rollouts, SSE events }
+  - { name: money, description: Pricing, earnings, statements, payouts (read) }
+  - { name: analytics, description: Rollup analytics (k>=10 suppression) }
+  - { name: engagement, description: Reviews/responses, support, incidents, advisories, webhooks }
+  - { name: audit, description: Org-scoped audit event list }
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: agentstore_session
+      description: Session cookie (httpOnly, Secure, SameSite=Strict for portal/review sessions); mutations also require CSRF token header X-CSRF-Token.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: |
+        Scoped publisher API token (hash-stored server-side). Closed scope enum:
+        agents:read, agents:write, releases:submit, analytics:read, finance:read,
+        support:write, webhooks:manage, audit:read, runs:execute.
+        Token expiry defaults to 90 days, maximum 365 days.
+  parameters:
+    OrgId:
+      name: orgId
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    ListingId:
+      name: listingId
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    ReleaseId:
+      name: releaseId
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque keyset cursor from a previous page's nextCursor.
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Sort:
+      name: sort
+      in: query
+      description: Allow-listed sort key (endpoint-specific); unknown values return 422.
+      schema: { type: string }
+    Fields:
+      name: fields
+      in: query
+      description: Comma-separated sparse field projection; unknown fields return 422.
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated UUID; replay within 24h returns the original response.
+      schema: { type: string, format: uuid }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Optimistic-concurrency version from a prior ETag.
+      schema: { type: string }
+  responses:
+    Problem:
+      description: Problem response
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: Not found (also cross-tenant; no existence leak)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: Conflict (ETag, idempotency, or state)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Validation:
+      description: Validation failed
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Uuid: { type: string, format: uuid }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, example: "https://docs.agentstore.dev/problems/validation_failed" }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: Stable machine code (closed enum in packages/contracts). }
+        detail: { type: string }
+        docs_url: { type: string }
+        instance: { type: string }
+        request_id: { type: string }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [path, issue]
+            properties:
+              path: { type: string }
+              issue: { type: string }
+              message: { type: string }
+    PageMeta:
+      type: object
+      required: [items, hasMore]
+      properties:
+        nextCursor: { type: ["string", "null"] }
+        hasMore: { type: boolean }
+    Organization:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string }
+        slug: { type: string }
+        countryRegion: { type: string }
+        status: { type: string, enum: [active, suspended, closed] }
+        verificationState: { type: string, enum: [unverified, pending, verified, revoked] }
+        createdAt: { type: string, format: date-time }
+    Member:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        userId: { $ref: "#/components/schemas/Uuid" }
+        role: { type: string, enum: [owner, admin, billing, publisher, viewer] }
+        joinedAt: { type: string, format: date-time }
+    Invitation:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        email: { type: string, format: email }
+        role: { type: string, enum: [owner, admin, billing, publisher, viewer] }
+        expiresAt: { type: string, format: date-time }
+        acceptedAt: { type: ["string", "null"], format: date-time }
+    Listing:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        kind: { type: string, enum: [agent, tool, team] }
+        namespace: { type: string }
+        state: { type: string, enum: [draft, in_review, published, suspended, archived] }
+        version: { type: integer, description: Optimistic-concurrency version (ETag). }
+    Draft:
+      type: object
+      properties:
+        version: { type: integer }
+        payload: { type: object, description: Manifest-shaped; validated by packages/contracts on every save. }
+        updatedAt: { type: string, format: date-time }
+    Release:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        semver: { type: string }
+        state: { type: string, enum: [draft, submitted, validating, scanning, evaluating, in_review, approved, changes_requested, rejected, scheduled, rolling_out, live, withdrawn, superseded, rolled_back, suspended, revoked, removed], description: "Closed 18-value release state enum. signing is a ReleaseCheck kind, not a release state." }
+        contentHash: { type: string }
+        submittedAt: { type: ["string", "null"], format: date-time }
+    ReleaseCheck:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        kind: { type: string, enum: [manifest, semver, scan, permissions, signing, eval, compatibility, policy] }
+        status: { type: string, enum: [pending, running, passed, failed, skipped, error] }
+        summary: { type: string }
+    PricingPlan:
+      type: object
+      description: Derived from the live release snapshot (sourceReleaseId); there is no standalone create endpoint — pricing changes ship as a new release.
+      required: [sourceReleaseId]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        sourceReleaseId: { $ref: "#/components/schemas/Uuid", description: Release whose immutable snapshot this plan derives from. }
+        model: { type: string, enum: [free, per_run, subscription, usage] }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        state: { type: string, enum: [draft, active, retired] }
+    Earning:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        kind: { type: string, enum: [sale, usage, subscription_share, refund_reversal, adjustment] }
+        occurredAt: { type: string, format: date-time }
+    Statement:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        netPayableMinor: { type: integer }
+        currency: { type: string }
+        state: { type: string, enum: [draft, issued, paid, void] }
+        issuedAt: { type: ["string", "null"], format: date-time }
+    Payout:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        state: { type: string, enum: [requested, processing, paid, failed, returned, cancelled] }
+    AnalyticsCell:
+      type: object
+      required: [metric, grain, bucketStart, suppressed]
+      properties:
+        metric: { type: string, enum: [success_rate, installs_completed, active_workspaces, runs_completed, runs_failed, uninstalls, approval_denied, revenue_gross, refunds, rating_avg], description: Closed metric-id enum (07-metrics dictionary core set). }
+        grain: { type: string, enum: [day, week, month] }
+        bucketStart: { type: string, format: date-time }
+        suppressed: { type: boolean, description: "True when the underlying distinct-workspace count is < 10 (k-anonymity, 07 section 10.1); valueMinor/valueCount/sampleSize are omitted (null) so a suppressed cell cannot be differenced." }
+        valueMinor: { type: ["integer", "null"], description: Omitted (null) when suppressed is true. }
+        valueCount: { type: ["integer", "null"], description: Omitted (null) when suppressed is true. }
+        sampleSize: { type: ["integer", "null"], description: "Sample size n for this cell; null/omitted when suppressed is true. Always present when suppressed is false." }
+    WebhookEndpoint:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        url: { type: string }
+        events: { type: array, items: { type: string } }
+        state: { type: string, enum: [active, disabled] }
+    ApiToken:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string }
+        scopes: { type: array, items: { type: string, enum: [agents:read, agents:write, releases:submit, analytics:read, finance:read, support:write, webhooks:manage, audit:read, runs:execute] }, description: Closed token-scope enum; unknown scopes are rejected 422 at creation. }
+        expiresAt: { type: string, format: date-time, description: "Expiry instant. Default 90 days from creation when the client omits expiresAt; maximum 365 days — later values are rejected 422." }
+        lastUsedAt: { type: ["string", "null"], format: date-time }
+    SigningKey:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        keyId: { type: string }
+        state: { type: string, enum: [pending_trust, trusted, revoked] }
+        fingerprint: { type: string }
+    AuditEvent:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        actor: { type: string }
+        action: { type: string }
+        target: { type: string }
+        result: { type: string }
+        at: { type: string, format: date-time }
+    TestRun:
+      type: object
+      description: Developer-test run against a release (source=developer_test; never counted in production metrics, 07 section 3.2). Requires the runs:execute token scope or a publisher session.
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        releaseId: { $ref: "#/components/schemas/Uuid" }
+        state: { type: string, enum: [queued, running, passed, failed, error] }
+        summary: { type: string }
+        createdAt: { type: string, format: date-time }
+    EvalRun:
+      type: object
+      description: Eval suite run summary for a release (07 section 8.15); always shown with sample size and date.
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        releaseId: { $ref: "#/components/schemas/Uuid" }
+        suite: { type: string }
+        status: { type: string, enum: [queued, running, passed, failed, error] }
+        score: { type: ["number", "null"] }
+        sampleSize: { type: ["integer", "null"] }
+        evaluatedAt: { type: ["string", "null"], format: date-time }
+    Tool:
+      type: object
+      description: Private tool registered to an organization (not a public listing until promoted through the listings/releases flow).
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string }
+        visibility: { type: string, enum: [private, org] }
+        createdAt: { type: string, format: date-time }
+    ExportJob:
+      type: object
+      description: Analytics CSV export job (07 section 10.3 query whitelist; same suppression and window rules as the analytics query).
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        metric: { type: string, enum: [success_rate, installs_completed, active_workspaces, runs_completed, runs_failed, uninstalls, approval_denied, revenue_gross, refunds, rating_avg] }
+        window: { type: string, enum: ["24h", 7d, 30d, 90d] }
+        format: { type: string, enum: [csv] }
+        state: { type: string, enum: [queued, ready, failed] }
+        expiresAt: { type: ["string", "null"], format: date-time }
+paths:
+  /dev/v1/organizations:
+    post:
+      tags: [organizations]
+      summary: Create organization (becomes owner member)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, countryRegion]
+              properties:
+                name: { type: string }
+                countryRegion: { type: string, minLength: 2, maxLength: 2 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [organizations]
+      summary: Get organization (member only; cross-tenant 404)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [organizations]
+      summary: Update organization (owner/admin; If-Match required)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/IfMatch" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }
+        "412": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/members:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [organizations]
+      summary: List members (cursor paginated)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Fields" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Member" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/invitations:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [organizations]
+      summary: List invitations
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Invitation" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [organizations]
+      summary: Invite member (owner/admin; token returned once, hash stored)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { type: string, enum: [admin, billing, publisher, viewer] }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Invitation" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/domains:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    post:
+      tags: [organizations]
+      summary: Start domain verification (DNS TXT challenge, 72h TTL)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              properties: { domain: { type: string } }
+      responses:
+        "201": { description: Challenge issued, content: { application/json: { schema: { type: object, properties: { domain: { type: string }, txtRecord: { type: string }, expiresAt: { type: string, format: date-time } } } } } }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/domains/{domain}/verify:
+    parameters:
+      - { $ref: "#/components/parameters/OrgId" }
+      - { name: domain, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [organizations]
+      summary: Confirm domain verification
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: Verified, content: { application/json: { schema: { type: object, properties: { domain: { type: string }, state: { type: string, enum: [verified, failed] } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agreements:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [organizations]
+      summary: List agreements and acceptance state
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object, properties: { kind: { type: string }, version: { type: string }, accepted: { type: boolean } } } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [organizations]
+      summary: Accept current agreement version (owner/admin)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agreementId]
+              properties: { agreementId: { $ref: "#/components/schemas/Uuid" } }
+      responses:
+        "201": { description: Accepted }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [listings]
+      summary: List listings (cursor, sort allow-list)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Sort" }, { $ref: "#/components/parameters/Fields" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Listing" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [listings]
+      summary: Create listing (namespace domain must be verified — invariant I1)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, namespace, localMachineName]
+              properties:
+                kind: { type: string, enum: [agent, tool, team] }
+                namespace: { type: string }
+                localMachineName: { type: string }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Listing" } } } }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
+    get:
+      tags: [listings]
+      summary: Get listing
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Listing" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [listings]
+      summary: Update listing (If-Match required)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/IfMatch" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Listing" } } } }
+        "412": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/draft:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
+    get:
+      tags: [listings]
+      summary: Get draft (autosave working copy)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [listings]
+      summary: Autosave draft (If-Match required; validated manifest-shaped body)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/IfMatch" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: Manifest-shaped payload validated by packages/contracts. }
+      responses:
+        "200": { description: Saved (new ETag returned), content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
+        "412": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/assets:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
+    post:
+      tags: [listings]
+      summary: Register an asset upload (see uploads protocol for bytes)
+      description: |
+        Per-kind size caps (docs/portal/03-data-model.md section listing_assets,
+        enforced server-side at initiation; bytes are type-sniffed and scanned
+        before use): icon, screenshot, banner and video assets each subject to
+        the 03 listing_assets size limits for their kind. Oversized or
+        disguised-executable uploads are rejected 413/422.
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, contentType, sha256, sizeBytes]
+              properties:
+                kind: { type: string, enum: [icon, screenshot, video, banner] }
+                contentType: { type: string }
+                sha256: { type: string }
+                sizeBytes: { type: integer }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/uploads:
+    post:
+      tags: [listings]
+      summary: Initiate resumable multipart upload (transport up to 512 MiB)
+      description: |
+        Server validates size/content-type, returns presigned part URLs.
+        Client uploads parts directly to object storage, then completes.
+        Workers type-sniff, scan (isolated), and re-check size/SHA-256.
+        Per-kind size caps enforced at initiation (oversize = 413):
+        package <= 50 MiB compressed (the resumable upload transport itself
+        accepts up to 512 MiB), assets per 03-data-model.md listing_assets
+        caps for their kind, fixtures <= 10 MiB.
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, sizeBytes, sha256, contentType]
+              properties:
+                kind: { type: string, enum: [package, asset, fixture] }
+                listingId: { type: ["string", "null"] }
+                sizeBytes: { type: integer, maximum: 536870912, description: "Resumable-upload transport ceiling 512 MiB; per-kind caps are tighter: package <= 50 MiB compressed, assets per 03 listing_assets caps, fixtures <= 10 MiB." }
+                sha256: { type: string }
+                contentType: { type: string }
+      responses:
+        "201": { description: Session created, content: { application/json: { schema: { type: object, properties: { uploadId: { type: string }, partSize: { type: integer }, parts: { type: array, items: { type: object, properties: { partNumber: { type: integer }, url: { type: string }, expiresAt: { type: string, format: date-time } } } } } } } } }
+        "413": { description: Too large, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/uploads/{uploadId}:
+    parameters:
+      - { name: uploadId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [listings]
+      summary: Get upload session (resume bitmap)
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/uploads/{uploadId}:complete:
+    parameters:
+      - { name: uploadId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [listings]
+      summary: Complete upload (assemble, verify SHA-256, enqueue scan)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { parts: { type: array, items: { type: object, properties: { partNumber: { type: integer }, etag: { type: string } } } } } }
+      responses:
+        "200": { description: Accepted for scanning }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/uploads/{uploadId}:parts:
+    parameters:
+      - { $ref: "#/components/parameters/OrgId" }
+      - { $ref: "#/components/parameters/ListingId" }
+      - { $ref: "#/components/parameters/ReleaseId" }
+      - { name: uploadId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [releases]
+      summary: Refresh presigned part URLs for a resumable upload (04-dev-api section 3)
+      description: |
+        Re-issues signed part URLs (15-min expiry) for missing parts of an
+        existing upload session scoped to this release. Same operation as
+        the top-level uploads resume in 04 section 3, nested under the
+        owning org/listing/release for cross-tenant 404 isolation.
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { partNumbers: { type: array, items: { type: integer } } } }
+      responses:
+        "200": { description: Refreshed parts, content: { application/json: { schema: { type: object, properties: { uploadId: { type: string }, partSize: { type: integer }, parts: { type: array, items: { type: object, properties: { partNumber: { type: integer }, url: { type: string }, expiresAt: { type: string, format: date-time } } } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
+    get:
+      tags: [releases]
+      summary: List releases
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Sort" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Release" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [releases]
+      summary: Create draft release (semver must be strictly greater — invariant I2)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [semver, manifest, changelog]
+              properties:
+                semver: { type: string }
+                manifest: { type: object }
+                changelog: { type: string }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Release" } } } }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    get:
+      tags: [releases]
+      summary: Get release (org/listing resolved from membership; cross-tenant 404)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Release" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/checks:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    get:
+      tags: [releases]
+      summary: List release checks (latest attempt per kind)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ReleaseCheck" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/submit:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    post:
+      tags: [releases]
+      summary: Submit for review (requires all required checks passed)
+      x-required-scopes: [releases:submit]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: Submitted }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/events:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    get:
+      tags: [releases]
+      summary: Release event stream (SSE; Last-Event-ID resume)
+      description: |
+        Content type text/event-stream. Event ids monotonic per release.
+        Heartbeat comment every 15s. Events: check, state, review, rollout, error.
+        Cross-tenant release id returns 404, never an empty stream.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/rollout:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    post:
+      tags: [releases]
+      summary: Start/stage rollout after approval (one live plan per release)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [strategy]
+              properties:
+                strategy: { type: string, enum: [immediate, staged_percent, workspace_allowlist] }
+      responses:
+        "201": { description: Rollout planned }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/rollout:pause:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    post:
+      tags: [releases]
+      summary: Pause rollout
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: Paused }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/rollout:resume:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    post:
+      tags: [releases]
+      summary: Resume rollout
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: Resumed }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/rollout:rollback:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    post:
+      tags: [releases]
+      summary: Roll back (re-approves prior release as a new higher-semver release)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: Rollback initiated }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/pricing-plans:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List pricing plans
+      description: |
+        Plans are derived from the live release snapshot (PricingPlan.sourceReleaseId);
+        there is no standalone pricing-plan create endpoint — a price change
+        ships as a new release. Price-change notice: per-run price increases
+        require at least 7 days' notice; subscription price changes take
+        effect for subscribers at their next renewal.
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/PricingPlan" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/pricing-plans/{planId}:
+    parameters:
+      - { $ref: "#/components/parameters/OrgId" }
+      - { name: planId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid" } }
+    get:
+      tags: [money]
+      summary: Get pricing plan (derived from the live release snapshot)
+      description: "No standalone create: plans derive from the live release snapshot (sourceReleaseId). Per-run increases require at least 7 days' notice; subscribers see subscription changes at their next renewal."
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PricingPlan" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/earnings:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List earnings (read-only; computed from ledger)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Sort" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Earning" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/statements:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List statements (immutable once issued)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Statement" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/payouts:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List payouts (read-only in this revision; request POST in M-P3)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Payout" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/analytics:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [analytics]
+      summary: Query analytics rollups (cells with sampleSize < 10 suppressed)
+      description: |
+        Closed metric-id whitelist from 07-metrics sections 5-8 (core set).
+        Window is whitelisted (07 section 4): use window, or optionally
+        override with from/to, which must fall inside retained data and are
+        clamped/rejected per the window whitelist — arbitrary ranges are a
+        differencing hole (07 section 10.4). Cells below the k>=10 threshold
+        return suppressed=true with valueMinor/valueCount/sampleSize omitted.
+      x-required-scopes: [analytics:read]
+      parameters:
+        - { name: metric, in: query, required: true, schema: { type: string, enum: [success_rate, installs_completed, active_workspaces, runs_completed, runs_failed, uninstalls, approval_denied, revenue_gross, refunds, rating_avg] } }
+        - { name: window, in: query, description: "Whitelisted look-back window; default 30d. from/to, when supplied, override the window start/end and must lie within retained data.", schema: { type: string, enum: ["24h", 7d, 30d, 90d], default: 30d } }
+        - { name: grain, in: query, schema: { type: string, enum: [day, week, month], default: day } }
+        - { name: from, in: query, description: Optional override of the window start (date-time); see window., schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: Optional override of the window end (date-time); see window., schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { metric: { type: string, enum: [success_rate, installs_completed, active_workspaces, runs_completed, runs_failed, uninstalls, approval_denied, revenue_gross, refunds, rating_avg] }, definitionVersion: { type: string, description: "Version of the metric definition that produced these cells (07 section 9.3)." }, window: { type: string, enum: ["24h", 7d, 30d, 90d] }, dataAsOf: { type: string, format: date-time, description: "occurredAt watermark of the newest applied event; UI must render Data as of from this, never wall-clock now." }, computedAt: { type: string, format: date-time }, items: { type: array, items: { $ref: "#/components/schemas/AnalyticsCell" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/reviews:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
+    get:
+      tags: [engagement]
+      summary: List consumer reviews for a listing (with publisher responses)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/reviews/{reviewId}/response:
+    parameters:
+      - { $ref: "#/components/parameters/OrgId" }
+      - { $ref: "#/components/parameters/ListingId" }
+      - { name: reviewId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid" } }
+    post:
+      tags: [engagement]
+      summary: Post publisher response (one live response per review)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties: { body: { type: string, maxLength: 2000 } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/support-threads:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [engagement]
+      summary: List support threads
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [engagement]
+      summary: Open support thread
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject]
+              properties:
+                subject: { type: string }
+                listingId: { type: ["string", "null"] }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/support-threads/{threadId}/messages:
+    parameters:
+      - { $ref: "#/components/parameters/OrgId" }
+      - { name: threadId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid" } }
+    get:
+      tags: [engagement]
+      summary: List thread messages (internal notes excluded for publishers)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [engagement]
+      summary: Post message
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties: { body: { type: string, maxLength: 10000 } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/incidents:
+    get:
+      tags: [engagement]
+      summary: List incidents (public summaries only)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/advisories:
+    get:
+      tags: [engagement]
+      summary: List advisories (security/policy notices)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/webhooks:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [engagement]
+      summary: List webhook endpoints
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/WebhookEndpoint" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [engagement]
+      summary: Create webhook endpoint (secret shown once)
+      x-required-scopes: [webhooks:manage]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url: { type: string, format: uri }
+                events: { type: array, items: { type: string } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/webhooks/{webhookId}:
+    parameters:
+      - { $ref: "#/components/parameters/OrgId" }
+      - { name: webhookId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid" } }
+    patch:
+      tags: [engagement]
+      summary: Update webhook endpoint (If-Match required)
+      x-required-scopes: [webhooks:manage]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/IfMatch" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [engagement]
+      summary: Disable/delete webhook endpoint
+      x-required-scopes: [webhooks:manage]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/webhooks/{webhookId}:test:
+    parameters:
+      - { $ref: "#/components/parameters/OrgId" }
+      - { name: webhookId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid" } }
+    post:
+      tags: [engagement]
+      summary: Send test delivery (data.test=true envelope)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: Queued }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/tokens:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [organizations]
+      summary: List API tokens (metadata only; hashes never returned)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ApiToken" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [organizations]
+      summary: Create scoped API token (owner only; plaintext shown once)
+      description: "Owner session only — no API-token scope may mint tokens (x-required-scopes is empty). Granted scopes must be a subset of the caller's permissions. Expiry defaults to 90 days when expiresAt is omitted; maximum 365 days."
+      x-required-scopes: []
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, scopes]
+              properties:
+                name: { type: string }
+                scopes: { type: array, items: { type: string, enum: [agents:read, agents:write, releases:submit, analytics:read, finance:read, support:write, webhooks:manage, audit:read, runs:execute] }, description: Closed token-scope enum; unknown scopes rejected 422. }
+                expiresAt: { type: string, format: date-time, description: "Optional. Default 90 days from creation; maximum 365 days — later values rejected 422." }
+      responses:
+        "201": { description: Created (token plaintext in this response only) }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/tokens/{tokenId}:
+    parameters:
+      - { $ref: "#/components/parameters/OrgId" }
+      - { name: tokenId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid" } }
+    delete:
+      tags: [organizations]
+      summary: Revoke API token (immediate)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "204": { description: Revoked }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/signing-keys:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [organizations]
+      summary: List signing keys (public keys only)
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/SigningKey" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [organizations]
+      summary: Register signing key (pending_trust until operator trusts)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [keyId, publicKey]
+              properties:
+                keyId: { type: string }
+                publicKey: { type: string }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/tests:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    get:
+      tags: [releases]
+      summary: List developer-test runs for a release
+      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the tests milestone lands. Developer tests run with source=developer_test and never enter production metrics (07 section 3.2)."
+      x-required-scopes: [runs:execute]
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/TestRun" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [releases]
+      summary: Create and run a developer test against a release
+      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the tests milestone lands."
+      x-required-scopes: [runs:execute]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { suite: { type: string }, fixtureIds: { type: array, items: { $ref: "#/components/schemas/Uuid" } } } }
+      responses:
+        "201": { description: Test run queued, content: { application/json: { schema: { $ref: "#/components/schemas/TestRun" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/evals:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+    get:
+      tags: [releases]
+      summary: List eval runs (summary) for a release
+      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the evals milestone lands. Each summary carries sample size and evaluation date (07 section 8.15)."
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/EvalRun" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [releases]
+      summary: Queue an eval run for a release
+      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the evals milestone lands."
+      x-required-scopes: [runs:execute]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { suite: { type: string } } }
+      responses:
+        "201": { description: Eval run queued, content: { application/json: { schema: { $ref: "#/components/schemas/EvalRun" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/tools:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [listings]
+      summary: List private tools for the organization
+      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the tools milestone lands."
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Tool" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [listings]
+      summary: Register a private tool
+      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the tools milestone lands. Private tools are org-scoped only; public promotion goes through listings/releases."
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                visibility: { type: string, enum: [private, org], default: private }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Tool" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/analytics/exports:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [analytics]
+      summary: List analytics CSV export jobs
+      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the exports milestone lands. Exports obey the same metric/window whitelist and k>=10 suppression as the analytics query (07 sections 4, 10.3)."
+      x-required-scopes: [analytics:read]
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ExportJob" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [analytics]
+      summary: Create an analytics CSV export job
+      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the exports milestone lands."
+      x-required-scopes: [analytics:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [metric, window]
+              properties:
+                metric: { type: string, enum: [success_rate, installs_completed, active_workspaces, runs_completed, runs_failed, uninstalls, approval_denied, revenue_gross, refunds, rating_avg] }
+                window: { type: string, enum: ["24h", 7d, 30d, 90d], default: 30d }
+                grain: { type: string, enum: [day, week, month], default: day }
+      responses:
+        "201": { description: Export queued, content: { application/json: { schema: { $ref: "#/components/schemas/ExportJob" } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/internal/review-decisions:
+    description: |
+      INTERNAL ONLY — describe only, no publisher operations defined here.
+      Review decisions are written by the reviewer console under reviewer
+      authentication (separate hardware-key-backed reviewer identity), never
+      by publisher cookie/token auth on /dev/v1. Publisher clients must not
+      call this path; publishers observe outcomes only via the release
+      state, release checks/events streams, and review notifications.
+  /dev/v1/organizations/{orgId}/audit-events:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [audit]
+      summary: List org audit events (redacted summaries; hash-chained)
+      x-required-scopes: [audit:read]
+      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Sort" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
