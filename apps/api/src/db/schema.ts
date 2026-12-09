@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -8,9 +9,11 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   vector,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 /**
  * Core schema (M0 subset of docs/03-data-model.md).
@@ -63,6 +66,14 @@ export const workspaces = pgTable("workspaces", {
   ownerId: uuid("owner_id")
     .notNull()
     .references(() => users.id),
+  /**
+   * ADR-0010 consumer linkage only (nullable, no backfill in 0017):
+   * links a consumer workspace to an organization record. It NEVER
+   * grants org-data access and no org check is satisfied by it.
+   */
+  organizationId: uuid("organization_id").references(() => organizations.id, {
+    onDelete: "restrict",
+  }),
   countryRegion: text("country_region").notNull().default("IN"),
   defaultApprovalMode: approvalModeEnum("default_approval_mode")
     .notNull()
@@ -508,4 +519,218 @@ export const agentFiles = pgTable(
     ...timestamps,
   },
   (table) => [unique("agent_files_version_path_unique").on(table.agentVersionId, table.path)],
+);
+
+/* ------------------------------------------------------------------ */
+/* Developer Portal organizations (D1 core, ADR-0010, migration 0017).
+   Organizations are a publisher tenant layered BESIDE workspaces:
+   workspaces stay the consumer tenant. FKs are restrictive (no
+   cascade deletes). RLS policies are appended in migration 0017
+   (lax when the app.org_id GUC is unset — see that file).           */
+/* ------------------------------------------------------------------ */
+
+export const organizationStatusEnum = pgEnum("organization_status", ["active", "closed"]);
+export const organizationVerificationStateEnum = pgEnum("organization_verification_state", [
+  "unverified",
+  "pending",
+  "verified",
+  "rejected",
+  "revoked",
+  "suspended",
+]);
+export const organizationRoleEnum = pgEnum("organization_role", [
+  "owner",
+  "admin",
+  "developer",
+  "analyst",
+  "support",
+  "billing",
+  "readonly",
+]);
+export const organizationDomainStatusEnum = pgEnum("organization_domain_status", [
+  "pending",
+  "verified",
+  "failed",
+]);
+export const agreementKindEnum = pgEnum("agreement_kind", [
+  "publisher_agreement",
+  "monetization_addendum",
+  "data_processing_addendum",
+]);
+export const agreementStatusEnum = pgEnum("agreement_status", ["draft", "published"]);
+
+export const organizations = pgTable("organizations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  /** Optional public profile blurb (portal /join + settings); null until set. */
+  description: text("description"),
+  countryRegion: text("country_region").notNull().default("IN"),
+  type: text("type").notNull().default("company"),
+  status: organizationStatusEnum("status").notNull().default("active"),
+  verificationState: organizationVerificationStateEnum("verification_state")
+    .notNull()
+    .default("unverified"),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id, { onDelete: "restrict" }),
+  /** Optimistic-concurrency version surfaced as ETag on /dev/v1. */
+  version: integer("version").notNull().default(1),
+  ...timestamps,
+});
+
+export const organizationMembers = pgTable(
+  "organization_members",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    role: organizationRoleEnum("role").notNull(),
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    unique("organization_members_org_user_unique").on(table.organizationId, table.userId),
+    index("organization_members_user_idx").on(table.userId),
+  ],
+);
+
+export const organizationInvitations = pgTable(
+  "organization_invitations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    email: text("email").notNull(),
+    role: organizationRoleEnum("role").notNull(),
+    /** SHA-256 hex of the bearer token; the token itself is shown once. */
+    tokenHash: text("token_hash").notNull().unique(),
+    invitedBy: uuid("invited_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("organization_invitations_org_expires_idx").on(table.organizationId, table.expiresAt),
+    // One live invitation per (org, email); resend revokes the prior row.
+    uniqueIndex("organization_invitations_live_org_email_unique")
+      .on(table.organizationId, table.email)
+      .where(sql`${table.revokedAt} IS NULL AND ${table.acceptedAt} IS NULL`),
+  ],
+);
+
+export const organizationDomains = pgTable(
+  "organization_domains",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    domain: text("domain").notNull(),
+    status: organizationDomainStatusEnum("status").notNull().default("pending"),
+    verificationToken: text("verification_token").notNull(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    unique("organization_domains_org_domain_unique").on(table.organizationId, table.domain),
+    index("organization_domains_domain_idx").on(table.domain),
+  ],
+);
+
+/** Platform-global agreement texts (no org column; acceptances are org-scoped). */
+export const agreements = pgTable(
+  "agreements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: agreementKindEnum("kind").notNull(),
+    version: text("version").notNull(),
+    bodyMd: text("body_md").notNull().default(""),
+    status: agreementStatusEnum("status").notNull().default("draft"),
+    effectiveAt: timestamp("effective_at", { withTimezone: true }),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [unique("agreements_kind_version_unique").on(table.kind, table.version)],
+);
+
+export const agreementAcceptances = pgTable(
+  "agreement_acceptances",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    agreementId: uuid("agreement_id")
+      .notNull()
+      .references(() => agreements.id, { onDelete: "restrict" }),
+    typedName: text("typed_name").notNull(),
+    ipHash: text("ip_hash"),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    unique("agreement_acceptances_org_agreement_unique").on(
+      table.organizationId,
+      table.agreementId,
+    ),
+  ],
+);
+
+/**
+ * TOTP enrollment (D1): one row per user. `secret_encrypted` holds a
+ * gateway-vault envelope (AES-256-GCM), never plaintext base32;
+ * `recovery_hashes` holds SHA-256 hex digests of single-use recovery
+ * codes. Written by the DB-backed TwoFactorStore (auth/totpStore.ts).
+ */
+export const userTotp = pgTable("user_totp", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "restrict" }),
+  secretEncrypted: text("secret_encrypted"),
+  recoveryHashes: text("recovery_hashes").array().notNull().default(sql`'{}'::text[]`),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  /** Last accepted TOTP time-step; replayed steps are rejected. */
+  lastUsedStep: integer("last_used_step"),
+  ...timestamps,
+});
+
+/**
+ * Scoped API tokens (D1 server-side mint/revoke; full CLI surface D7).
+ * Only the SHA-256 hash is stored; plaintext is shown once at mint.
+ * `scopes` values are the closed ADR-0008 set, validated in service.
+ */
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("api_tokens_org_idx").on(table.organizationId),
+    index("api_tokens_hash_idx").on(table.tokenHash),
+  ],
 );

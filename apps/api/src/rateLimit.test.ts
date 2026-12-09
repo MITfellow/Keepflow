@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { buildApp, configFromEnv } from "./index.js";
 import { closeDb, getDb } from "./db/client.js";
 import { rateLimitHits } from "./db/schema.js";
@@ -41,6 +41,37 @@ describe("auth rate limiting", () => {
       await app.close();
     }
   });
+
+  it("two-factor token entry has its own 10/min bucket (D1)", async () => {
+    const app = buildApp(configFromEnv({}));
+    try {
+      // No database configured: the route itself 404s, but the limiter
+      // (onRequest) must still throttle repeated token guesses, and
+      // independently of the auth bucket.
+      for (let i = 0; i < 11; i += 1) {
+        const res = await app.inject({
+          method: "POST",
+          url: "/dev/v1/me/two-factor/verify",
+          payload: { token: "000000" },
+        });
+        if (i === 10) {
+          expect(res.statusCode).toBe(429);
+          expect(res.json()).toMatchObject({ error: { code: "rate_limited" } });
+        } else {
+          expect(res.statusCode).not.toBe(429);
+        }
+      }
+      // Auth bucket untouched by the 2FA attempts above.
+      const auth = await app.inject({
+        method: "POST",
+        url: "/v1/auth/login",
+        payload: { email: "x@example.invalid", password: "whatever123" },
+      });
+      expect(auth.statusCode).not.toBe(429);
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 /** Shared-store proof (M13): a second process instance inherits the limit. */
@@ -50,7 +81,11 @@ const describeDb = dbUrl ? describe : describe.skip;
 describeDb("auth rate limiting (shared DB store)", () => {
   afterAll(async () => {
     const db = getDb(dbUrl);
-    if (db) await db.delete(rateLimitHits).where(eq(rateLimitHits.ip, "127.0.0.1"));
+    if (db) {
+      await db
+        .delete(rateLimitHits)
+        .where(inArray(rateLimitHits.ip, ["127.0.0.1", "auth:127.0.0.1", "2fa:127.0.0.1"]));
+    }
     await closeDb();
   });
 

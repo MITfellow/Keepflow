@@ -3,7 +3,6 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { Fingerprint } from "phosphor-react";
 import { AppLogo } from "@/components/ui/AppLogo";
 import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/FormFields";
@@ -11,9 +10,13 @@ import { api, ApiError } from "@/lib/api/client";
 import { useToast } from "@/components/ui/Feedback";
 
 /**
- * Sign-in (brief §9.19): centered 400px column, wordmark, passkey
- * primary when supported, email + password, inline specific errors.
+ * Sign-in (brief §9.19): centered 400px column, wordmark,
+ * email + password, inline specific errors.
  * Only configured factors are offered; no third-party logos.
+ * Passkeys are NOT offered yet: real WebAuthn ceremonies land with
+ * the reviewer-grade surfaces (portal roadmap D6/D11). The previous
+ * button simulated a passkey login with a password — removed as a
+ * recorded defect (D1).
  */
 export default function SignInPage() {
   const router = useRouter();
@@ -23,9 +26,6 @@ export default function SignInPage() {
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [passkeyBusy, setPasskeyBusy] = React.useState(false);
-  const passkeySupported =
-    typeof window !== "undefined" && "PublicKeyCredential" in window;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,21 +50,6 @@ export default function SignInPage() {
     }
   };
 
-  const passkey = async () => {
-    setPasskeyBusy(true);
-    try {
-      // Mock mode: the platform authenticator exchange is simulated by
-      // the API layer. Real WebAuthn ceremonies land with the backend.
-      await api.login({ email: email || "asha@example.com", password: "passkey" });
-      toast("Welcome back.");
-      router.push("/");
-    } catch {
-      setError("Passkey sign-in did not complete. Use your password instead.");
-    } finally {
-      setPasskeyBusy(false);
-    }
-  };
-
   return (
     <div className="auth-col mx-auto flex w-full flex-col items-center px-4 pt-16 pb-16">
       <AppLogo size={56} />
@@ -72,19 +57,6 @@ export default function SignInPage() {
       <p className="type-subhead mt-1 text-ink-2">{ta("signInSub")}</p>
 
       <form onSubmit={submit} className="mt-8 flex w-full flex-col gap-4" noValidate>
-        {passkeySupported ? (
-          <Button
-            type="button"
-            variant="primary"
-            size="large"
-            className="w-full"
-            loading={passkeyBusy}
-            onClick={() => void passkey()}
-          >
-            <Fingerprint size={18} aria-hidden /> {ta("continueWithPasskey")}
-          </Button>
-        ) : null}
-
         <TextField
           label={ta("email")}
           type="email"
@@ -102,7 +74,7 @@ export default function SignInPage() {
           error={error ?? undefined}
         />
 
-        <Button type="submit" variant={passkeySupported ? "tonal" : "primary"} size="large" className="w-full" loading={busy}>
+        <Button type="submit" variant="primary" size="large" className="w-full" loading={busy}>
           {ta("continue")}
         </Button>
       </form>

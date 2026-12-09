@@ -7,6 +7,9 @@ import type { NextConfig } from "next";
  */
 const config: NextConfig = {
   reactStrictMode: true,
+  // @agentstore/ui is source-first (packages/ui/src/*.tsx); Next must
+  // transpile it like app code. See packages/ui/package.json exports.
+  transpilePackages: ["@agentstore/ui"],
 };
 
 export default config;

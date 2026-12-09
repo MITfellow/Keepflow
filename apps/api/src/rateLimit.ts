@@ -4,13 +4,26 @@ import { getDb } from "./db/client.js";
 import { rateLimitHits } from "./db/schema.js";
 
 /**
- * Auth rate limiting (M13): per-IP sliding 60s window over credential
- * endpoints (signup/login), 10 attempts max → 429 + Retry-After.
+ * Credential rate limiting (M13, extended D1): per-IP sliding 60s
+ * window, 10 attempts max → 429 + Retry-After. Two independent
+ * buckets: `auth:` for /v1/auth/* credential endpoints and `2fa:` for
+ * token-guessing surfaces (/dev/v1/me/two-factor/* token entry and
+ * /dev/v1/invitations/accept bearer-token redemption), so guessing
+ * one factor cannot lock out the other and vice versa.
  * Store: PostgreSQL when DATABASE_URL is configured (shared across
- * processes), in-memory otherwise (single-process dev/tests).
+ * processes; the bucket prefix is stored in the ip column), in-memory
+ * otherwise (single-process dev/tests).
  */
 const WINDOW_MS = 60_000;
 const MAX_ATTEMPTS = 10;
+
+function bucketFor(url: string): "auth" | "2fa" | null {
+  if (url.startsWith("/v1/auth/")) return "auth";
+  if (url.startsWith("/dev/v1/me/two-factor/") || url === "/dev/v1/invitations/accept") {
+    return "2fa";
+  }
+  return null;
+}
 
 export function registerRateLimit(
   app: FastifyInstance,
@@ -27,10 +40,11 @@ export function registerRateLimit(
 
   app.addHook("onRequest", async (req, reply) => {
     const url = req.url.split("?")[0] ?? "";
-    if (!url.startsWith("/v1/auth/")) return;
+    const bucket = bucketFor(url);
+    if (!bucket) return;
 
     const now = Date.now();
-    const ip = req.ip || "unknown";
+    const ip = `${bucket}:${req.ip || "unknown"}`;
     let attempts: number;
     let oldest: number;
     let blocked = false;
@@ -83,7 +97,10 @@ export function registerRateLimit(
         .send({
           error: {
             code: "rate_limited",
-            message: "Too many sign-in attempts. Wait a minute and try again.",
+            message:
+              bucket === "2fa"
+                ? "Too many verification attempts. Wait a minute and try again."
+                : "Too many sign-in attempts. Wait a minute and try again.",
           },
         });
       return;

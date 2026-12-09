@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+// @agentstore/ui styles (D1): tokens first, then component CSS, then the
+// portal shell CSS which layers layout classes on the same token values.
+import "@agentstore/ui/tokens.css";
+import "@agentstore/ui/ui.css";
 import "./globals.css";
 
 export const metadata: Metadata = {

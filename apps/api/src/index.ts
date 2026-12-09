@@ -17,6 +17,12 @@ import { registerReviewRoutes } from "./routes/reviews.js";
 import { registerTeamRoutes } from "./routes/teams.js";
 import { registerWorkspaceExtraRoutes } from "./routes/workspaceExtras.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
+import { registerDevOrgRoutes } from "./routes/devOrgs.js";
+import { registerDevTokenRoutes } from "./routes/devTokens.js";
+import { registerDevOidcRoutes } from "./routes/devOidc.js";
+import { oidcConfigFromEnv, type OidcConfig } from "./auth/oidc.js";
+import { registerTwoFactorRoutes } from "./routes/twoFactor.js";
+import { createDbTwoFactorStore } from "./auth/totpStore.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
 
 /**
@@ -55,6 +61,8 @@ export interface ApiConfig {
   smtpConfigured: boolean;
   corsOrigins: string[];
   rateLimitStore?: "db" | "memory";
+  /** SSO/OIDC config (D1b); undefined = SSO not configured (honest 503). */
+  sso?: OidcConfig;
 }
 
 /** Env-driven config, validated at the boundary (no hidden globals). */
@@ -77,6 +85,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
     paymentsConfigured: pick("PAYMENT_PROVIDER_KEY"),
     smtpConfigured: pick("SMTP_URL"),
     corsOrigins: parsed.length > 0 ? parsed : defaults,
+    sso: oidcConfigFromEnv(env),
   };
 }
 
@@ -163,6 +172,21 @@ export function buildApp(config: ApiConfig): FastifyInstance {
       model: config.modelName,
     });
     registerWorkspaceExtraRoutes(instance, config.databaseUrl);
+    registerDevOrgRoutes(instance, config.databaseUrl);
+    registerDevTokenRoutes(instance, config.databaseUrl);
+    // SSO/OIDC (D1b): registered unconditionally so an unconfigured
+    // deployment answers honest 503 not_configured (never a fake login).
+    registerDevOidcRoutes(instance, { config: config.sso, databaseUrl: config.databaseUrl });
+    // Two-factor (D1): DB-backed store over user_totp (migration 0018);
+    // secrets are vault-encrypted by the route layer defaults. Without
+    // a database the subsystem is not configured, so its endpoints are
+    // simply absent (404) rather than failing per-request.
+    if (config.databaseUrl) {
+      registerTwoFactorRoutes(instance, {
+        store: createDbTwoFactorStore(config.databaseUrl),
+        databaseUrl: config.databaseUrl,
+      });
+    }
 
     instance.get(
       "/healthz",

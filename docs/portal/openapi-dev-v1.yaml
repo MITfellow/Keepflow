@@ -143,23 +143,28 @@ components:
         id: { $ref: "#/components/schemas/Uuid" }
         name: { type: string }
         slug: { type: string }
+        description: { type: ["string", "null"], description: "Optional public profile blurb (≤500 chars); null until set." }
+        type: { type: string }
+        country: { type: string, description: "Alias of countryRegion (backend returns both)." }
         countryRegion: { type: string }
-        status: { type: string, enum: [active, suspended, closed] }
-        verificationState: { type: string, enum: [unverified, pending, verified, revoked] }
+        status: { type: string, enum: [active, closed] }
+        verificationState: { type: string, enum: [unverified, pending, verified, rejected, revoked, suspended] }
+        version: { type: integer, description: Optimistic-concurrency version (ETag). }
         createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     Member:
       type: object
       properties:
         id: { $ref: "#/components/schemas/Uuid" }
         userId: { $ref: "#/components/schemas/Uuid" }
-        role: { type: string, enum: [owner, admin, billing, publisher, viewer] }
+        role: { type: string, enum: [owner, admin, developer, analyst, support, billing, readonly], description: "Canonical 7-role set (ADR-0008)." }
         joinedAt: { type: string, format: date-time }
     Invitation:
       type: object
       properties:
         id: { $ref: "#/components/schemas/Uuid" }
         email: { type: string, format: email }
-        role: { type: string, enum: [owner, admin, billing, publisher, viewer] }
+        role: { type: string, enum: [admin, developer, analyst, support, billing, readonly], description: "Invitable roles (ADR-0008 7-role set minus owner; invitations never grant ownership)." }
         expiresAt: { type: string, format: date-time }
         acceptedAt: { type: ["string", "null"], format: date-time }
     Listing:
@@ -376,7 +381,7 @@ paths:
               required: [email, role]
               properties:
                 email: { type: string, format: email }
-                role: { type: string, enum: [admin, billing, publisher, viewer] }
+                role: { type: string, enum: [admin, developer, analyst, support, billing, readonly], description: "Invitable roles (ADR-0008 7-role set minus owner; ownership changes are a separate owner-only operation)." }
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Invitation" } } } }
         default: { $ref: "#/components/responses/Problem" }
@@ -395,7 +400,7 @@ paths:
               required: [domain]
               properties: { domain: { type: string } }
       responses:
-        "201": { description: Challenge issued, content: { application/json: { schema: { type: object, properties: { domain: { type: string }, txtRecord: { type: string }, expiresAt: { type: string, format: date-time } } } } } }
+        "201": { description: Challenge issued (token + publish instructions returned once), content: { application/json: { schema: { type: object, properties: { id: { $ref: "#/components/schemas/Uuid" }, domain: { type: string }, status: { type: string, enum: [pending, verified, failed] }, verificationToken: { type: string }, txtRecordName: { type: string, description: "DNS TXT record name to publish, e.g. _agentstore-verify.example.com." }, txtRecordValue: { type: string }, httpsFilePath: { type: string, description: "Alternative: serve the token at this HTTPS path." }, httpsFileUrl: { type: string }, verifiedAt: { type: ["string", "null"], format: date-time }, createdAt: { type: string, format: date-time } } } } } }
         "422": { $ref: "#/components/responses/Validation" }
         default: { $ref: "#/components/responses/Problem" }
   /dev/v1/organizations/{orgId}/domains/{domain}/verify:
@@ -404,10 +409,11 @@ paths:
       - { name: domain, in: path, required: true, schema: { type: string } }
     post:
       tags: [organizations]
-      summary: Confirm domain verification
+      summary: Confirm domain verification (DNS TXT first, HTTPS file second)
+      description: "Owner/admin. Success marks the domain verified (idempotent). Failure keeps it pending and returns a plain-language failureReason to show the publisher; retry after fixing DNS. Challenge tokens rotate after 30 days unused (re-adding the domain issues a fresh token)."
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       responses:
-        "200": { description: Verified, content: { application/json: { schema: { type: object, properties: { domain: { type: string }, state: { type: string, enum: [verified, failed] } } } } } }
+        "200": { description: Check result, content: { application/json: { schema: { type: object, properties: { id: { $ref: "#/components/schemas/Uuid" }, domain: { type: string }, status: { type: string }, state: { type: string, enum: [verified, pending] }, failureReason: { type: ["string", "null"], description: "Plain-language next step when state=pending." }, verifiedAt: { type: ["string", "null"], format: date-time }, createdAt: { type: string, format: date-time } } } } } }
         default: { $ref: "#/components/responses/Problem" }
   /dev/v1/organizations/{orgId}/agreements:
     parameters: [ { $ref: "#/components/parameters/OrgId" } ]
@@ -427,10 +433,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [agreementId]
-              properties: { agreementId: { $ref: "#/components/schemas/Uuid" } }
+              required: [agreementId, typedName]
+              properties: { agreementId: { $ref: "#/components/schemas/Uuid" }, typedName: { type: string, maxLength: 120, description: "Full name typed by the accepting owner/admin; recorded with timestamp + IP hash. Re-accepting is idempotent." } }
       responses:
-        "201": { description: Accepted }
+        "201": { description: Accepted, content: { application/json: { schema: { type: object, properties: { agreementId: { $ref: "#/components/schemas/Uuid" }, kind: { type: string }, version: { type: string }, acceptedAt: { type: string, format: date-time }, alreadyAccepted: { type: boolean } } } } } }
         default: { $ref: "#/components/responses/Problem" }
   /dev/v1/organizations/{orgId}/listings:
     parameters: [ { $ref: "#/components/parameters/OrgId" } ]
