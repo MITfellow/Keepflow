@@ -31,3 +31,35 @@ Source requirements: `docs/01-requirements.md` (R-001…R-214). This file is upd
 | R-173–R-188 | Workspace/privacy/notifications | 0 |
 | R-189–R-200 | Design/a11y/i18n | 0 |
 | R-201–R-214 | Testing/evidence/ops | 0 |
+
+## SDK rows (S-001…S-150, added at SDK Checkpoint 1, 2026-12-09)
+
+Source requirements: `docs/sdk/01-requirements.md`. Rollup rows per group
+(same precedent as the R rollup above); per-ID rows expand in the commit
+that closes each milestone's range. All `planned` at M0 — no SDK code exists
+yet; claiming otherwise would violate the evidence rule.
+
+| Req | Implementation | Test | Evidence | Status |
+|---|---|---|---|---|
+| S-001…S-008 (A. ARP core) | — (M1 `packages/arp-spec`) | — (07 conformance) | — | planned |
+| S-009…S-015 (B. Streaming) | — (M1/M2) | — | — | planned |
+| S-016…S-023 (C. Durable execution) | — (M3) | — | — | planned |
+| S-024…S-030 (D. Steps/sagas) | — (M3) | — | — | planned |
+| S-031…S-038 (E. Time/waits/HITL) | — (M3/M4) | — | — | planned |
+| S-039…S-045 (F. Concurrency) | — (M3) | — | — | planned |
+| S-046…S-052 (G. continueAsNew) | — (M3) | — | — | planned |
+| S-053…S-060 (H. Memory/artifacts) | — (M4) | — | — | planned |
+| S-061…S-067 (I. Budgets) | — (M3/M4) | — | — | planned |
+| S-068…S-074 (J. Multi-agent) | — (M5) | — | — | planned |
+| S-075…S-081 (K. Triggers) | — (M3/M5) | — | — | planned |
+| S-082…S-088 (L. Agent UI) | — (M4) | — | — | planned |
+| S-089…S-096 (M. Security) | — (M5) | — | — | planned |
+| S-097…S-103 (N. Tool server) | — (M5) | — | — | planned |
+| S-104…S-111 (O. SDK surface) | — (M2) | — | — | planned |
+| S-112…S-118 (P. Testing/eval) | — (M2/M3) | — | — | planned |
+| S-119…S-125 (Q. Emulator/CLI) | — (M6/M7) | — | — | planned |
+| S-126…S-131 (R. Studio IR) | — (M6) | — | — | planned |
+| S-132…S-137 (S. Compat/gates) | — (M2 per-release; M7 freeze) | — | — | planned |
+| S-138…S-143 (T. Observability) | — (M2–M4) | — | — | planned |
+| S-144…S-149 (U. Patterns) | — (M6) | — | — | planned |
+| S-150 (U. Flagship gate) | — (M8) | — | — | planned |

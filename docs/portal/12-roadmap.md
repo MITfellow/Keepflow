@@ -258,8 +258,11 @@ here (see sequencing fix).
   no-op 200; same version/different hash → 409; validation failure writes
   nothing except an audit row recording the attempt. Portal and CLI never
   hold catalog DB credentials.
-- Signing + keys: server-custodied Ed25519 keys behind a `SigningService`
-  interface (keys from env/secret store only); canonical-JSON format from
+- Signing + keys: publisher-held Ed25519 keys or managed-KMS signing behind
+  a `SigningService` interface (portal 05 §signature + ADR-0008 win;
+  **erratum 2026-12-09:** earlier "server-custodied" wording superseded —
+  the platform never custodies publisher private keys from env/server
+  config); canonical-JSON format from
   M2 is preserved so D7 trusted publishing can swap the trust root without
   changing signature format. Reuse, don't rewrite:
   `catalog/{validate,canonical,signing,lifecycle,service}.ts`. Validator

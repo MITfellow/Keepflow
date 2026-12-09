@@ -353,7 +353,7 @@ Gate per stage: existing Playwright visual baselines in `apps/web` must pass **u
 | Package | Contents | Published as |
 |---|---|---|
 | `packages/cli` | `agentstore` CLI (validate, pack, submit, status, preview link, test). Thin client over `/dev/v1`. | npm package `@agentstore/cli` (bin `agentstore`), versioned independently, built from the workspace. |
-| `packages/sdk-ts` | Typed `/dev/v1` + `/v1` client, generated types from `packages/contracts`. | `@agentstore/sdk` (npm). |
+| `packages/sdk-ts` | Typed `/dev/v1` + `/v1` client, generated types from `packages/contracts`. | `@agentstore/sdk` (npm). **Superseded directory (ADR-0012, 2026-12-09):** portal clients live at `packages/portal-client-ts` / `packages/portal-client-py`; `packages/sdk-ts|sdk-py` are the agent-authoring SDKs (`@agentstore/agent`). Published client names unchanged. |
 | `packages/sdk-py` | Python client mirroring the same operations (pack/validate/submit/status). | PyPI `agentstore-sdk`. |
 
 All three live in the monorepo, consume `packages/contracts` (TS directly; Python via the generated JSON Schema → codegen or a checked-in mirror with a contract test). The existing admin CLI (`apps/api/src/cli/admin.ts`) remains the operator tool and is refactored to call `/dev/v1` (§5); it is **not** merged into `packages/cli` (different trust level: operator vs publisher).
