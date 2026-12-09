@@ -6,8 +6,9 @@ import {
 } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
 import { contentHashOf } from "../catalog/canonical.js";
+import { TOOL_SEEDS } from "../gateway/registry.js";
 import { closeDb, getDb, type Db } from "./client.js";
-import { agents, agentVersions, publishers } from "./schema.js";
+import { agents, agentVersions, publishers, tools } from "./schema.js";
 
 /**
  * Seed pipeline (M0 → M2): reproducible first-party reference catalog.
@@ -283,6 +284,17 @@ export async function runSeed(db: Db): Promise<SeedResult> {
     inputSummary: { publishers: PUBLISHER_SEEDS.length, agents: AGENT_SEEDS.length },
     result: "ok",
   });
+
+  // First-party tool registry (M6): idempotent upsert by slug.
+  for (const t of TOOL_SEEDS) {
+    await db
+      .insert(tools)
+      .values({ slug: t.slug, name: t.name, type: t.type, tagline: t.tagline, description: t.description, scopes: t.scopes })
+      .onConflictDoUpdate({
+        target: tools.slug,
+        set: { name: t.name, type: t.type, tagline: t.tagline, description: t.description, scopes: t.scopes },
+      });
+  }
 
   return { publishers: PUBLISHER_SEEDS.length, agents: AGENT_SEEDS.length, versions: versionCount };
 }

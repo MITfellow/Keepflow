@@ -8,6 +8,7 @@ import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerKernelRoutes } from "./routes/kernel.js";
+import { registerGatewayRoutes } from "./routes/gateway.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
 
@@ -93,6 +94,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerCatalogRoutes(instance, config.databaseUrl);
     registerSearchRoutes(instance, config.databaseUrl);
     registerKernelRoutes(instance, config.databaseUrl);
+    registerGatewayRoutes(instance, config.databaseUrl);
 
     instance.get(
       "/healthz",

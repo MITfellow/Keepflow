@@ -260,3 +260,31 @@ export const grants = pgTable("grants", {
   frozenSnapshot: jsonb("frozen_snapshot"),
   ...timestamps,
 });
+
+/** First-party tool registry (M6): generic names, seeded idempotently. */
+export const tools = pgTable("tools", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  type: text("type").notNull(), // integration | skill | connector | browser | runtime | knowledge
+  tagline: text("tagline").notNull(),
+  description: text("description").notNull(),
+  scopes: jsonb("scopes").notNull().default([]),
+  ...timestamps,
+});
+
+/** Workspace tool connections (M6): credentials exist only as vault ciphertext. */
+export const toolConnections = pgTable("tool_connections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id),
+  toolId: uuid("tool_id")
+    .notNull()
+    .references(() => tools.id),
+  provider: text("provider").notNull().default("stand-in"),
+  state: text("state").notNull().default("connected"), // connected | revoked | expired
+  scopes: jsonb("scopes").notNull().default([]),
+  vaultCiphertext: text("vault_ciphertext").notNull().default(""),
+  ...timestamps,
+});

@@ -46,6 +46,12 @@ const ROWS: Row[] = [
   { method: "POST", path: "/v1/workspaces/{id}/runs/{runId}/approvals", auth: "Member", desc: "Create an approval request (30-min default expiry)." },
   { method: "GET", path: "/v1/workspaces/{id}/approvals", auth: "Member", desc: "List approvals; pending past expiry lazily become expired (default deny)." },
   { method: "POST", path: "/v1/approvals/{id}/decide", auth: "Member", desc: "Approve/edit/deny. Idempotent for the same decision; 409 on conflict or expiry." },
+  { method: "GET", path: "/v1/tools", auth: "—", desc: "First-party tool registry (12 tools). ?type= filters. connectionState is null on public reads." },
+  { method: "GET", path: "/v1/tools/{slug}", auth: "—", desc: "One registered tool with its scopes." },
+  { method: "POST", path: "/v1/workspaces/{id}/tools/{toolSlug}/connect", auth: "Member", desc: "Connect a tool (stand-in provider): credential vault-encrypted (AES-256-GCM envelope), never returned. Audited." },
+  { method: "GET", path: "/v1/workspaces/{id}/tools", auth: "Member", desc: "Registry with this workspace's connection states." },
+  { method: "DELETE", path: "/v1/workspaces/{id}/tools/{toolSlug}/connect", auth: "Member", desc: "Revoke: ciphertext wiped, state revoked. 204." },
+  { method: "POST", path: "/v1/workspaces/{id}/tools/{toolSlug}/execute", auth: "Member", desc: "Policy-checked execution. allow→executed (stand-in, secret-redacted result), needs_approval→approval created, deny→outcome deny. URL params pass the SSRF egress guard (403 ssrf_blocked)." },
 ];
 
 export default function ApiPage() {

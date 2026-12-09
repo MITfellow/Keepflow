@@ -43,6 +43,13 @@
       "when": 1796789724207,
       "tag": "0005_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796790546974,
+      "tag": "0006_tools_gateway",
+      "breakpoints": true
     }
   ]
 }
