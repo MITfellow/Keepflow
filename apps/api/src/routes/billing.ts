@@ -5,7 +5,7 @@ import { getDb } from "../db/client.js";
 import { workspaceMembers, workspaces } from "../db/schema.js";
 import { requireAuth, requireMember } from "../auth.js";
 import { planById } from "../billing/plans.js";
-import { getPaymentProvider } from "../billing/provider.js";
+import { getPaymentProvider, isWebhookSecretConfigured } from "../billing/provider.js";
 import { BillingError } from "../billing/ledger.js";
 import {
   addPaymentMethod,
@@ -110,10 +110,10 @@ export function registerBillingRoutes(app: FastifyInstance, databaseUrl: string 
         err(reply, 404, "not_found", "Workspace not found.");
         return null;
       }
-      return { db, workspaceId: explicit, actor: req.authUser.email };
+      return { db, workspaceId: explicit, actor: req.authUser.email, role };
     }
     const rows = await db
-      .select({ workspace: workspaces })
+      .select({ workspace: workspaces, role: workspaceMembers.role })
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
       .where(eq(workspaceMembers.userId, req.authUser.id))
@@ -124,7 +124,19 @@ export function registerBillingRoutes(app: FastifyInstance, databaseUrl: string 
       err(reply, 404, "not_found", "No workspace found.");
       return null;
     }
-    return { db, workspaceId: ws.id, actor: req.authUser.email };
+    return { db, workspaceId: ws.id, actor: req.authUser.email, role: rows[0]?.role ?? "member" };
+  };
+
+  /** Money-moving mutations are owner/admin only (reads stay member). */
+  const requireBillingAdmin = (
+    reply: import("fastify").FastifyReply,
+    role: string,
+  ): boolean => {
+    if (role !== "owner" && role !== "admin") {
+      err(reply, 404, "not_found", "Workspace not found.");
+      return false;
+    }
+    return true;
   };
 
   const billingError = (reply: import("fastify").FastifyReply, e: unknown) => {
@@ -191,6 +203,7 @@ export function registerBillingRoutes(app: FastifyInstance, databaseUrl: string 
     async (req, reply) => {
       const ctx = await resolveWorkspace(req, reply);
       if (!ctx) return;
+      if (!requireBillingAdmin(reply, ctx.role)) return;
       const parsed = TopupSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "amountMinor is required.");
       try {
@@ -250,6 +263,7 @@ export function registerBillingRoutes(app: FastifyInstance, databaseUrl: string 
     async (req, reply) => {
       const ctx = await resolveWorkspace(req, reply);
       if (!ctx) return;
+      if (!requireBillingAdmin(reply, ctx.role)) return;
       const parsed = SubscribeSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "planId is required.");
       try {
@@ -287,6 +301,7 @@ export function registerBillingRoutes(app: FastifyInstance, databaseUrl: string 
       const ctx = await resolveWorkspace(req, reply);
       if (!ctx) return;
       const { id } = req.params as { id: string };
+      if (!requireBillingAdmin(reply, ctx.role)) return;
       const ok = await cancelSubscription(ctx.db, { workspaceId: ctx.workspaceId, subscriptionId: id, actor: ctx.actor });
       if (!ok) return err(reply, 404, "not_found", "Subscription not found.");
       return reply.send({ cancelled: true });
@@ -333,6 +348,7 @@ export function registerBillingRoutes(app: FastifyInstance, databaseUrl: string 
     async (req, reply) => {
       const ctx = await resolveWorkspace(req, reply);
       if (!ctx) return;
+      if (!requireBillingAdmin(reply, ctx.role)) return;
       const parsed = PaymentMethodSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "provider, brand, and last4 (4 digits) are required. Never send full card numbers.");
       try {
@@ -366,6 +382,7 @@ export function registerBillingRoutes(app: FastifyInstance, databaseUrl: string 
     async (req, reply) => {
       const ctx = await resolveWorkspace(req, reply);
       if (!ctx) return;
+      if (!requireBillingAdmin(reply, ctx.role)) return;
       const parsed = RedeemSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "code is required.");
       try {
@@ -424,6 +441,12 @@ export function registerBillingRoutes(app: FastifyInstance, databaseUrl: string 
       const db = getDb(databaseUrl);
       if (!db) return err(reply, 503, "not_configured", "Database is not configured.");
       const { provider } = req.params as { provider: string };
+      if (provider !== "test-mode") {
+        return err(reply, 404, "not_found", "Unknown webhook provider.");
+      }
+      if (!isWebhookSecretConfigured()) {
+        return err(reply, 503, "not_configured", "Webhook secret is not configured.");
+      }
       const rawBody = (req as unknown as { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
       const signature = String(req.headers["x-webhook-signature"] ?? "");
       const payment = getPaymentProvider();

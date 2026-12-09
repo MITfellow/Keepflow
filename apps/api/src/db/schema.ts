@@ -9,6 +9,7 @@ import {
   timestamp,
   unique,
   uuid,
+  vector,
 } from "drizzle-orm/pg-core";
 
 /**
@@ -36,6 +37,7 @@ export const runStatusEnum = pgEnum("run_status", [
   "expired",
 ]);
 export const subscriptionStateEnum = pgEnum("subscription_state", [
+  "pending",
   "active",
   "cancelled",
   "expired",
@@ -112,6 +114,8 @@ export const agentVersions = pgTable(
     state: text("state").notNull().default("draft"),
     /** SHA-256 over canonical manifest JSON (import idempotency key, R-023). */
     contentHash: text("content_hash").notNull().default(""),
+    /** Local hashing embedding for semantic search (M13, pgvector). */
+    embedding: vector("embedding", { dimensions: 384 }),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     ...timestamps,
   },
@@ -213,6 +217,8 @@ export const approvals = pgTable("approvals", {
   risk: text("risk").notNull().default("medium"),
   state: text("state").notNull().default("pending"),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  /** Creator actor email (self-approval guard, M13 review). */
+  createdByActor: text("created_by_actor").notNull().default(""),
   ...timestamps,
 });
 
@@ -480,3 +486,26 @@ export const notifications = pgTable("notifications", {
   readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Shared rate-limit hits (M13): DB-backed so limits hold across processes. */
+export const rateLimitHits = pgTable("rate_limit_hits", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ip: text("ip").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Package files for code agents (M13): text files extracted from the
+ *  uploaded archive, executed only inside the WSL2 sandbox. */
+export const agentFiles = pgTable(
+  "agent_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentVersionId: uuid("agent_version_id")
+      .notNull()
+      .references(() => agentVersions.id),
+    path: text("path").notNull(),
+    content: text("content").notNull(),
+    ...timestamps,
+  },
+  (table) => [unique("agent_files_version_path_unique").on(table.agentVersionId, table.path)],
+);

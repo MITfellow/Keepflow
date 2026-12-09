@@ -7,6 +7,7 @@ import {
 import { recordAudit } from "../audit.js";
 import { contentHashOf } from "../catalog/canonical.js";
 import { TOOL_SEEDS } from "../gateway/registry.js";
+import { embedText, manifestSearchText } from "../search/embedding.js";
 import { TEAM_SEEDS, importTeam } from "../teams/service.js";
 import { closeDb, getDb, type Db } from "./client.js";
 import { agents, agentVersions, publishers, tools } from "./schema.js";
@@ -352,6 +353,7 @@ export async function runSeed(db: Db): Promise<SeedResult> {
         changelog: "Initial published version.",
         state: "published",
         contentHash: contentHashOf(manifest),
+        embedding: embedText(manifestSearchText(manifest)),
         publishedAt: new Date(PUBLISHED_AT),
       });
     }
@@ -380,6 +382,19 @@ export async function runSeed(db: Db): Promise<SeedResult> {
   // First-party teams (M11): validated DAG definitions, idempotent upsert.
   for (const def of TEAM_SEEDS) {
     await importTeam(db, def, "seed");
+  }
+
+  // Backfill embeddings for versions seeded before pgvector existed.
+  const allVersions = await db.select().from(agentVersions);
+  for (const v of allVersions) {
+    if (v.embedding) continue;
+    const m = v.manifest as Parameters<typeof manifestSearchText>[0];
+    if (m && typeof m.name === "string") {
+      await db
+        .update(agentVersions)
+        .set({ embedding: embedText(manifestSearchText(m)) })
+        .where(eq(agentVersions.id, v.id));
+    }
   }
 
   return { publishers: PUBLISHER_SEEDS.length, agents: AGENT_SEEDS.length, versions: versionCount };

@@ -7,7 +7,7 @@ import type { Db } from "../db/client.js";
 import { toolConnections, tools } from "../db/schema.js";
 import { createApproval, evaluateForWorkspace } from "../kernel/service.js";
 import { runs } from "../db/schema.js";
-import { SsrfError, assertPublicHttpsUrl } from "./egress.js";
+import { assertPublicHttpsUrl } from "./egress.js";
 import { redactSecrets, redactValues } from "./redact.js";
 import { decryptSecret, encryptSecret } from "./vault.js";
 
@@ -169,6 +169,12 @@ export interface ExecuteInput {
   risk?: "low" | "medium" | "high";
   alwaysRequiresApproval?: boolean;
   untrustedText?: string;
+  /** Internal: bind evaluation to one agent's grants (runtime sets this). */
+  agentSlug?: string;
+  /** Internal: caller risk/alwaysRequiresApproval come from a signed
+   *  manifest (runtime executor), not the API client. Client-supplied
+   *  values are otherwise ignored and risk is derived from the scope. */
+  riskTrusted?: boolean;
   /** Internal only (never settable via API): a human already approved
    *  this exact call, so policy evaluation is satisfied. Egress and
    *  connection checks still run. Used by run resume (M7). */
@@ -183,6 +189,38 @@ export type ExecuteResult =
   | { outcome: "needs_approval"; code: string; approvalId: string }
   | { outcome: "deny"; code: string; reasons: string[] };
 
+/** Server-side risk derivation from scope shape (client claims ignored). */
+function deriveRisk(scope: string): "low" | "medium" | "high" {
+  if (scope.endsWith(".send") || scope.endsWith(".run") || scope.endsWith(".act")) return "high";
+  if (scope.endsWith(".read")) return "low";
+  return "medium";
+}
+
+/** Collect URL-shaped strings nested anywhere in params (depth ≤3). */
+export function collectUrlStrings(value: unknown, depth = 0): string[] {
+  if (depth > 3) return [];
+  if (typeof value === "string") {
+    return /^https?:\/\//i.test(value) ? [value] : [];
+  }
+  if (Array.isArray(value)) return value.flatMap((v) => collectUrlStrings(v, depth + 1));
+  if (value !== null && typeof value === "object") {
+    return Object.values(value).flatMap((v) => collectUrlStrings(v, depth + 1));
+  }
+  return [];
+}
+
+function deepRedact(value: unknown, token: string, depth = 0): unknown {
+  if (depth > 4) return value;
+  if (typeof value === "string") return redactValues(value, [token]);
+  if (Array.isArray(value)) return value.map((v) => deepRedact(v, token, depth + 1));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = deepRedact(v, token, depth + 1);
+    return out;
+  }
+  return value;
+}
+
 export async function executeTool(db: Db, input: ExecuteInput): Promise<ExecuteResult> {
   const tool = await findTool(db, input.toolSlug);
   if (!tool) return { outcome: "deny", code: "tool_not_found", reasons: ["Tool is not registered."] };
@@ -196,30 +234,42 @@ export async function executeTool(db: Db, input: ExecuteInput): Promise<ExecuteR
     return { outcome: "deny", code: "tool_not_connected", reasons: ["Tool is not connected in this workspace."] };
   }
 
-  // Egress guard runs before policy/provider work.
-  const urlParam = input.params?.["url"];
-  if (typeof urlParam === "string" && urlParam.length > 0) {
-    try {
-      await assertPublicHttpsUrl(urlParam);
-    } catch (e) {
-      if (e instanceof SsrfError) throw e;
-      throw e;
-    }
+  // Egress guard runs before policy/provider work — every URL-shaped
+  // string anywhere in params, not just a top-level `url` field.
+  for (const candidate of collectUrlStrings(input.params ?? {})) {
+    await assertPublicHttpsUrl(candidate);
   }
 
   const scopes = (tool.scopes as string[]) ?? [];
   const scope = input.scope ?? scopes[0] ?? "tool.use";
+  if (input.scope && scopes.length > 0 && !scopes.includes(scope)) {
+    return {
+      outcome: "deny",
+      code: "scope_not_allowed",
+      reasons: [`Scope ${scope} is not offered by ${tool.slug}. Offered: ${scopes.join(", ")}.`],
+    };
+  }
   const resourcePattern = input.resourcePattern ?? tool.slug;
-  const risk = input.risk ?? (scope.endsWith(".send") || scope === "code.run" ? "high" : "medium");
+  const derivedRisk = deriveRisk(scope);
+  const risk: "low" | "medium" | "high" =
+    input.riskTrusted && input.risk ? input.risk : derivedRisk;
+  const alwaysRequiresApproval = input.riskTrusted
+    ? input.alwaysRequiresApproval
+    : risk === "high";
 
   if (!input.preApproved) {
-    const decision = await evaluateForWorkspace(db, input.workspaceId, {
-      scope,
-      resourcePattern,
-      risk,
-      alwaysRequiresApproval: input.alwaysRequiresApproval,
-      untrustedText: input.untrustedText,
-    });
+    const decision = await evaluateForWorkspace(
+      db,
+      input.workspaceId,
+      {
+        scope,
+        resourcePattern,
+        risk,
+        alwaysRequiresApproval,
+        untrustedText: input.untrustedText,
+      },
+      input.agentSlug,
+    );
     if (!decision) {
       return { outcome: "deny", code: "workspace_not_found", reasons: ["Workspace not found."] };
     }
@@ -270,7 +320,7 @@ export async function executeTool(db: Db, input: ExecuteInput): Promise<ExecuteR
   const fingerprint = createHash("sha256").update(token).digest("hex").slice(0, 8);
   const echo: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input.params ?? {})) {
-    echo[k] = typeof v === "string" ? redactValues(v, [token]) : v;
+    echo[k] = deepRedact(v, token);
   }
   await recordAudit(db, {
     workspaceId: input.workspaceId,

@@ -54,6 +54,7 @@ export interface ApiConfig {
   paymentsConfigured: boolean;
   smtpConfigured: boolean;
   corsOrigins: string[];
+  rateLimitStore?: "db" | "memory";
 }
 
 /** Env-driven config, validated at the boundary (no hidden globals). */
@@ -81,7 +82,23 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
 
 export function buildApp(config: ApiConfig): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: 1_048_576 });
-  registerRateLimit(app);
+  // CSRF defense-in-depth (M13 review): cookie-authenticated mutations
+  // must come from an allowlisted Origin when one is present.
+  // (SameSite=Lax already withholds cookies on cross-site POSTs; this
+  // closes same-site subdomain abuse. Non-browser clients without an
+  // Origin header are unaffected.)
+  app.addHook("onRequest", async (req, reply) => {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return;
+    const cookie = req.headers.cookie ?? "";
+    if (!cookie.includes("as_session=")) return;
+    const origin = req.headers.origin;
+    if (origin && !config.corsOrigins.includes(origin)) {
+      reply.status(403).send({
+        error: { code: "csrf_failed", message: "Cross-origin request rejected." },
+      });
+    }
+  });
+  registerRateLimit(app, config.databaseUrl, config.rateLimitStore ? { store: config.rateLimitStore } : {});
   // Capture raw JSON bodies (webhook HMAC verification needs exact bytes);
   // parsed value handed to handlers is unchanged.
   app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {

@@ -9,6 +9,7 @@ import {
 import { PackageValidationError, validatePackage } from "../catalog/validate.js";
 import {
   ImportError,
+  importArchive,
   importPackage,
   listCatalog,
   transitionVersion,
@@ -87,15 +88,23 @@ async function main(): Promise<void> {
   try {
     if (command === "import") {
       const file = rest[0];
-      if (!file) fail("usage", "import <manifest.json> [--sig <sig.json>] [--allow-unsigned]");
+      if (!file) fail("usage", "import <manifest.json|.zip> [--sig <sig.json>] [--allow-unsigned]");
       const sigPath = flag(rest, "--sig");
       const envelope = sigPath ? (readJson(sigPath as string) as SignatureEnvelope) : undefined;
-      const result = await importPackage(db, readJson(file as string), {
-        envelope,
-        trustedKeys: trustedKeys(),
-        requireSignature: !rest.includes("--allow-unsigned"),
-        actor: "admin-cli",
-      });
+      const isZip = String(file).toLowerCase().endsWith(".zip");
+      const result = isZip
+        ? await importArchive(db, new Uint8Array(readFileSync(file as string)), {
+            envelope,
+            trustedKeys: trustedKeys(),
+            requireSignature: !rest.includes("--allow-unsigned"),
+            actor: "admin-cli",
+          })
+        : await importPackage(db, readJson(file as string), {
+            envelope,
+            trustedKeys: trustedKeys(),
+            requireSignature: !rest.includes("--allow-unsigned"),
+            actor: "admin-cli",
+          });
       console.log(JSON.stringify({ msg: "import complete", ...result }));
     } else if (command === "verify") {
       const file = rest[0];

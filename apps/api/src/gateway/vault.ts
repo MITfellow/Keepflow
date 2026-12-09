@@ -31,7 +31,12 @@ export function isDevKeyInUse(): boolean {
 export function getKek(explicit?: Buffer): Buffer {
   if (explicit) return explicit;
   const raw = process.env.VAULT_MASTER_KEY?.trim();
-  if (!raw) return DEV_KEK;
+  if (!raw) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("VAULT_MASTER_KEY must be set in production (refusing dev fallback).");
+    }
+    return DEV_KEK;
+  }
   const buf = Buffer.from(raw, "base64");
   if (buf.length !== 32) {
     throw new Error("VAULT_MASTER_KEY must be base64-encoded 32 bytes (44 chars).");

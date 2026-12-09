@@ -160,11 +160,14 @@ export async function exportUserData(db: Db, userId: string) {
     ? await db.select().from(workspaces).where(inArray(workspaces.id, wsIds))
     : [];
   const myReviews = await db.select().from(reviews).where(eq(reviews.userId, userId));
-  const ledger = wsIds.length
-    ? await db.select().from(ledgerEntries).where(inArray(ledgerEntries.workspaceId, wsIds))
+  // Ledger/installations are workspace-wide financial data: export only
+  // from workspaces the caller owns (member-only workspaces excluded).
+  const ownedIds = memberships.filter((m) => m.role === "owner").map((m) => m.workspaceId);
+  const ledger = ownedIds.length
+    ? await db.select().from(ledgerEntries).where(inArray(ledgerEntries.workspaceId, ownedIds))
     : [];
-  const userInstallations = wsIds.length
-    ? await db.select().from(installations).where(inArray(installations.workspaceId, wsIds))
+  const userInstallations = ownedIds.length
+    ? await db.select().from(installations).where(inArray(installations.workspaceId, ownedIds))
     : [];
   return {
     exportedAt: new Date().toISOString(),

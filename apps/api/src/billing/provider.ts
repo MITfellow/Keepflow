@@ -31,8 +31,17 @@ export interface PaymentProvider {
 }
 
 function webhookSecret(): string {
-  // Dev fallback is labeled; production sets PAYMENT_WEBHOOK_SECRET.
-  return process.env.PAYMENT_WEBHOOK_SECRET?.trim() || "dev-webhook-secret-change-me";
+  const secret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("PAYMENT_WEBHOOK_SECRET is not configured (required in production).");
+  }
+  // Dev-only fallback (labeled; never used in production).
+  return "dev-webhook-secret-change-me";
+}
+
+export function isWebhookSecretConfigured(): boolean {
+  return Boolean(process.env.PAYMENT_WEBHOOK_SECRET?.trim()) || process.env.NODE_ENV !== "production";
 }
 
 export class TestModeProvider implements PaymentProvider {
@@ -51,7 +60,12 @@ export class TestModeProvider implements PaymentProvider {
   }
 
   verifyWebhook(payload: string, signature: string): boolean {
-    const expected = this.signWebhook(payload);
+    let expected: string;
+    try {
+      expected = this.signWebhook(payload);
+    } catch {
+      return false;
+    }
     const a = Buffer.from(expected);
     const b = Buffer.from(signature);
     return a.length === b.length && timingSafeEqual(a, b);

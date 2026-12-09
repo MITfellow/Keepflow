@@ -64,16 +64,31 @@ export interface Decision {
   matchedGrantId?: string;
 }
 
-/** Scope match: exact, or trailing `.*` / `*` prefix wildcard. */
+/** Scope match: exact, or trailing `.*` / `*` prefix wildcard with a label boundary. */
 export function scopeMatches(grantedScope: string, requestedScope: string): boolean {
   if (grantedScope === requestedScope) return true;
+  // A bare "*" grant covers every scope. The generic trailing-* branch below
+  // has an empty prefix, so it would otherwise deny by default.
+  if (grantedScope === "*") return true;
   if (grantedScope.endsWith(".*")) {
     return requestedScope.startsWith(grantedScope.slice(0, -1));
   }
   if (grantedScope.endsWith("*")) {
-    return requestedScope.startsWith(grantedScope.slice(0, -1));
+    const prefix = grantedScope.slice(0, -1);
+    if (!requestedScope.startsWith(prefix)) return false;
+    // Label boundary: "cal*" must not match "calendar.read".
+    return prefix.endsWith(".") || requestedScope.length === prefix.length || requestedScope[prefix.length] === ".";
   }
   return false;
+}
+
+const RISK_RANK: Record<string, number> = { low: 0, medium: 1, high: 2 };
+
+/** A grant covers a request only if its risk ceiling reaches the request risk. */
+export function grantCoversRisk(grantRisk: string, requestRisk: string): boolean {
+  const g = RISK_RANK[grantRisk] ?? 1;
+  const r = RISK_RANK[requestRisk] ?? 1;
+  return g >= r;
 }
 
 /** Resource match: exact, `*` (all), or trailing-`*` prefix. */
@@ -91,7 +106,8 @@ export function findMatchingGrant(grants: Grant[], req: PolicyRequest): Grant | 
     (g) =>
       g.state === "active" &&
       scopeMatches(g.scope, req.scope) &&
-      resourceMatches(g.resourcePattern, req.resourcePattern),
+      resourceMatches(g.resourcePattern, req.resourcePattern) &&
+      grantCoversRisk(g.risk, req.risk),
   );
 }
 

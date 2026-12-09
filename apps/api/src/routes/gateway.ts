@@ -67,6 +67,7 @@ export function registerGatewayRoutes(app: FastifyInstance, databaseUrl: string 
   const loadMemberWorkspace = async (
     req: import("fastify").FastifyRequest,
     reply: import("fastify").FastifyReply,
+    roles?: Array<"owner" | "admin" | "member">,
   ) => {
     const db = getDb(databaseUrl);
     if (!db || !req.authUser) {
@@ -74,7 +75,7 @@ export function registerGatewayRoutes(app: FastifyInstance, databaseUrl: string 
       return null;
     }
     const workspaceId = (req.params as { id: string }).id;
-    const role = await requireMember(db, workspaceId, req.authUser.id);
+    const role = await requireMember(db, workspaceId, req.authUser.id, roles);
     if (!role) {
       err(reply, 404, "not_found", "Workspace not found.");
       return null;
@@ -143,7 +144,7 @@ export function registerGatewayRoutes(app: FastifyInstance, databaseUrl: string 
       },
     },
     async (req, reply) => {
-      const ctx = await loadMemberWorkspace(req, reply);
+      const ctx = await loadMemberWorkspace(req, reply, ["owner", "admin"]);
       if (!ctx) return;
       const { toolSlug } = req.params as { toolSlug: string };
       const conn = await connectTool(ctx.db, { workspaceId: ctx.workspaceId, toolSlug, actor: ctx.actor });
@@ -186,7 +187,7 @@ export function registerGatewayRoutes(app: FastifyInstance, databaseUrl: string 
       },
     },
     async (req, reply) => {
-      const ctx = await loadMemberWorkspace(req, reply);
+      const ctx = await loadMemberWorkspace(req, reply, ["owner", "admin"]);
       if (!ctx) return;
       const { toolSlug } = req.params as { toolSlug: string };
       const ok = await revokeTool(ctx.db, { workspaceId: ctx.workspaceId, toolSlug, actor: ctx.actor });

@@ -16,7 +16,9 @@ import { errorResponses, jsonSchema } from "../openapi.js";
 const CreateWorkspaceSchema = z.object({ name: z.string().min(1).max(120) });
 const AddMemberSchema = z.object({
   userId: z.string().uuid(),
-  role: z.enum(["owner", "admin", "member"]).default("member"),
+  // Owners are minted only by the workspace creator flow — never via
+  // member invites (admins cannot create peers with full control).
+  role: z.enum(["admin", "member"]).default("member"),
 });
 const InviteSchema = z.object({
   email: z.string().email(),
@@ -242,6 +244,11 @@ export function registerWorkspaceRoutes(app: FastifyInstance, databaseUrl: strin
     const parsed = AddMemberSchema.safeParse(req.body);
     if (!parsed.success) return err(reply, 400, "validation_error", "userId and a valid role are required.");
     const { userId, role } = parsed.data;
+    // Assigning the admin role itself requires an existing owner.
+    if (role === "admin") {
+      const callerRole = await requireMember(ctx.db, ctx.workspaceId, ctx.userId, ["owner"]);
+      if (!callerRole) return err(reply, 404, "not_found", "Workspace not found.");
+    }
     const target = await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, userId));
     if (target.length === 0) return err(reply, 404, "not_found", "User not found.");
     const existing = await ctx.db

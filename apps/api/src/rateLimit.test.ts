@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import { buildApp, configFromEnv } from "./index.js";
+import { closeDb, getDb } from "./db/client.js";
+import { rateLimitHits } from "./db/schema.js";
 
 /** Auth rate limiting (M13): credential endpoints are IP-throttled. */
 describe("auth rate limiting", () => {
@@ -36,6 +39,48 @@ describe("auth rate limiting", () => {
       }
     } finally {
       await app.close();
+    }
+  });
+});
+
+/** Shared-store proof (M13): a second process instance inherits the limit. */
+const dbUrl = process.env.DATABASE_URL;
+const describeDb = dbUrl ? describe : describe.skip;
+
+describeDb("auth rate limiting (shared DB store)", () => {
+  afterAll(async () => {
+    const db = getDb(dbUrl);
+    if (db) await db.delete(rateLimitHits).where(eq(rateLimitHits.ip, "127.0.0.1"));
+    await closeDb();
+  });
+
+  it("limit carries across app instances via PostgreSQL", async () => {
+    const config = { ...configFromEnv({ DATABASE_URL: dbUrl }), rateLimitStore: "db" as const };
+    const app1 = buildApp(config);
+    const app2 = buildApp(config);
+    try {
+      for (let i = 0; i < 6; i += 1) {
+        await app1.inject({
+          method: "POST",
+          url: "/v1/auth/login",
+          payload: { email: "x@example.invalid", password: "whatever123" },
+        });
+      }
+      let last = 0;
+      for (let i = 0; i < 6; i += 1) {
+        const res = await app2.inject({
+          method: "POST",
+          url: "/v1/auth/login",
+          payload: { email: "x@example.invalid", password: "whatever123" },
+        });
+        last = res.statusCode;
+      }
+      // 6 (app1) + 6 (app2) = 12 attempts; attempts 11–12 must be 429
+      // even though app2's own memory never saw the first six.
+      expect(last).toBe(429);
+    } finally {
+      await app1.close();
+      await app2.close();
     }
   });
 });

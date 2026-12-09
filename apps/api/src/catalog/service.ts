@@ -7,8 +7,9 @@ import {
 } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
-import { agents, agentVersions, publishers } from "../db/schema.js";
+import { agents, agentVersions, publishers, agentFiles } from "../db/schema.js";
 import { contentHashOf } from "./canonical.js";
+import { embedText, manifestSearchText } from "../search/embedding.js";
 import { assertEditable, assertTransition } from "./lifecycle.js";
 import { verifyManifest, type SignatureEnvelope } from "./signing.js";
 import { validatePackage } from "./validate.js";
@@ -43,6 +44,47 @@ export interface ImportResult {
   version: string;
   contentHash: string;
   state: string;
+  archiveHash?: string;
+  entrypointPath?: string | null;
+  filesStored?: number;
+}
+
+/** Import a ZIP agent package (spec §1): parse+scan, then the normal
+ *  manifest pipeline; stores text files for code agents. */
+export async function importArchive(
+  db: Db,
+  bytes: Uint8Array,
+  opts: ImportOptions = {},
+): Promise<ImportResult> {
+  const { parseAgentArchive } = await import("./archive.js");
+  const parsed = parseAgentArchive(bytes);
+  const result = await importPackage(db, parsed.manifest, opts);
+
+  let filesStored = 0;
+  // Files are stored ONLY for a fresh import. A re-import whose manifest
+  // is unchanged must never silently replace a published version's code
+  // (files are not covered by the manifest hash/signature).
+  if (parsed.textFiles.size > 0 && result.status === "imported") {
+    const agentRows = await db.select({ id: agents.id }).from(agents).where(eq(agents.slug, result.agentSlug));
+    const agent = agentRows[0];
+    if (agent) {
+      const vRows = await db
+        .select()
+        .from(agentVersions)
+        .where(and(eq(agentVersions.agentId, agent.id), eq(agentVersions.version, result.version)));
+      const versionRow = vRows[0];
+      if (versionRow) {
+        for (const [path, content] of parsed.textFiles) {
+          await db
+            .insert(agentFiles)
+            .values({ agentVersionId: versionRow.id, path, content })
+            .onConflictDoUpdate({ target: [agentFiles.agentVersionId, agentFiles.path], set: { content } });
+          filesStored += 1;
+        }
+      }
+    }
+  }
+  return { ...result, archiveHash: parsed.archiveHash, entrypointPath: parsed.entrypointPath, filesStored };
 }
 
 export async function importPackage(
@@ -58,7 +100,13 @@ export async function importPackage(
     if (!opts.envelope) {
       throw new ImportError("signature_missing", "A signature envelope is required to import this package.");
     }
-    const publicKey = opts.trustedKeys?.[opts.envelope.keyId];
+    // Keys may be scoped per publisher ("<slug>:<keyId>"); when scoped
+    // entries exist for this publisher, unscoped ones are ignored.
+    const scopedPrefix = `${manifest.publisher.slug}:`;
+    const hasScoped = Object.keys(opts.trustedKeys ?? {}).some((k) => k.startsWith(scopedPrefix));
+    const publicKey = hasScoped
+      ? opts.trustedKeys?.[`${scopedPrefix}${opts.envelope.keyId}`]
+      : opts.trustedKeys?.[opts.envelope.keyId];
     if (!publicKey) {
       throw new ImportError("key_untrusted", `Signing key "${opts.envelope.keyId}" is not trusted.`);
     }
@@ -72,11 +120,12 @@ export async function importPackage(
     .values({
       slug: manifest.publisher.slug,
       name: manifest.publisher.name,
-      verified: manifest.publisher.verified,
+      // Self-asserted verified claims are never trusted from a manifest.
+      verified: false,
     })
     .onConflictDoUpdate({
       target: publishers.slug,
-      set: { name: manifest.publisher.name, verified: manifest.publisher.verified },
+      set: { name: manifest.publisher.name },
     })
     .returning({ id: publishers.id });
   if (!publisher) throw new ImportError("server_error", "Publisher upsert returned nothing.");
@@ -86,7 +135,9 @@ export async function importPackage(
     .values({ slug: manifest.slug, publisherId: publisher.id, suspended: false })
     .onConflictDoUpdate({
       target: agents.slug,
-      set: { publisherId: publisher.id, suspended: false },
+      // Never reset suspension on import: a suspended agent stays
+      // suspended until an operator explicitly reinstates it.
+      set: { publisherId: publisher.id },
     })
     .returning({ id: agents.id });
   if (!agent) throw new ImportError("server_error", "Agent upsert returned nothing.");
@@ -120,6 +171,7 @@ export async function importPackage(
     changelog: currentEntry?.changelog ?? "",
     state: "submitted",
     contentHash: hash,
+    embedding: embedText(manifestSearchText(manifest)),
   });
 
   await recordAudit(db, {

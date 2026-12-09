@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
 import { creditHolds, ledgerEntries } from "../db/schema.js";
@@ -78,28 +78,42 @@ export async function postTransaction(
 
   const txId = randomUUID();
   const currency = input.currency ?? "USD";
-  await db.insert(ledgerEntries).values([
-    {
-      workspaceId: input.workspaceId,
-      account: input.to,
-      txId,
-      kind: input.kind,
-      label: input.label,
-      amountMinor: input.amountMinor,
-      currency,
-      idempotencyKey: input.idempotencyKey ?? null,
-    },
-    {
-      workspaceId: input.workspaceId,
-      account: input.from,
-      txId,
-      kind: input.kind,
-      label: input.label,
-      amountMinor: -input.amountMinor,
-      currency,
-      idempotencyKey: input.idempotencyKey ?? null,
-    },
-  ]);
+  try {
+    await db.insert(ledgerEntries).values([
+      {
+        workspaceId: input.workspaceId,
+        account: input.to,
+        txId,
+        kind: input.kind,
+        label: input.label,
+        amountMinor: input.amountMinor,
+        currency,
+        idempotencyKey: input.idempotencyKey ?? null,
+      },
+      {
+        workspaceId: input.workspaceId,
+        account: input.from,
+        txId,
+        kind: input.kind,
+        label: input.label,
+        amountMinor: -input.amountMinor,
+        currency,
+        idempotencyKey: input.idempotencyKey ?? null,
+      },
+    ]);
+  } catch (e) {
+    // Unique-violation race on the idempotency key: the winner posted;
+    // return its tx instead of double-posting.
+    if (input.idempotencyKey && (e as { code?: string }).code === "23505") {
+      const winner = await db
+        .select({ txId: ledgerEntries.txId })
+        .from(ledgerEntries)
+        .where(eq(ledgerEntries.idempotencyKey, input.idempotencyKey))
+        .limit(1);
+      if (winner[0]?.txId) return { txId: winner[0].txId, deduped: true };
+    }
+    throw e;
+  }
 
   if (input.actor) {
     await recordAudit(db, {
@@ -161,24 +175,50 @@ export async function holdCredits(
       .limit(1);
     if (existing[0]) return existing[0];
   }
-  const available = await availableCredits(db, input.workspaceId);
-  if (input.amountMinor > available) {
-    throw new BillingError(
-      "insufficient_credits",
-      `Insufficient credits: need ${input.amountMinor}, available ${available} (minor units). Top up first.`,
+  // Serialize balance-check + insert per workspace (advisory lock) so
+  // parallel holds cannot each pass against the same available balance.
+  const row = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${input.workspaceId}))`);
+    if (input.idempotencyKey) {
+      const raced = await tx
+        .select()
+        .from(creditHolds)
+        .where(eq(creditHolds.idempotencyKey, input.idempotencyKey))
+        .limit(1);
+      if (raced[0]) return raced[0];
+    }
+    const entries = await tx
+      .select()
+      .from(ledgerEntries)
+      .where(eq(ledgerEntries.workspaceId, input.workspaceId));
+    const balance = creditsBalance(
+      entries.map((e) => ({ txId: e.txId, account: e.account, amountMinor: e.amountMinor })),
     );
-  }
-  const [row] = await db
-    .insert(creditHolds)
-    .values({
-      workspaceId: input.workspaceId,
-      runId: input.runId ?? null,
-      amountMinor: input.amountMinor,
-      state: "held",
-      idempotencyKey: input.idempotencyKey ?? null,
-    })
-    .returning();
-  if (!row) throw new Error("hold insert returned nothing");
+    const heldRows = await tx
+      .select()
+      .from(creditHolds)
+      .where(and(eq(creditHolds.workspaceId, input.workspaceId), eq(creditHolds.state, "held")));
+    const held = heldRows.reduce((a, h) => a + h.amountMinor, 0);
+    const available = availableBalance(balance, held);
+    if (input.amountMinor > available) {
+      throw new BillingError(
+        "insufficient_credits",
+        `Insufficient credits: need ${input.amountMinor}, available ${available} (minor units). Top up first.`,
+      );
+    }
+    const [inserted] = await tx
+      .insert(creditHolds)
+      .values({
+        workspaceId: input.workspaceId,
+        runId: input.runId ?? null,
+        amountMinor: input.amountMinor,
+        state: "held",
+        idempotencyKey: input.idempotencyKey ?? null,
+      })
+      .returning();
+    if (!inserted) throw new Error("hold insert returned nothing");
+    return inserted;
+  });
   if (input.actor) {
     await recordAudit(db, {
       workspaceId: input.workspaceId,
@@ -205,10 +245,16 @@ export async function captureHold(
   if (!Number.isInteger(input.actualMinor) || input.actualMinor < 0 || input.actualMinor > hold.amountMinor) {
     throw new BillingError("validation_error", "actualMinor must be between 0 and the held amount.");
   }
-  await db
+  // Atomic claim: only one concurrent capture can transition held→captured.
+  const claimed = await db
     .update(creditHolds)
     .set({ state: "captured", capturedMinor: input.actualMinor, updatedAt: new Date() })
-    .where(eq(creditHolds.id, hold.id));
+    .where(and(eq(creditHolds.id, hold.id), eq(creditHolds.state, "held")))
+    .returning({ id: creditHolds.id });
+  if (!claimed[0]) {
+    const again = await db.select().from(creditHolds).where(eq(creditHolds.id, hold.id));
+    throw new BillingError("conflict", `Hold already ${again[0]?.state ?? "unknown"}.`);
+  }
   if (input.actualMinor > 0) {
     await postTransaction(db, {
       workspaceId: hold.workspaceId,
@@ -240,10 +286,15 @@ export async function releaseHold(db: Db, input: { holdId: string; actor?: strin
   if (hold.state !== "held") {
     throw new BillingError("conflict", `Hold already ${hold.state}.`);
   }
-  await db
+  const claimed = await db
     .update(creditHolds)
     .set({ state: "released", updatedAt: new Date() })
-    .where(eq(creditHolds.id, hold.id));
+    .where(and(eq(creditHolds.id, hold.id), eq(creditHolds.state, "held")))
+    .returning({ id: creditHolds.id });
+  if (!claimed[0]) {
+    const again = await db.select().from(creditHolds).where(eq(creditHolds.id, hold.id));
+    throw new BillingError("conflict", `Hold already ${again[0]?.state ?? "unknown"}.`);
+  }
   if (input.actor) {
     await recordAudit(db, {
       workspaceId: hold.workspaceId,

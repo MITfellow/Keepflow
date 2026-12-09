@@ -31,6 +31,10 @@ export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+/** Precomputed hash verified for unknown emails so login timing does
+ *  not reveal whether an account exists (M13 review). */
+export const DUMMY_PASSWORD_HASH = hashPassword("dummy-credential-for-timing-equalization");
+
 export interface AuthUser {
   id: string;
   email: string;

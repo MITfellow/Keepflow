@@ -319,8 +319,12 @@ export async function resumeTeamRun(
   teamRunId: string,
   actor: string,
   provider: ModelProvider = getProvider({}),
+  workspaceId?: string,
 ): Promise<TeamRunState> {
   const teamRunRow = await loadTeamRun(db, teamRunId);
+  if (workspaceId && teamRunRow.workspaceId !== workspaceId) {
+    throw new TeamError("not_found", "Team run not found.");
+  }
   const state = parseTeamInput(teamRunRow);
   const last = state.nodes[state.nodes.length - 1];
   if (!last) throw new TeamError("not_found", "Team run has no nodes.");
@@ -345,10 +349,11 @@ export async function resumeTeamRun(
   return continueTeamRun(db, teamRunId, provider, actor, state.nodes.length, state);
 }
 
-export async function getTeamRun(db: Db, teamRunId: string): Promise<TeamRunState | null> {
+export async function getTeamRun(db: Db, teamRunId: string, workspaceId?: string): Promise<TeamRunState | null> {
   const rows = await db.select().from(runs).where(eq(runs.id, teamRunId));
   const run = rows[0];
   if (!run) return null;
+  if (workspaceId && run.workspaceId !== workspaceId) return null;
   const input = run.input as unknown as Partial<TeamRunInput>;
   if (input.kind !== "team") return null;
   return {

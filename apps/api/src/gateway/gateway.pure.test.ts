@@ -8,7 +8,9 @@ import {
 import {
   SsrfError,
   assertPublicHttpsUrl,
+  fetchPinned,
   isPrivateIP,
+  pinnedLookup,
 } from "./egress.js";
 import { redactSecrets, redactValues } from "./redact.js";
 
@@ -135,5 +137,41 @@ describe("secret redaction", () => {
     expect(redactSecrets("Draft the reply, then summarize the thread for Tuesday.")).toBe(
       "Draft the reply, then summarize the thread for Tuesday.",
     );
+  });
+});
+
+describe("pinned egress (M13)", () => {
+  it("pinnedLookup always answers with the pre-validated IP", async () => {
+    const lookup = pinnedLookup(["93.184.216.34", "8.8.8.8"]);
+    const result = await new Promise<{ address: string; family: number }>((resolvePromise, reject) => {
+      lookup("example.com", {}, (err, address, family) => {
+        if (err) reject(err);
+        else resolvePromise({ address, family });
+      });
+    });
+    expect(result.address).toBe("93.184.216.34");
+    expect(result.family).toBe(4);
+  });
+
+  it("fetchPinned refuses private resolutions before any request", async () => {
+    await expect(
+      fetchPinned("https://rebind.example.com/", {}, async () => ["10.0.0.9"]),
+    ).rejects.toBeInstanceOf(SsrfError);
+  });
+
+  it("fetchPinned uses the validated IP (injected requester)", async () => {
+    let seenIp = "";
+    const res = await fetchPinned(
+      "https://example.com/data",
+      { method: "GET" },
+      async () => ["93.184.216.34"],
+      async (_url, pinnedIp) => {
+        seenIp = pinnedIp;
+        return { status: 200, body: "ok" };
+      },
+    );
+    expect(seenIp).toBe("93.184.216.34");
+    expect(res.pinnedIp).toBe("93.184.216.34");
+    expect(res.body).toBe("ok");
   });
 });

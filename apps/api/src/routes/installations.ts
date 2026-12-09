@@ -107,13 +107,14 @@ export function registerInstallationRoutes(
     req: import("fastify").FastifyRequest,
     reply: import("fastify").FastifyReply,
     workspaceId: string,
+    roles?: Array<"owner" | "admin" | "member">,
   ) => {
     const db = getDb(databaseUrl);
     if (!db || !req.authUser) {
       err(reply, 503, "not_configured", "Database is not configured.");
       return null;
     }
-    const role = await requireMember(db, workspaceId, req.authUser.id);
+    const role = await requireMember(db, workspaceId, req.authUser.id, roles);
     if (!role) {
       err(reply, 404, "not_found", "Workspace not found.");
       return null;
@@ -142,7 +143,20 @@ export function registerInstallationRoutes(
       err(reply, 404, "not_found", "No workspace found.");
       return null;
     }
-    return { db, workspaceId: ws.id, actor: req.authUser.email };
+    return { db, workspaceId: ws.id, actor: req.authUser.email, userId: req.authUser.id };
+  };
+
+  /** Alias mutations (install/patch/remove/apply) are owner/admin only. */
+  const requireAliasAdmin = async (
+    ctx: { db: NonNullable<ReturnType<typeof getDb>>; workspaceId: string; userId: string },
+    reply: import("fastify").FastifyReply,
+  ): Promise<boolean> => {
+    const role = await requireMember(ctx.db, ctx.workspaceId, ctx.userId, ["owner", "admin"]);
+    if (!role) {
+      err(reply, 404, "not_found", "Workspace not found.");
+      return false;
+    }
+    return true;
   };
 
   const instErr = (reply: import("fastify").FastifyReply, e: unknown) => {
@@ -177,7 +191,7 @@ export function registerInstallationRoutes(
     },
     async (req, reply) => {
       const { id } = req.params as { id: string };
-      const ctx = await loadMember(req, reply, id);
+      const ctx = await loadMember(req, reply, id, ["owner", "admin"]);
       if (!ctx) return;
       const parsed = InstallSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "agentSlug is required.");
@@ -221,7 +235,7 @@ export function registerInstallationRoutes(
     },
     async (req, reply) => {
       const { id, installationId } = req.params as { id: string; installationId: string };
-      const ctx = await loadMember(req, reply, id);
+      const ctx = await loadMember(req, reply, id, ["owner", "admin"]);
       if (!ctx) return;
       const parsed = PatchInstallationSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "Nothing valid to update.");
@@ -243,7 +257,7 @@ export function registerInstallationRoutes(
     },
     async (req, reply) => {
       const { id, installationId } = req.params as { id: string; installationId: string };
-      const ctx = await loadMember(req, reply, id);
+      const ctx = await loadMember(req, reply, id, ["owner", "admin"]);
       if (!ctx) return;
       const ok = await removeInstallation(ctx.db, { workspaceId: id, installationId, actor: ctx.actor });
       if (!ok) return err(reply, 404, "not_found", "Installation not found.");
@@ -295,7 +309,7 @@ export function registerInstallationRoutes(
     },
     async (req, reply) => {
       const { id } = req.params as { id: string };
-      const ctx = await loadMember(req, reply, id);
+      const ctx = await loadMember(req, reply, id, ["owner", "admin"]);
       if (!ctx) return;
       const parsed = ApplySchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "installationId is required.");
@@ -530,6 +544,7 @@ export function registerInstallationRoutes(
     async (req, reply) => {
       const ctx = await resolveNewest(req, reply);
       if (!ctx) return;
+      if (!(await requireAliasAdmin(ctx, reply))) return;
       const parsed = InstallSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "agentSlug is required.");
       try {
@@ -548,6 +563,7 @@ export function registerInstallationRoutes(
     async (req, reply) => {
       const ctx = await resolveNewest(req, reply);
       if (!ctx) return;
+      if (!(await requireAliasAdmin(ctx, reply))) return;
       const { id } = req.params as { id: string };
       const parsed = PatchInstallationSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "Nothing valid to update.");
@@ -564,6 +580,7 @@ export function registerInstallationRoutes(
     async (req, reply) => {
       const ctx = await resolveNewest(req, reply);
       if (!ctx) return;
+      if (!(await requireAliasAdmin(ctx, reply))) return;
       const { id } = req.params as { id: string };
       const ok = await removeInstallation(ctx.db, { workspaceId: ctx.workspaceId, installationId: id, actor: ctx.actor });
       if (!ok) return err(reply, 404, "not_found", "Installation not found.");
@@ -581,6 +598,7 @@ export function registerInstallationRoutes(
   app.post("/v1/updates/apply", { preHandler: auth }, async (req, reply) => {
     const ctx = await resolveNewest(req, reply);
     if (!ctx) return;
+    if (!(await requireAliasAdmin(ctx, reply))) return;
     const all = await listInstallations(ctx.db, ctx.workspaceId);
     let updated = false;
     for (const inst of all.filter((i) => i.updateAvailable)) {

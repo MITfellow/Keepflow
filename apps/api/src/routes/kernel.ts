@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { getDb } from "../db/client.js";
-import { approvals, runs } from "../db/schema.js";
+import { approvals, runs, workspaceMembers } from "../db/schema.js";
 import { requireAuth, requireMember } from "../auth.js";
 import {
   createApproval,
@@ -359,6 +359,19 @@ export function registerKernelRoutes(app: FastifyInstance, databaseUrl: string |
       if (!wsId) return err(reply, 404, "not_found", "Approval not found.");
       const role = await requireMember(db, wsId, req.authUser.id);
       if (!role) return err(reply, 404, "not_found", "Approval not found.");
+
+      // Self-approval guard: in multi-member workspaces the creator
+      // cannot approve their own request (single-member personal
+      // workspaces are exempt — owner approving own agent is the norm).
+      if (approval.createdByActor && approval.createdByActor === req.authUser.email) {
+        const members = await db
+          .select({ userId: workspaceMembers.userId })
+          .from(workspaceMembers)
+          .where(eq(workspaceMembers.workspaceId, wsId));
+        if (members.length > 1) {
+          return err(reply, 403, "self_approval_forbidden", "Another workspace member must decide this approval.");
+        }
+      }
 
       const result = await decideApproval(db, {
         approvalId: id,

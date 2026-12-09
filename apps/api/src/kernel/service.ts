@@ -130,6 +130,7 @@ export async function evaluateForWorkspace(
   db: Db,
   workspaceId: string,
   input: EvaluateInput,
+  agentSlug?: string,
 ): Promise<EvaluateResult | null> {
   const wsRows = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId));
   const ws = wsRows[0];
@@ -139,8 +140,11 @@ export async function evaluateForWorkspace(
     .select()
     .from(grants)
     .where(and(eq(grants.workspaceId, workspaceId), eq(grants.state, "active")));
+  const scopedGrants = agentSlug
+    ? grantRows.filter((g) => g.agentSlug === null || g.agentSlug === agentSlug)
+    : grantRows;
 
-  const policyGrants: PolicyGrant[] = grantRows.map((g) => ({
+  const policyGrants: PolicyGrant[] = scopedGrants.map((g) => ({
     id: g.id,
     scope: g.scope,
     resourcePattern: g.resourcePattern,
@@ -225,6 +229,7 @@ export async function createApproval(
       risk: input.risk ?? "medium",
       state: "pending",
       expiresAt,
+      createdByActor: input.actor,
     })
     .returning();
   if (!row) throw new Error("approval insert returned nothing");
@@ -295,10 +300,20 @@ export async function decideApproval(
     return { status: "conflict", state: current.state };
   }
 
-  await db
+  // Atomic claim: exactly one concurrent decision transitions
+  // pending→decided; losers re-read and resolve idempotent/conflict.
+  const claimed = await db
     .update(approvals)
     .set({ state: input.decision })
-    .where(eq(approvals.id, approval.id));
+    .where(and(eq(approvals.id, approval.id), eq(approvals.state, "pending")))
+    .returning({ id: approvals.id });
+  if (!claimed[0]) {
+    const again = await db.select().from(approvals).where(eq(approvals.id, approval.id));
+    const state = again[0]?.state ?? "unknown";
+    if (state === input.decision) return { status: "decided", state, idempotent: true };
+    if (state === "expired") return { status: "expired", state: "expired" };
+    return { status: "conflict", state };
+  }
 
   const runRows = await db
     .select({ workspaceId: runs.workspaceId })

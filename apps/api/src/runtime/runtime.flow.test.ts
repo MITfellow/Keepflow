@@ -1,10 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { inArray } from "drizzle-orm";
+import { strToU8, zipSync } from "fflate";
+import { eq, inArray, like } from "drizzle-orm";
 import { buildApp, configFromEnv } from "../index.js";
 import { closeDb, getDb } from "../db/client.js";
 import { runSeed } from "../db/seed.js";
-import { approvals, auditEvents, grants, notifications, runs, runEvents, sessions, toolConnections, users, workspaces, workspaceMembers } from "../db/schema.js";
+import { approvals, auditEvents, agents, agentFiles, agentVersions, creditHolds, grants, installations, notifications, runs, runEvents, sessions, toolConnections, users, workspaces, workspaceMembers } from "../db/schema.js";
 import { createRun, executeRun } from "./service.js";
+import { importArchive } from "../catalog/service.js";
+import { transitionVersion } from "../catalog/service.js";
+import { installAgent } from "../installations/service.js";
+import { buildManifest, AGENT_SEEDS, PUBLISHER_SEEDS } from "../db/seed.js";
 import type { ModelProvider } from "./provider.js";
 
 /**
@@ -45,11 +50,34 @@ describeDb("runtime (live DB)", () => {
           await db.delete(runEvents).where(inArray(runEvents.runId, ids));
           await db.delete(runs).where(inArray(runs.id, ids));
         }
+        await db.delete(creditHolds).where(inArray(creditHolds.workspaceId, wsIds));
         await db.delete(grants).where(inArray(grants.workspaceId, wsIds));
+        await db.delete(installations).where(inArray(installations.workspaceId, wsIds));
         await db.delete(toolConnections).where(inArray(toolConnections.workspaceId, wsIds));
         await db.delete(auditEvents).where(inArray(auditEvents.workspaceId, wsIds));
         await db.delete(workspaceMembers).where(inArray(workspaceMembers.workspaceId, wsIds));
         await db.delete(workspaces).where(inArray(workspaces.id, wsIds));
+      }
+      // Remove this suite's code-agent fixtures even if a test failed
+      // midway (leaked published agents would pollute search gates).
+      const stray = await db
+        .select({ id: agents.id })
+        .from(agents)
+        .where(like(agents.slug, "code-agent-%"));
+      if (stray.length) {
+        const strayIds = stray.map((a) => a.id);
+        await db.update(runs).set({ agentId: null }).where(inArray(runs.agentId, strayIds));
+        const strayVersions = await db
+          .select({ id: agentVersions.id })
+          .from(agentVersions)
+          .where(inArray(agentVersions.agentId, strayIds));
+        if (strayVersions.length) {
+          await db.delete(agentFiles).where(inArray(agentFiles.agentVersionId, strayVersions.map((v) => v.id)));
+        }
+        await db.delete(grants).where(like(grants.agentSlug, "code-agent-%"));
+        await db.delete(installations).where(inArray(installations.agentId, strayIds));
+        await db.delete(agentVersions).where(inArray(agentVersions.agentId, strayIds));
+        await db.delete(agents).where(inArray(agents.id, strayIds));
       }
       if (userIds.length) {
         await db.delete(sessions).where(inArray(sessions.userId, userIds));
@@ -255,6 +283,112 @@ describeDb("runtime (live DB)", () => {
     const items = (events.json() as { items: Array<{ type: string; code?: string }> }).items;
     expect(items.some((e) => e.type === "run.failed" && e.code === "provider_error")).toBe(true);
   });
+
+  it("code-kind agent executes in the WSL2 sandbox end-to-end", async () => {
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    const seed = AGENT_SEEDS[0];
+    const pub = PUBLISHER_SEEDS.find((p) => p.slug === (seed?.publisherSlug ?? ""));
+    if (!seed || !pub) throw new Error("seed missing");
+    const slug = `code-agent-${stamp}`;
+    const m = buildManifest(seed, "publisher-uuid-1", pub);
+    m.slug = slug;
+    m.id = slug;
+    m.avatarSeed = slug;
+    m.runtimeKind = "code";
+    // Distinct identity so this briefly-published fixture never collides
+    // with the Harbor seed in concurrent search-gate tests.
+    m.name = `Code Fixture ${stamp}`;
+    m.tagline = "Isolated sandbox execution fixture used by runtime tests";
+    m.description = "Sandbox fixture description for runtime tests";
+    m.categories = ["sandbox-fixture"];
+    const bytes = zipSync({
+      "agent.json": strToU8(JSON.stringify(m)),
+      "entrypoint/main.js": strToU8(
+        `const fs=require("fs");const i=JSON.parse(fs.readFileSync("input.json","utf8"));console.log(JSON.stringify({type:"final",text:"sandbox-done:"+i.task}))`,
+      ),
+    });
+    const imported = await importArchive(db, bytes, { actor: "runtime-test" });
+    expect(imported.status).toBe("imported");
+    await transitionVersion(db, slug, "1.0.0", "published", "runtime-test");
+
+    // Uninstalled code agent must refuse to execute.
+    const refused = await app.inject({
+      method: "POST",
+      url: `/v1/workspaces/${workspaceId}/runs`,
+      payload: { agentSlug: slug, task: "hello sandbox" },
+      headers: { cookie },
+    });
+    expect((refused.json() as { status: string }).status).toBe("failed");
+
+    await installAgent(db, { workspaceId, actor: "runtime-test", agentSlug: slug });
+
+    // Kill switch blocks code execution even when installed.
+    await app.inject({
+      method: "PATCH",
+      url: `/v1/workspaces/${workspaceId}/kill-switch`,
+      payload: { enabled: true },
+      headers: { cookie },
+    });
+    const killed = await app.inject({
+      method: "POST",
+      url: `/v1/workspaces/${workspaceId}/runs`,
+      payload: { agentSlug: slug, task: "hello sandbox" },
+      headers: { cookie },
+    });
+    const killedBody = killed.json() as { id: string; status: string };
+    expect(killedBody.status).toBe("failed");
+    const killedEvents = await app.inject({ method: "GET", url: `/v1/runs/${killedBody.id}/events`, headers: { cookie } });
+    const killedItems = (killedEvents.json() as { items: Array<{ type: string; code?: string }> }).items;
+    expect(killedItems.some((e) => e.type === "run.failed" && e.code === "kill_switch_active")).toBe(true);
+    await app.inject({
+      method: "PATCH",
+      url: `/v1/workspaces/${workspaceId}/kill-switch`,
+      payload: { enabled: false },
+      headers: { cookie },
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/v1/workspaces/${workspaceId}/runs`,
+      payload: { agentSlug: slug, task: "hello sandbox" },
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(201);
+    const body = res.json() as { status: string; output?: { text?: string; providerKind?: string } };
+    expect(body.status).toBe("completed");
+    expect(body.output?.text).toContain("sandbox-done:hello sandbox");
+    expect(body.output?.providerKind).toBe("wsl2-sandbox");
+
+    // Trial of a code agent is dry-run only: never enters the sandbox.
+    const trial = await app.inject({
+      method: "POST",
+      url: `/v1/workspaces/${workspaceId}/agents/${slug}/trials`,
+      payload: { task: "try it" },
+      headers: { cookie },
+    });
+    expect(trial.statusCode).toBe(200);
+    expect((trial.json() as { status: string }).status).toBe("completed");
+
+    // Cleanup the unique code agent files (versions/agent deleted in afterAll order below via runs cleanup first).
+    const agentRows = await db.select({ id: agents.id }).from(agents).where(eq(agents.slug, slug));
+    const agent = agentRows[0];
+    if (agent) {
+      const vs = await db.select({ id: agentVersions.id }).from(agentVersions).where(eq(agentVersions.agentId, agent.id));
+      for (const v of vs) {
+        await db.delete(agentFiles).where(eq(agentFiles.agentVersionId, v.id));
+      }
+      await db
+        .update(runs)
+        .set({ agentId: null })
+        .where(eq(runs.agentId, agent.id));
+      // Installations (and their grants) reference versions — remove first.
+      await db.delete(grants).where(eq(grants.agentSlug, slug));
+      await db.delete(installations).where(eq(installations.agentId, agent.id));
+      await db.delete(agentVersions).where(eq(agentVersions.agentId, agent.id));
+      await db.delete(agents).where(eq(agents.id, agent.id));
+    }
+  }, 60_000);
 
   it("unknown agent is a safe 404; runs list is workspace-scoped", async () => {
     const res = await app.inject({

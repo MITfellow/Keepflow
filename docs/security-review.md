@@ -66,3 +66,38 @@ an external audit.
 - Backup/restore drill: counts match (docs/evidence/m13-backup-drill.json).
 - Dependency audit: clean (pnpm audit --prod, 2026-12-09).
 - Accessibility: axe suite 12/12 (zero critical/serious).
+
+## Addendum (2026-12-09, independent review completion)
+
+A fresh-context subagent security review found 1 critical, 6 high, and
+several medium issues; all are fixed and regression-tested:
+
+- Sandbox hardened: payload runs as `nobody` (setpriv), mount namespace
+  hides host drives, PID namespace reaps daemons, proc/file ulimits;
+  host-read and egress tests prove isolation.
+- Code execution gates: trial dry-run never enters the sandbox; kill
+  switch and installation are checked before any code runs.
+- Webhooks fail closed in production (secret required), provider
+  allowlisted to test-mode, payments bound to real invoices
+  (workspace+amount must match), subscriptions start `pending` and
+  activate only on paid webhook.
+- Team-run reads/resume scoped by workspace; installations, billing
+  mutations, tool connect/revoke, and team installs require
+  owner/admin; admins can no longer mint owners.
+- Gateway risk/scope derived server-side (client claims ignored unless
+  manifest-trusted); grant risk ceilings; scope label boundaries;
+  agent-bound grant matching.
+- Billing races closed: partial unique indexes on idempotency keys,
+  advisory-locked holds, atomic capture/release/redeem claims.
+- Catalog trust: `verified` never self-asserted from manifests;
+  suspension never reset by import; signing keys can be scoped per
+  publisher; archive files stored only on fresh import.
+- Approvals: atomic decide claim; self-approval forbidden in
+  multi-member workspaces.
+- Login timing equalized (dummy scrypt); CSRF Origin check for
+  cookie-authenticated mutations; rate limiter counts before inserting
+  (no lockout extension) with DB-shared store.
+- Run creation places credit holds when the workspace has billing
+  history (402 when unfunded); capture/release wired through
+  resume/stop. Stored outputs redacted; export scoped to owned
+  workspaces.

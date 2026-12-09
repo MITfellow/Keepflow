@@ -247,7 +247,8 @@ export const api = {
   patchInstallation: (id: string, body: Record<string, unknown>) =>
     request(`/v1/installations/${id}`, z.record(z.string(), z.unknown()), { method: "PATCH", body: JSON.stringify(body) }),
   removeInstallation: async (id: string) => {
-    await fetch(urlFor(`/v1/installations/${id}`), { method: "DELETE", credentials: "same-origin" });
+    const res = await fetch(urlFor(`/v1/installations/${id}`), { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) throw new Error("remove_failed");
   },
   updates: () =>
     request(`/v1/updates`, z.array(z.object({ id: z.string(), agentSlug: z.string(), agentName: z.string(), version: z.string(), state: z.enum(["active", "paused"]), updateAvailable: z.boolean().optional(), newScopes: z.array(z.string()).optional() }))),
@@ -255,7 +256,8 @@ export const api = {
   wishlist: () => request(`/v1/wishlist`, z.array(AgentSummarySchema)),
   addWishlist: (slug: string) => request(`/v1/wishlist/${slug}`, z.object({ wishlisted: z.boolean() }), { method: "POST" }),
   removeWishlist: async (slug: string) => {
-    await fetch(urlFor(`/v1/wishlist/${slug}`), { method: "DELETE", credentials: "same-origin" });
+    const res = await fetch(urlFor(`/v1/wishlist/${slug}`), { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) throw new Error("remove_failed");
   },
   approvals: () =>
     request(`/v1/approvals`, z.array(z.object({
@@ -284,7 +286,17 @@ export const api = {
   markRead: () => request(`/v1/notifications/read`, z.object({ read: z.boolean() }), { method: "POST", body: JSON.stringify({}) }),
   exportData: () => request(`/v1/me/export`, z.object({ requestId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify({}) }),
   deleteRunHistory: async () => {
-    await fetch(urlFor("/v1/me/run-history"), { method: "DELETE", credentials: "same-origin" });
+    const res = await fetch(urlFor("/v1/me/run-history"), { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) throw new Error("delete_failed");
+  },
+  deleteAccount: async () => {
+    const res = await fetch(urlFor("/v1/me"), {
+      method: "DELETE",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ confirm: true }),
+    });
+    if (!res.ok) throw new Error("delete_failed");
   },
   report: (slug: string, body: { reason: string; details: string; versionId?: string }) =>
     request(`/v1/agents/${slug}/reports`, z.object({ reportId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify(body) }),

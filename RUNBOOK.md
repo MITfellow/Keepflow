@@ -85,6 +85,14 @@ pg_restore -h 127.0.0.1 -U agentstore -d <target-db> --clean --if-exists /tmp/ag
 
 Migrations are reversible via Drizzle (`pnpm --filter @agentstore/api db:migrate` applies forward; down files are generated alongside but applying backwards is manual — rehearse on a copy first).
 
+**pgvector (migration 0013):** on a fresh database, a superuser must
+pre-create the extension once (the app user cannot):
+
+```bash
+runuser -u postgres -- /usr/lib/postgresql/18/bin/createdb -O agentstore agentstore_fresh  # if new
+runuser -u postgres -- psql -d agentstore_fresh -c 'CREATE EXTENSION vector;'
+```
+
 ## 6. Emergency stops (Verified)
 
 - **Workspace kill switch (product):** `PATCH /v1/workspaces/{id}/kill-switch` `{enabled:true}` (owner/admin) — every subsequent policy evaluation denies immediately (kernel checks it first). Measured effect: next evaluation, well under the 5s bound (timing-tested in kernel suite).

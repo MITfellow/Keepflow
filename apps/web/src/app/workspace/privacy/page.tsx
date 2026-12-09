@@ -45,9 +45,14 @@ export default function PrivacyPage() {
   };
 
   const deleteAccount = async () => {
-    setDeleteOpen(false);
-    toast("Account deletion scheduled. You will receive a confirmation email.");
-    router.push("/");
+    try {
+      await api.deleteAccount();
+      setDeleteOpen(false);
+      toast("Account deleted. You have been signed out.");
+      router.push("/");
+    } catch {
+      toast("Could not delete the account. Please try again.", { kind: "error" });
+    }
   };
 
   return (

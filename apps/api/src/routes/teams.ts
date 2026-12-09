@@ -77,6 +77,7 @@ export function registerTeamRoutes(
   const loadMember = async (
     req: import("fastify").FastifyRequest,
     reply: import("fastify").FastifyReply,
+    roles?: Array<"owner" | "admin" | "member">,
   ) => {
     const db = getDb(databaseUrl);
     if (!db || !req.authUser) {
@@ -84,7 +85,7 @@ export function registerTeamRoutes(
       return null;
     }
     const workspaceId = (req.params as { id: string }).id;
-    const role = await requireMember(db, workspaceId, req.authUser.id);
+    const role = await requireMember(db, workspaceId, req.authUser.id, roles);
     if (!role) {
       err(reply, 404, "not_found", "Workspace not found.");
       return null;
@@ -177,7 +178,7 @@ export function registerTeamRoutes(
       },
     },
     async (req, reply) => {
-      const ctx = await loadMember(req, reply);
+      const ctx = await loadMember(req, reply, ["owner", "admin"]);
       if (!ctx) return;
       const { slug } = req.params as { slug: string };
       try {
@@ -231,7 +232,7 @@ export function registerTeamRoutes(
       const ctx = await loadMember(req, reply);
       if (!ctx) return;
       const { runId } = req.params as { runId: string };
-      const state = await getTeamRun(ctx.db, runId);
+      const state = await getTeamRun(ctx.db, runId, ctx.workspaceId);
       if (!state) return err(reply, 404, "not_found", "Team run not found.");
       return reply.send(state);
     },
@@ -251,7 +252,7 @@ export function registerTeamRoutes(
       if (!ctx) return;
       const { runId } = req.params as { runId: string };
       try {
-        const result = await resumeTeamRun(ctx.db, runId, ctx.actor, getProvider(modelConfig));
+        const result = await resumeTeamRun(ctx.db, runId, ctx.actor, getProvider(modelConfig), ctx.workspaceId);
         return reply.send(result);
       } catch (e) {
         return teamErr(reply, e);

@@ -4,7 +4,7 @@ import { RunSummarySchema } from "@agentstore/contracts";
 import { getDb } from "../db/client.js";
 import { runs } from "../db/schema.js";
 import { requireAuth, requireMember } from "../auth.js";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   RunError,
   createRun,
@@ -14,6 +14,15 @@ import {
   resumeRun,
   stopRun,
 } from "../runtime/service.js";
+import {
+  BillingError,
+  captureHold,
+  holdCredits,
+  releaseHold,
+  workspaceEntries,
+} from "../billing/ledger.js";
+import { creditHolds } from "../db/schema.js";
+import { getAgentDetail } from "../catalog/service.js";
 import { getProvider, type ModelConfig } from "../runtime/provider.js";
 import { errorResponses, jsonSchema } from "../openapi.js";
 
@@ -92,6 +101,31 @@ export function registerRunRoutes(
     return { db, run, actor: req.authUser.email };
   };
 
+  const settleHold = async (
+    db: NonNullable<ReturnType<typeof getDb>>,
+    runId: string,
+    status: string,
+    costMinor: number,
+    actor: string,
+  ) => {
+    const rows = await db
+      .select()
+      .from(creditHolds)
+      .where(and(eq(creditHolds.runId, runId), eq(creditHolds.state, "held")))
+      .limit(1);
+    const hold = rows[0];
+    if (!hold) return;
+    if (status === "completed") {
+      await captureHold(db, {
+        holdId: hold.id,
+        actualMinor: Math.min(costMinor, hold.amountMinor),
+        actor,
+      }).catch(() => undefined);
+    } else if (status !== "waiting_approval") {
+      await releaseHold(db, { holdId: hold.id, actor }).catch(() => undefined);
+    }
+  };
+
   app.post(
     "/v1/workspaces/:id/runs",
     {
@@ -108,6 +142,30 @@ export function registerRunRoutes(
       if (!ctx) return;
       const parsed = CreateRunSchema.safeParse(req.body);
       if (!parsed.success) return err(reply, 400, "validation_error", "agentSlug and task are required.");
+
+      // Billing gate (M13 review): once a workspace has ledger history,
+      // runs reserve an estimate (hold), capture actual cost on success,
+      // and release on failure. Pre-billing workspaces run free.
+      const agentDetail = await getAgentDetail(ctx.db, parsed.data.agentSlug);
+      const estimate =
+        agentDetail?.pricing.maxCostPerRunMinor ?? agentDetail?.pricing.amountMinor ?? 50;
+      const hasLedger = (await workspaceEntries(ctx.db, workspaceId)).length > 0;
+      let hold: Awaited<ReturnType<typeof holdCredits>> | null = null;
+      if (hasLedger) {
+        try {
+          hold = await holdCredits(ctx.db, {
+            workspaceId,
+            amountMinor: estimate,
+            actor: ctx.actor,
+          });
+        } catch (e) {
+          if (e instanceof BillingError && e.code === "insufficient_credits") {
+            return err(reply, 402, "insufficient_credits", e.message);
+          }
+          throw e;
+        }
+      }
+
       try {
         const { run, deduped } = await createRun(ctx.db, {
           workspaceId,
@@ -115,10 +173,21 @@ export function registerRunRoutes(
           ...parsed.data,
         });
         if (deduped) {
+          if (hold) await releaseHold(ctx.db, { holdId: hold.id, actor: ctx.actor }).catch(() => undefined);
           return reply.status(200).send({ id: run.id, status: run.status, deduped: true });
+        }
+        if (hold) {
+          await ctx.db.update(creditHolds).set({ runId: run.id }).where(eq(creditHolds.id, hold.id));
         }
         const provider = getProvider(modelConfig);
         const finished = await executeRun(ctx.db, run.id, provider, ctx.actor);
+        if (hold) {
+          if (finished.status === "completed") {
+            await captureHold(ctx.db, { holdId: hold.id, actualMinor: Math.min(finished.costMinor, estimate), actor: ctx.actor }).catch(() => undefined);
+          } else if (finished.status !== "waiting_approval") {
+            await releaseHold(ctx.db, { holdId: hold.id, actor: ctx.actor }).catch(() => undefined);
+          }
+        }
         return reply.status(201).send({
           id: finished.id,
           status: finished.status,
@@ -126,6 +195,7 @@ export function registerRunRoutes(
           output: finished.output ?? undefined,
         });
       } catch (e) {
+        if (hold) await releaseHold(ctx.db, { holdId: hold.id, actor: ctx.actor }).catch(() => undefined);
         if (e instanceof RunError && e.code === "not_found") {
           return err(reply, 404, "not_found", e.message);
         }
@@ -251,6 +321,7 @@ export function registerRunRoutes(
       const ctx = await loadRun(req, reply);
       if (!ctx) return;
       const resumed = await resumeRun(ctx.db, ctx.run.id, ctx.actor);
+      await settleHold(ctx.db, resumed.id, resumed.status, resumed.costMinor, ctx.actor);
       return reply.send({
         id: resumed.id,
         status: resumed.status,
@@ -274,6 +345,7 @@ export function registerRunRoutes(
       if (!ctx) return;
       const started = performance.now();
       const stopped = await stopRun(ctx.db, ctx.run.id, ctx.actor);
+      await settleHold(ctx.db, stopped.id, stopped.status, stopped.costMinor, ctx.actor);
       return reply.send({
         id: stopped.id,
         status: stopped.status,

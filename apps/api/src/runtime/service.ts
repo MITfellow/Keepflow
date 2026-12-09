@@ -2,10 +2,11 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import type { AgentDetail, RunSummary } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
-import { approvals, runs, runEvents } from "../db/schema.js";
+import { approvals, runs, runEvents, agentFiles, agents, agentVersions, installations, workspaces } from "../db/schema.js";
 import { getAgentDetail } from "../catalog/service.js";
 import { executeTool } from "../gateway/service.js";
 import { redactSecrets } from "../gateway/redact.js";
+import { runInWslSandbox, SandboxUnavailableError } from "./sandbox.js";
 import { assertRunTransition, isTerminal } from "./lifecycle.js";
 import type { ModelProvider } from "./provider.js";
 
@@ -191,6 +192,9 @@ async function runToolStep(
     resourcePattern,
     risk,
     alwaysRequiresApproval: permission?.alwaysRequiresApproval,
+    untrustedText: run.task,
+    agentSlug: agent.slug,
+    riskTrusted: true,
     preApproved,
     approvalRunId: run.id,
   });
@@ -262,6 +266,135 @@ export async function executeRun(
   run = await transition(db, run, "running");
 
   const elapsed = () => Date.now() - startedAt.getTime();
+
+  // Code-kind agents execute ONLY in the WSL2 sandbox (ADR-0004).
+  if (agent.runtimeKind === "code") {
+    await appendEvent(db, run.id, {
+      type: "step.started",
+      runId: run.id,
+      at: Date.now(),
+      stepId: "sandbox",
+      title: "Sandbox execution",
+      icon: "terminal",
+    });
+    const agentRows = await db.select({ id: agents.id }).from(agents).where(eq(agents.slug, agent.slug));
+    const versionRows = agentRows[0]
+      ? await db
+          .select()
+          .from(agentVersions)
+          .where(and(eq(agentVersions.agentId, agentRows[0].id), eq(agentVersions.version, agent.version)))
+      : [];
+    const versionId = versionRows[0]?.id;
+    const files = versionId
+      ? await db.select().from(agentFiles).where(eq(agentFiles.agentVersionId, versionId))
+      : [];
+    const entrypoint = files
+      .map((f) => f.path)
+      .filter((p) => p.startsWith("entrypoint/"))
+      .sort()[0];
+
+    const runIdAtFail = run.id;
+    const fail = async (code: string, message: string): Promise<typeof runs.$inferSelect> => {
+      const current = (await db.select().from(runs).where(eq(runs.id, runIdAtFail)))[0];
+      if (!current) throw new RunError("not_found", "Run not found.");
+      let latest = current;
+      if (!isTerminal(current.status)) {
+        latest = await transition(db, current, "failed", { finishedAt: new Date() });
+      }
+      await appendEvent(db, runIdAtFail, {
+        type: "run.failed",
+        runId: runIdAtFail,
+        at: Date.now(),
+        code,
+        message: redactSecrets(message).slice(0, 200),
+      });
+      run = latest;
+      return latest;
+    };
+
+    // Trial dry-run: record only, never touch the sandbox.
+    if (opts.dryRun) {
+      await appendEvent(db, run.id, {
+        type: "output.delta",
+        runId: run.id,
+        at: Date.now(),
+        text: "Trial (dry-run): code agent recorded, not executed. No real data touched.",
+      });
+      run = await transition(db, run, "completed", {
+        finishedAt: new Date(),
+        output: { text: "(trial dry-run) code not executed", providerKind: "dry-run", toolExecuted: false },
+      });
+      await appendEvent(db, run.id, {
+        type: "run.completed",
+        runId: run.id,
+        at: Date.now(),
+        totalCostMinor: 0,
+        durationMs: elapsed(),
+      });
+      return run;
+    }
+
+    // Kill switch first (mirrors kernel precedence).
+    const wsRows = await db.select().from(workspaces).where(eq(workspaces.id, run.workspaceId));
+    if (wsRows[0]?.killSwitchEnabled) {
+      return fail("kill_switch_active", "Workspace kill switch is on — code execution is stopped.");
+    }
+
+    // Code agents must be installed (pinned + grants) in this workspace.
+    const instRows = agentRows[0]
+      ? await db
+          .select()
+          .from(installations)
+          .where(and(eq(installations.workspaceId, run.workspaceId), eq(installations.agentId, agentRows[0].id)))
+      : [];
+    if (!instRows[0]) {
+      return fail("not_installed", "This code agent is not installed in your workspace. Add it first.");
+    }
+
+    if (!versionId || !entrypoint) {
+      return fail("sandbox_not_configured", "This code agent has no stored entrypoint files. Import it as a ZIP package first.");
+    }
+    try {
+      const result = await runInWslSandbox({
+        files: files.map((f) => ({ path: f.path, content: f.content })),
+        entrypointPath: entrypoint,
+        task: run.task,
+        wallSeconds: 30,
+      });
+      if (result.status === "timeout") {
+        return fail("sandbox_timeout", `Sandbox execution exceeded its time bound (${result.durationMs}ms).`);
+      }
+      if (result.status === "failed") {
+        return fail("sandbox_failed", result.stderr.slice(0, 200) || "Sandbox process failed.");
+      }
+      const costMinor = agent.pricing.amountMinor ?? 10;
+      await appendEvent(db, run.id, {
+        type: "output.delta",
+        runId: run.id,
+        at: Date.now(),
+        text: redactSecrets(result.outputText).slice(0, 4000),
+      });
+      run = await transition(db, run, "completed", {
+        finishedAt: new Date(),
+        costMinor,
+        output: { text: redactSecrets(result.outputText), providerKind: "wsl2-sandbox", toolExecuted: false },
+      });
+      await appendEvent(db, run.id, {
+        type: "run.completed",
+        runId: run.id,
+        at: Date.now(),
+        totalCostMinor: costMinor,
+        durationMs: elapsed(),
+      });
+      return run;
+    } catch (e) {
+      if (e instanceof SandboxUnavailableError) {
+        return fail("sandbox_unavailable", e.message);
+      }
+      return fail("sandbox_failed", e instanceof Error ? e.message : "Sandbox execution failed.");
+    }
+  }
+
   let costMinor = run.costMinor;
 
   try {
@@ -351,7 +484,7 @@ export async function executeRun(
       finishedAt: new Date(),
       costMinor,
       output: {
-        text: completion.text,
+        text: redactSecrets(completion.text),
         providerKind: provider.kind,
         toolExecuted: tool.kind === "executed",
       },

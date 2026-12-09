@@ -9,14 +9,15 @@ import {
 import type { Db } from "../db/client.js";
 import { decodeCursor } from "../catalog/service.js";
 import { countFacets } from "./metrics.js";
+import { embedText, toVectorLiteral } from "./embedding.js";
 
 /**
  * Search service (M4): PostgreSQL FTS (tsvector over the manifest) +
  * pg_trgm similarity for typo tolerance, blended into one relevance
  * score. Filters/facets run over the matched set. Teams/tools sections
  * are empty until M11/M6 — returned as [] rather than faked content.
- * (pgvector embeddings are deferred: not packaged for PG18 here;
- * lexical+trigram hybrid covers the measured gates — see PROGRESS.)
+ * Hashing embeddings (embedding.ts) are blended as a third signal via a
+ * pgvector HNSW index; `vector` must be pre-created by a superuser.
  */
 
 interface SearchRow {
@@ -100,6 +101,7 @@ export async function searchAgents(
       OR word_similarity(${q}, coalesce(av.manifest->>'name','')) >= 0.3
       OR av.manifest->>'name' ILIKE '%' || ${q} || '%'
       OR av.manifest->>'tagline' ILIKE '%' || ${q} || '%'
+      OR (av.embedding IS NOT NULL AND (1 - (av.embedding <=> ${sql.raw(`'${toVectorLiteral(embedText(q))}'::vector`)})) >= 0.35)
     )`);
   }
   if (params.category) {
@@ -134,6 +136,7 @@ export async function searchAgents(
     ? sql`(ts_rank(to_tsvector('english', ${ftsText}), to_tsquery('english', ${tsQuery}))
         + similarity(${nameTagline}, ${q}) * 2.0
         + word_similarity(${q}, coalesce(av.manifest->>'name','')) * 1.5
+        + (CASE WHEN av.embedding IS NOT NULL THEN (1 - (av.embedding <=> ${sql.raw(`'${toVectorLiteral(embedText(q))}'::vector`)})) * 0.3 ELSE 0 END)
         + coalesce(${ratingNum}, 0) / 5.0 * 0.05)`
     : sql`(coalesce(${ratingNum}, 0) / 5.0)`;
 

@@ -151,6 +151,18 @@ export function reduceRunEvent(state: RunState, event: RunEvent): RunState {
         },
       };
     case "approval.resolved":
+      if (event.decision === "denied") {
+        return {
+          ...state,
+          status: "failed",
+          awaitingYou: false,
+          pendingApproval:
+            state.pendingApproval?.approvalId === event.approvalId
+              ? null
+              : state.pendingApproval,
+          error: { code: "approval_denied", message: "This action was denied. Nothing further was sent or changed." },
+        };
+      }
       return {
         ...state,
         status: "running",

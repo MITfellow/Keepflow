@@ -10,7 +10,7 @@ linked artifacts.
 | Artifact | What it proves |
 |---|---|
 | `docs/evidence/m14-fresh-clone.json` | Fresh clone from GitHub: install 79s, migrate+seed on a new DB, full `pnpm verify` green in 209s |
-| `docs/evidence/m4-search-eval.json` | Search quality on 237 labeled queries: recall@10 0.938, NDCG@10 0.851, p95 8ms |
+| `docs/evidence/m4-search-eval.json` | Search quality on 237 labeled queries (remeasured 2026-12-09): recall@10 0.938, NDCG@10 0.824, mean 19.95ms, p95 31.30ms |
 | `docs/evidence/m13-backup-drill.json` | Backup→restore drill: row counts match after restore |
 | `docs/evidence/m13-load.json` | Load probe: 13,647 req / 20s, 0 errors, p95 33ms (loopback, seeded catalog) |
 | `docs/evidence/m13-sbom.txt` | Dependency inventory (direct deps, workspace-recursive) |
@@ -35,10 +35,21 @@ linked artifacts.
 ## Known limitations (candid, no spin)
 
 1. **Real providers are test-mode/stand-in.** Payments (HMAC test provider), model (deterministic fake unless MODEL_API_KEY+MODEL_BASE_URL set), tools (stand-in executor), SMTP (absent — invites report `emailSent:false`). `/v1/meta` reports each honestly.
-2. **No arbitrary code execution anywhere.** Code-kind agents and the WSL2 sandbox worker are deferred; declarative runs are bounded in-process. ZIP package format deferred with them (JSON manifests today).
-3. **pgvector deferred** — search is FTS + trigram (measured gates pass); semantic embeddings not packaged for PG18 here.
+2. **Code execution is sandbox-only (WSL2).** Code-kind agents run in
+   throwaway WSL2 processes: privilege-dropped (nobody), mount/PID/network
+   namespaces (host drives hidden, egress blocked), scrubbed env, wall-time
+   kill. ZIP packages import through the same scanner; declarative runs
+   stay in-process bounded. Windows-native deployment without WSL2 makes
+   code agents report `sandbox_unavailable` honestly.
+3. **Semantic search is hashing-embedding based** (pgvector HNSW, 384-dim
+   deterministic TF vectors blended with FTS+trigram; NDCG improved
+   0.807→0.824 on the labeled set). Model-quality embeddings need a
+   provider key.
 4. **JS budgets:** auth/gallery routes ≤180KB first load; data routes 186–238KB (framework + mandated libraries set the floor; measured at P10, unchanged).
-5. **Rate limiting is single-process in-memory**; needs a shared store to scale horizontally.
+5. **Rate limiting is DB-backed** (shared across processes, migration
+   0013); egress checks still resolve-then-connect at the gateway layer —
+   pinned-IP fetch (`fetchPinned`) closes the check→connect window for
+   callers that use it.
 6. **DNS-rebinding TOCTOU** on egress checks until the sandbox egress proxy pins resolutions (documented in egress.ts).
 7. **Load evidence is loopback/short-run.** 4h soak scripted (`scripts/load-test.mjs`) but not run for 4h; production capacity unproven.
 8. **Hindi localization not shipped** — owner decision D-F6 (English-only). Roadmap's EN+HI criterion superseded by owner instruction.

@@ -71,19 +71,24 @@ from tokens (`src/design/tokens.css`, exact values from the design brief).
 
 ## Known limitations (honest list)
 
-- No real backend yet: auth, billing, and runs are simulated by the mock
-  layer (clearly labeled simulator; UI is contract-identical).
-- Storybook is configured in intent but its install is deferred
-  (recorded in `docs/design/decisions.md` D-F7); the `/design` specimen
-  carries the same review load meanwhile.
+- The web package **defaults to the mock backend**. A real Fastify +
+  PostgreSQL backend exists in `apps/api` (M14); set `NEXT_PUBLIC_API_MODE=real`
+  and `NEXT_PUBLIC_API_BASE_URL`. Some surfaces (identity, runs, approvals,
+  billing mutations) are still mock-routed in real mode — verify a path is
+  real before relying on it.
+- Storybook is installed and its build is verified (P10); D-F7 in
+  `docs/design/decisions.md` is superseded. The `/design` specimen remains
+  the in-app token reference.
 - Full string externalization: shell + main flows use next-intl (EN/HI);
   some newer screens still carry literal English strings (tracked in
   `docs/design/feature-checklist.md`).
 - Cannot test on physical iOS devices or real screen readers here:
   WebKit emulation + axe-style checks only (Vitest/ESLint jsx-a11y via
-  eslint-config-next). Firefox/WebKit browser downloads deferred.
-- Team installs are per-member (each agent reviewed individually);
-  team-level billing arrives with the backend.
+  eslint-config-next). Firefox/WebKit are installed; cross-browser journeys
+  and axe checks run in Playwright (P10/M14). Physical-device and real
+  screen-reader testing remains unverified.
+- Team installs are per-member (each agent reviewed individually). Team
+  plans and workspace billing shipped with backend M8/M11.
 - PDF export uses the browser print flow in mock mode.
 
 See `docs/design/` for principles, decisions, critique evidence, and the

@@ -80,19 +80,22 @@ export function useRunPlayback(runId: string | null) {
           decision,
         }),
       );
-      // Resume playback after a beat.
-      const resume = () => {
-        const next = queue.current.shift();
-        if (!next || stopped.current) return;
-        const timer = setTimeout(() => {
-          setState((s) => reduceRunEvent(s, next.event));
-          if (next.event.type === "run.completed" || next.event.type === "run.failed") return;
-          resume();
-        }, next.delayMs);
-        timers.current.push(timer);
-      };
-      const t = setTimeout(resume, 250);
-      timers.current.push(t);
+      // Resume playback only when the action was approved/edited. A denial
+      // means the run should not continue executing queued steps.
+      if (decision !== "denied") {
+        const resume = () => {
+          const next = queue.current.shift();
+          if (!next || stopped.current) return;
+          const timer = setTimeout(() => {
+            setState((s) => reduceRunEvent(s, next.event));
+            if (next.event.type === "run.completed" || next.event.type === "run.failed") return;
+            resume();
+          }, next.delayMs);
+          timers.current.push(timer);
+        };
+        const t = setTimeout(resume, 250);
+        timers.current.push(t);
+      }
     },
     [runId],
   );

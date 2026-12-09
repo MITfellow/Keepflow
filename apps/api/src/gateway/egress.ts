@@ -56,6 +56,15 @@ export function isPrivateIP(ip: string): boolean {
     if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // fc00::/7 unique local
     const mapped = lower.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped?.[1]) return isPrivateIPv4(mapped[1]);
+    // Hex-form mapped ::ffff:7f00:1 and NAT64 64:ff9b::/96 embeddings:
+    // last 32 bits are the embedded IPv4.
+    const embedded = lower.match(/::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/) ??
+      lower.match(/^64:ff9b(?::1)?:[0-9a-f]{0,4}:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (embedded?.[1] && embedded?.[2]) {
+      const hi = Number.parseInt(embedded[1], 16);
+      const lo = Number.parseInt(embedded[2], 16);
+      return isPrivateIPv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+    }
     return false;
   }
   return false;
@@ -65,6 +74,15 @@ export async function assertPublicHttpsUrl(
   urlStr: string,
   resolve: Resolver = defaultResolver,
 ): Promise<URL> {
+  const { url } = await resolvePublicHttpsUrl(urlStr, resolve);
+  return url;
+}
+
+/** Like assertPublicHttpsUrl but also returns the validated addresses. */
+export async function resolvePublicHttpsUrl(
+  urlStr: string,
+  resolve: Resolver = defaultResolver,
+): Promise<{ url: URL; addresses: string[] }> {
   let url: URL;
   try {
     url = new URL(urlStr);
@@ -85,7 +103,7 @@ export async function assertPublicHttpsUrl(
     if (isPrivateIP(host)) {
       throw new SsrfError(`Blocked non-public address ${host}.`);
     }
-    return url;
+    return { url, addresses: [host] };
   }
   let addresses: string[];
   try {
@@ -101,5 +119,103 @@ export async function assertPublicHttpsUrl(
       throw new SsrfError(`Host ${host} resolves to a non-public address ${addr}.`);
     }
   }
-  return url;
+  return { url, addresses };
+}
+
+/**
+ * Pinned DNS lookup for https agents (M13): validates via
+ * resolvePublicHttpsUrl, then returns a node `lookup` function that
+ * always answers with the pre-validated addresses — closing the
+ * check→connect rebinding window when used as https `lookup` option
+ * (with `servername` set to the original hostname for TLS SNI).
+ */
+export function pinnedLookup(addresses: string[]): (
+  hostname: string,
+  options: unknown,
+  callback: (err: NodeJS.ErrnoException | null, address: string, family: number) => void,
+) => void {
+  return (_hostname, _options, callback) => {
+    const first = addresses[0] ?? "";
+    const family = isIP(first) || 4;
+    callback(null, first, family);
+  };
+}
+
+export interface PinnedFetchInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+/**
+ * Fetch an https URL through a pinned, pre-validated IP.
+ * `request` is injectable for tests; production uses node:https with
+ * the pinned lookup + SNI hostname.
+ */
+export async function fetchPinned(
+  urlStr: string,
+  init: PinnedFetchInit = {},
+  resolve: Resolver = defaultResolver,
+  requestFn?: (
+    url: URL,
+    pinnedIp: string,
+    init: PinnedFetchInit,
+  ) => Promise<{ status: number; body: string }>,
+): Promise<{ status: number; body: string; pinnedIp: string }> {
+  const { url, addresses } = await resolvePublicHttpsUrl(urlStr, resolve);
+  const pinnedIp = addresses[0] as string;
+  if (requestFn) {
+    const res = await requestFn(url, pinnedIp, init);
+    return { ...res, pinnedIp };
+  }
+  const { request } = await import("node:https");
+  const result = await new Promise<{ status: number; body: string }>((resolvePromise, reject) => {
+    let settled = false;
+    const fail = (e: Error) => {
+      if (!settled) {
+        settled = true;
+        reject(e);
+      }
+    };
+    const req = request(
+      {
+        protocol: "https:",
+        hostname: pinnedIp,
+        port: url.port ? Number(url.port) : 443,
+        path: `${url.pathname}${url.search}`,
+        method: init.method ?? "GET",
+        headers: { ...init.headers, host: url.hostname },
+        servername: url.hostname,
+        lookup: pinnedLookup(addresses),
+        timeout: 10_000,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (c: Buffer) => {
+          total += c.byteLength;
+          if (total > 1_048_576) {
+            req.destroy(new Error("response_too_large"));
+            fail(new SsrfError("Response exceeds 1 MiB cap."));
+            return;
+          }
+          chunks.push(c);
+        });
+        res.on("end", () => {
+          if (!settled) {
+            settled = true;
+            resolvePromise({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+          }
+        });
+      },
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error("egress timeout"));
+      fail(new SsrfError("Egress request timed out."));
+    });
+    req.on("error", (e) => fail(e instanceof Error ? e : new Error(String(e))));
+    if (init.body) req.write(init.body);
+    req.end();
+  });
+  return { ...result, pinnedIp };
 }

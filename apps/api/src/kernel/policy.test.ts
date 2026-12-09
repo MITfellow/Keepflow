@@ -39,7 +39,10 @@ describe("matching helpers", () => {
     expect(scopeMatches("calendar.*", "calendar.read")).toBe(true);
     expect(scopeMatches("calendar.*", "calendar.write")).toBe(true);
     expect(scopeMatches("calendar.*", "mail.read")).toBe(false);
-    expect(scopeMatches("cal*", "calendar.read")).toBe(true);
+    expect(scopeMatches("cal*", "calendar.read")).toBe(false); // label boundary
+    expect(scopeMatches("*", "calendar.read")).toBe(true); // wildcard-all grant
+    expect(scopeMatches("*", "mail.send")).toBe(true);
+    expect(scopeMatches("calendar.*", "calendar.read")).toBe(true);
     expect(scopeMatches("calendar.read", "calendar.write")).toBe(false);
     expect(scopeMatches("calendar.read", "calendar.rea")).toBe(false);
   });
@@ -61,6 +64,14 @@ describe("matching helpers", () => {
     ];
     expect(findMatchingGrant(grants, ctx().request)?.id).toBe("match");
     expect(findMatchingGrant([], ctx().request)).toBeUndefined();
+  });
+
+  it("grant risk ceiling: a low-risk grant does not cover a medium request", () => {
+    const grants = [grant({ risk: "low" })];
+    expect(findMatchingGrant(grants, { scope: "calendar.read", resourcePattern: "primary", risk: "medium" })).toBeUndefined();
+    expect(findMatchingGrant(grants, { scope: "calendar.read", resourcePattern: "primary", risk: "low" })?.id).toBe("g1");
+    const high = [grant({ risk: "high" })];
+    expect(findMatchingGrant(high, { scope: "calendar.read", resourcePattern: "primary", risk: "medium" })?.id).toBe("g1");
   });
 });
 
@@ -134,7 +145,8 @@ describe("decide — precedence table", () => {
   });
 
   it("high risk → needs_approval even without the flag", () => {
-    const d = decide(ctx({ request: { scope: "calendar.read", resourcePattern: "primary", risk: "high" } }));
+    // A grant must cover the requested risk before the high-risk rule applies.
+    const d = decide(ctx({ grants: [grant({ risk: "high" })], request: { scope: "calendar.read", resourcePattern: "primary", risk: "high" } }));
     expect(d).toMatchObject({ outcome: "needs_approval", code: "always_requires_approval" });
   });
 
@@ -154,11 +166,11 @@ describe("decide — precedence table", () => {
   it("ask_every_time → approval for granted low-risk; ask_risky allows low only", () => {
     expect(decide(ctx({ approvalMode: "ask_every_time" }))).toMatchObject({ outcome: "needs_approval", code: "approval_mode" });
     expect(decide(ctx({ approvalMode: "ask_risky" })).outcome).toBe("allow");
-    expect(decide(ctx({ approvalMode: "ask_risky", request: { scope: "calendar.read", resourcePattern: "primary", risk: "medium" } }))).toMatchObject({ outcome: "needs_approval", code: "approval_mode" });
+    expect(decide(ctx({ approvalMode: "ask_risky", grants: [grant({ risk: "medium" })], request: { scope: "calendar.read", resourcePattern: "primary", risk: "medium" } }))).toMatchObject({ outcome: "needs_approval", code: "approval_mode" });
   });
 
   it("autonomous allows medium risk with grant", () => {
-    expect(decide(ctx({ request: { scope: "calendar.read", resourcePattern: "primary", risk: "medium" } })).outcome).toBe("allow");
+    expect(decide(ctx({ grants: [grant({ risk: "medium" })], request: { scope: "calendar.read", resourcePattern: "primary", risk: "medium" } })).outcome).toBe("allow");
   });
 
   it("precedence: kill switch beats deny-by-default; frozen beats injection", () => {
@@ -193,6 +205,7 @@ describe("decide — precedence table", () => {
     expect(decide(ctx({ approvalMode: "ask_every_time" })).reasons[0]).toMatch(/ask before every action/i);
     expect(decide(ctx({
       approvalMode: "ask_risky",
+      grants: [grant({ risk: "medium" })],
       request: { scope: "calendar.read", resourcePattern: "primary", risk: "medium" },
     })).reasons[0]).toMatch(/risky actions/i);
     expect(decide(ctx()).reasons[0]).toMatch(/Covered by an active grant/);

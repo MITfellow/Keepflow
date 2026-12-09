@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
 import {
@@ -102,7 +102,7 @@ export async function startSubscription(
       planId: plan.id,
       priceMinor: plan.priceMinor,
       currency: plan.currency,
-      state: "active",
+      state: "pending",
       renewsAt: new Date(Date.now() + plan.renewsEveryDays * 24 * 60 * 60 * 1000),
     })
     .returning();
@@ -217,10 +217,15 @@ export async function redeemCode(
   if (rec.expiresAt && rec.expiresAt.getTime() < Date.now()) {
     throw new BillingError("conflict", "This code has expired.");
   }
-  await db
+  // Atomic claim: exactly one concurrent redeem wins.
+  const claimed = await db
     .update(redemptionCodes)
     .set({ redeemedByWorkspaceId: input.workspaceId, redeemedAt: new Date() })
-    .where(eq(redemptionCodes.id, rec.id));
+    .where(and(eq(redemptionCodes.id, rec.id), isNull(redemptionCodes.redeemedAt)))
+    .returning({ id: redemptionCodes.id });
+  if (!claimed[0]) {
+    throw new BillingError("conflict", "This code was already redeemed.");
+  }
   await postTransaction(db, {
     workspaceId: input.workspaceId,
     kind: "redemption",
@@ -299,10 +304,26 @@ export async function processWebhook(
   });
 
   const data = payload.data;
+
+  // Invoice binding: a payment webhook must reference a real open
+  // invoice with matching workspace + amount. Anything else defers —
+  // payload fields alone never mint credits.
+  async function matchInvoice(): Promise<typeof invoices.$inferSelect | null> {
+    if (!data.invoiceId) return null;
+    const rows = await db.select().from(invoices).where(eq(invoices.id, data.invoiceId));
+    const inv = rows[0];
+    if (!inv) return null;
+    if (data.workspaceId && inv.workspaceId !== data.workspaceId) return null;
+    if (data.amountMinor !== undefined && inv.amountMinor !== data.amountMinor) return null;
+    return inv;
+  }
+
   if (payload.type === "payment.succeeded" && data.kind === "topup") {
     if (!data.workspaceId || !data.amountMinor) {
       return { status: "deferred", reason: "missing workspaceId/amountMinor" };
     }
+    const inv = await matchInvoice();
+    if (!inv) return { status: "deferred", reason: "invoice not found or amount/workspace mismatch" };
     await postTransaction(db, {
       workspaceId: data.workspaceId,
       kind: "topup",
@@ -323,6 +344,8 @@ export async function processWebhook(
     if (!data.workspaceId || !data.planId || !data.amountMinor) {
       return { status: "deferred", reason: "missing subscription fields" };
     }
+    const inv = await matchInvoice();
+    if (!inv) return { status: "deferred", reason: "invoice not found or amount/workspace mismatch" };
     await postTransaction(db, {
       workspaceId: data.workspaceId,
       kind: "subscription_charge",
@@ -335,6 +358,12 @@ export async function processWebhook(
     });
     if (data.invoiceId) {
       await db.update(invoices).set({ state: "paid" }).where(eq(invoices.id, data.invoiceId));
+      if (inv.subscriptionId) {
+        await db
+          .update(subscriptions)
+          .set({ state: "active", updatedAt: new Date() })
+          .where(eq(subscriptions.id, inv.subscriptionId));
+      }
     }
     return { status: "processed", outcome: "subscription_charged" };
   }

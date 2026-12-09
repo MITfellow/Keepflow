@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { subscriptions, users, workspaces, workspaceMembers } from "../db/schema.js";
-import { createSession, destroySession, hashPassword, requireAuth, userByEmail, verifyPassword } from "../auth.js";
+import { createSession, destroySession, DUMMY_PASSWORD_HASH, hashPassword, requireAuth, userByEmail, verifyPassword } from "../auth.js";
 import { recordAudit } from "../audit.js";
 import { errorResponses, jsonSchema } from "../openapi.js";
 import { desc, eq } from "drizzle-orm";
@@ -94,8 +94,10 @@ export function registerAuthRoutes(app: FastifyInstance, databaseUrl: string | u
     const db = getDb(databaseUrl);
     if (!db) return reply.status(503).send({ error: { code: "not_configured", message: "Database is not configured." } });
     const user = await userByEmail(db, parsed.data.email);
-    // Generic failure for unknown email AND wrong password (no enumeration).
-    if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
+    // Always run scrypt (dummy hash for unknown emails) so timing does
+    // not reveal account existence; failure stays generic either way.
+    const passwordOk = verifyPassword(parsed.data.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !passwordOk) {
       return reply.status(401).send({ error: { code: "invalid_credentials", message: "Email or password is incorrect." } });
     }
     await createSession(db, user.id, reply);
