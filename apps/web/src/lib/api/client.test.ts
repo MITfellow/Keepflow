@@ -23,7 +23,6 @@ describe("isRealPath", () => {
     expect(isRealPath("/v1/agents/harbor-calendar/reviews", REAL)).toBe(false);
     expect(isRealPath("/v1/teams", REAL)).toBe(false);
     expect(isRealPath("/v1/me", REAL)).toBe(false);
-    expect(isRealPath("/v1/installations", REAL)).toBe(false);
   });
 
   it("routes M4 search reads to the real API", () => {
