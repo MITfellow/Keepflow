@@ -58,9 +58,51 @@ export default function GettingStartedPage() {
       <h2>Explore</h2>
       <ul className="card-grid">
         <li>
+          <a href="/quickstart">
+            <h2>Local quickstart</h2>
+            <p>Clone, install, migrate, seed, and run the full stack locally.</p>
+          </a>
+        </li>
+        <li>
+          <a href="/authentication">
+            <h2>Authentication</h2>
+            <p>Signup, login, sessions, and your profile summary.</p>
+          </a>
+        </li>
+        <li>
+          <a href="/workspaces">
+            <h2>Workspaces &amp; members</h2>
+            <p>Tenancy boundary: roles, members, and invites.</p>
+          </a>
+        </li>
+        <li>
+          <a href="/catalog">
+            <h2>Catalog</h2>
+            <p>Browse published agents with filters and pinned versions.</p>
+          </a>
+        </li>
+        <li>
+          <a href="/search">
+            <h2>Search</h2>
+            <p>Hybrid full-text + typo-tolerant ranking, facets, autocomplete.</p>
+          </a>
+        </li>
+        <li>
+          <a href="/packages">
+            <h2>Agent packages</h2>
+            <p>Manifest format, validator rules, signing, admin CLI pipeline.</p>
+          </a>
+        </li>
+        <li>
           <a href="/api">
             <h2>API reference</h2>
             <p>Every shipped endpoint, generated from the same schemas the server validates with.</p>
+          </a>
+        </li>
+        <li>
+          <a href="/errors">
+            <h2>Errors</h2>
+            <p>One error shape, stable codes, honest not-configured states.</p>
           </a>
         </li>
         <li>
