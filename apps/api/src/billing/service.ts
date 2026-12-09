@@ -304,6 +304,14 @@ export async function processWebhook(
   });
 
   const data = payload.data;
+  const defer = async (reason: string): Promise<WebhookResult> => {
+    // Deferred events must be replayable (out-of-order webhooks). Remove the
+    // dedupe marker so a later retry can converge instead of being dropped.
+    await db
+      .delete(webhookEvents)
+      .where(and(eq(webhookEvents.provider, providerName), eq(webhookEvents.eventId, payload.id)));
+    return { status: "deferred", reason };
+  };
 
   // Invoice binding: a payment webhook must reference a real open
   // invoice with matching workspace + amount. Anything else defers —
@@ -320,10 +328,10 @@ export async function processWebhook(
 
   if (payload.type === "payment.succeeded" && data.kind === "topup") {
     if (!data.workspaceId || !data.amountMinor) {
-      return { status: "deferred", reason: "missing workspaceId/amountMinor" };
+      return await defer("missing workspaceId/amountMinor");
     }
     const inv = await matchInvoice();
-    if (!inv) return { status: "deferred", reason: "invoice not found or amount/workspace mismatch" };
+    if (!inv) return await defer("invoice not found or amount/workspace mismatch");
     await postTransaction(db, {
       workspaceId: data.workspaceId,
       kind: "topup",
@@ -342,10 +350,10 @@ export async function processWebhook(
 
   if (payload.type === "payment.succeeded" && data.kind === "subscription") {
     if (!data.workspaceId || !data.planId || !data.amountMinor) {
-      return { status: "deferred", reason: "missing subscription fields" };
+      return await defer("missing subscription fields");
     }
     const inv = await matchInvoice();
-    if (!inv) return { status: "deferred", reason: "invoice not found or amount/workspace mismatch" };
+    if (!inv) return await defer("invoice not found or amount/workspace mismatch");
     await postTransaction(db, {
       workspaceId: data.workspaceId,
       kind: "subscription_charge",
@@ -370,14 +378,14 @@ export async function processWebhook(
 
   if (payload.type === "subscription.renewed") {
     const subId = data.subscriptionId;
-    if (!subId) return { status: "deferred", reason: "missing subscriptionId" };
+    if (!subId) return await defer("missing subscriptionId");
     const rows = await db.select().from(subscriptions).where(eq(subscriptions.id, subId));
     const sub = rows[0];
     if (!sub) {
       // Out of order: renewal arrived before the subscription row.
       // Defer honestly instead of inventing state; a replay of the
       // created event + this event later will converge. Recorded.
-      return { status: "deferred", reason: "subscription not found yet" };
+      return await defer("subscription not found yet");
     }
     await db
       .update(subscriptions)
