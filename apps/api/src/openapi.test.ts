@@ -94,6 +94,12 @@ describe("openapi generation", () => {
       "/v1/agents/{slug}/evals",
       "/v1/agents/{slug}/evals/run",
       "/v1/agents/{slug}/related",
+      "/v1/teams",
+      "/v1/teams/{slug}",
+      "/v1/workspaces/{id}/teams/{slug}/install",
+      "/v1/workspaces/{id}/teams/{slug}/runs",
+      "/v1/workspaces/{id}/team-runs/{runId}",
+      "/v1/workspaces/{id}/team-runs/{runId}/resume",
     ]) {
       expect(spec.paths, path).toHaveProperty(path);
     }

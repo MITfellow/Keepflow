@@ -8,6 +8,11 @@ export const metadata: Metadata = {
 const ENTRIES = [
   {
     date: "2026-12-09",
+    title: "M11 teams (DAG runtime)",
+    body: "Team definitions are validated DAGs — cycles, self-loops, fan-out >3, depth >5, unknown members, and negative budgets are impossible to store (property-tested). Installing a team pins every member and returns one combined permission review. Execution runs nodes in topo order with per-node traces and a shared budget that stops overruns; an approval pause inside a node pauses the team and resumes cleanly. Three first-party teams seeded: Morning Brief, Money Check, Trip Studio.",
+  },
+  {
+    date: "2026-12-09",
     title: "M10 reviews, evals, trust score",
     body: "Reviews with verified-run badges computed from logged completions (one per user, upsert), helpful-vote toggles, and four sort orders. Run-derived success stats are computed server-side with sample size and timestamp — never invented. Trust score (0–100) blends success/rating/eval/confidence and honestly returns null 'Not enough runs yet' under 10 samples. Eval harness runs reproducible dry-run suites stored with sample sizes; runs are admin-gated.",
   },

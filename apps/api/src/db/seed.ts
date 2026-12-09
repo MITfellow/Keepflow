@@ -7,6 +7,7 @@ import {
 import { recordAudit } from "../audit.js";
 import { contentHashOf } from "../catalog/canonical.js";
 import { TOOL_SEEDS } from "../gateway/registry.js";
+import { TEAM_SEEDS, importTeam } from "../teams/service.js";
 import { closeDb, getDb, type Db } from "./client.js";
 import { agents, agentVersions, publishers, tools } from "./schema.js";
 
@@ -374,6 +375,11 @@ export async function runSeed(db: Db): Promise<SeedResult> {
         target: tools.slug,
         set: { name: t.name, type: t.type, tagline: t.tagline, description: t.description, scopes: t.scopes },
       });
+  }
+
+  // First-party teams (M11): validated DAG definitions, idempotent upsert.
+  for (const def of TEAM_SEEDS) {
+    await importTeam(db, def, "seed");
   }
 
   return { publishers: PUBLISHER_SEEDS.length, agents: AGENT_SEEDS.length, versions: versionCount };

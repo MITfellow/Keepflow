@@ -91,6 +91,13 @@ const ROWS: Row[] = [
   { method: "GET", path: "/v1/agents/{slug}/evals", auth: "—", desc: "Latest stored eval result per suite (score + sampleSize + date)." },
   { method: "POST", path: "/v1/agents/{slug}/evals/run", auth: "Admin", desc: "Run the eval suite (dry-run tasks through the runtime). Reproducible on the deterministic provider." },
   { method: "GET", path: "/v1/agents/{slug}/related", auth: "—", desc: "Related agents from the same primary category, excluding self." },
+  { method: "GET", path: "/v1/teams", auth: "—", desc: "Registered teams (DAG definitions validated at import)." },
+  { method: "GET", path: "/v1/teams/{slug}", auth: "—", desc: "One team: members, edges, handoffs." },
+  { method: "POST", path: "/v1/teams", auth: "Admin", desc: "Import a team definition (admin). Cycles/fan-out/depth/budget violations rejected." },
+  { method: "POST", path: "/v1/workspaces/{id}/teams/{slug}/install", auth: "Member", desc: "Install all members at pinned versions; returns combined permissions for one review." },
+  { method: "POST", path: "/v1/workspaces/{id}/teams/{slug}/runs", auth: "Member", desc: "Execute in topo order with a shared budget; per-node traces. Pauses when a node needs approval." },
+  { method: "GET", path: "/v1/workspaces/{id}/team-runs/{runId}", auth: "Member", desc: "Team run state + node traces." },
+  { method: "POST", path: "/v1/workspaces/{id}/team-runs/{runId}/resume", auth: "Member", desc: "Resume after the paused node's approval decision." },
 ];
 
 export default function ApiPage() {

@@ -20,7 +20,7 @@ describe("isRealPath", () => {
   });
 
   it("keeps subresources and non-catalog resources on the mock", () => {
-    expect(isRealPath("/v1/teams", REAL)).toBe(false);
+    expect(isRealPath("/v1/teams", REAL)).toBe(true); // real since M11
     expect(isRealPath("/v1/me", REAL)).toBe(false);
   });
 

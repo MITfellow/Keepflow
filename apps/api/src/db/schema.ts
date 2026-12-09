@@ -453,3 +453,14 @@ export const evalResults = pgTable("eval_results", {
   detail: jsonb("detail").notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Teams (M11): validated DAG definitions; runs ride the runs table. */
+export const teams = pgTable("teams", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  summary: text("summary").notNull(),
+  definition: jsonb("definition").notNull(),
+  costPerRunMinor: bigint("cost_per_run_minor", { mode: "number" }).notNull().default(0),
+  ...timestamps,
+});
