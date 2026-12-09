@@ -12,8 +12,10 @@
 import { fingerprintCommand, sha256Hex } from "@agentstore/arp-spec";
 import {
   AgentStoreError,
+  ContinueAsNewSignal,
   InvalidArgumentError,
   NondeterminismError,
+  SagaIncompleteError,
   UnsupportedError,
   runFailCodeFor,
 } from "./errors.js";
@@ -38,16 +40,26 @@ import {
   type ToolRef,
 } from "./context.js";
 
+export type ExecutionMode = "durable" | "checkpoint" | "replay";
+
 export interface AgentDefinition<I, O> {
   name: string;
   /** Alias for name (05 EX-01 spelling); name wins when both are set. */
   id?: string;
   version?: string;
+  /** Execution mode (04 §2): `durable` (replay, default) or `checkpoint`; `replay` aliases `durable`. */
+  mode?: ExecutionMode;
   input: SchemaLike<I>;
   output: SchemaLike<O>;
   tiers?: ModelTier[];
   tools?: ReadonlyArray<ToolRef<unknown, unknown>>;
   run(ctx: AgentContext<I>): Promise<O> | O;
+}
+
+function normalizeAgentMode(mode: ExecutionMode | undefined): "durable" | "checkpoint" | undefined {
+  if (mode === "checkpoint") return "checkpoint";
+  if (mode === "durable" || mode === "replay") return "durable";
+  return undefined;
 }
 
 function shapeKeysOf(schema: unknown): string[] | null {
@@ -134,16 +146,20 @@ export async function serve<I, O>(
   const session = new ArpSession(lengthPrefixed);
   const loopPromise = session.startReceiveLoop();
 
+  const defMode = normalizeAgentMode(agentDef.mode);
+  const defaultCaps = defMode === "checkpoint" ? ["checkpoint"] : [...DEFAULT_CAPABILITIES];
   const connectOpts: ConnectOptions = {
     ...(opts.sdk !== undefined ? { sdk: opts.sdk } : {}),
-    capabilities: [...(opts.capabilities ?? DEFAULT_CAPABILITIES)],
+    capabilities: [...(opts.capabilities ?? defaultCaps)],
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   };
   const handshake = await performHandshake(session, connectOpts);
   const granted = handshake.grantedCapabilities;
   const limits = handshake.limits;
   const runContext = handshake.runContext;
-  const executionMode = typeof runContext["execution_mode"] === "string" ? runContext["execution_mode"] : "durable";
+  const rcModeRaw = typeof runContext["execution_mode"] === "string" ? runContext["execution_mode"] : "durable";
+  const rcMode = rcModeRaw === "replay" ? "durable" : rcModeRaw;
+  const executionMode = defMode ?? rcMode;
   const recordingEnabled = granted.includes("durable_replay") && executionMode === "durable";
 
   let currentContext: AgentContextImpl<I> | null = null;
@@ -164,7 +180,11 @@ export async function serve<I, O>(
     if (msg.method === "cancel") {
       currentAbort?.abort();
     }
-    // Other host notifications (timers/signals/approvals…) have no M2 consumer.
+    // M3: timers/signals/approvals/input/child/trigger/budget notifications
+    // resolve pending waits inside the live context.
+    if (currentContext !== null) {
+      currentContext.handleNotification(msg);
+    }
   });
 
   async function fetchHistory(): Promise<HistoryEventLike[]> {
@@ -211,6 +231,11 @@ export async function serve<I, O>(
 
   function headerInput(events: HistoryEventLike[]): { found: boolean; input: unknown } {
     for (const ev of events) {
+      // Successor segments seed input from continueAsNew `state`
+      // (coordinator segment.header payload.state — F6 fix).
+      if (isRecord(ev.payload) && ev.kind.includes("header") && "state" in ev.payload) {
+        return { found: true, input: ev.payload["state"] };
+      }
       if (isRecord(ev.payload) && "input" in ev.payload && (ev.kind.includes("started") || ev.kind.includes("header"))) {
         return { found: true, input: ev.payload["input"] };
       }
@@ -227,6 +252,7 @@ export async function serve<I, O>(
       else opts.signal.addEventListener("abort", linkOuter, { once: true });
     }
     const runId = session.runId ?? "";
+    let activeCtx: AgentContextImpl<I> | null = null;
     try {
       void isResume;
       const events = await fetchHistory();
@@ -274,6 +300,24 @@ export async function serve<I, O>(
         );
       }
 
+      // Checkpoint mode resume: load the latest (or addressed) checkpoint
+      // and expose its payload as ctx.checkpointState (04 §2.2).
+      let checkpointState: unknown;
+      if (executionMode === "checkpoint") {
+        try {
+          const loadParams: Record<string, unknown> = {};
+          const ref = params["checkpoint_ref"] ?? params["checkpoint_id"];
+          if (typeof ref === "string" && ref !== "") loadParams["checkpoint_id"] = ref;
+          else if (isRecord(ref) && typeof ref["checkpoint_id"] === "string") loadParams["checkpoint_id"] = ref["checkpoint_id"];
+          const loaded = await session.request<Record<string, unknown>>("checkpoint.load", loadParams, {
+            signal: abortController.signal,
+          });
+          checkpointState = loaded["payload"] ?? loaded["state"];
+        } catch {
+          checkpointState = undefined; // no checkpoint yet (fresh run)
+        }
+      }
+
       const ctx = new AgentContextImpl<I>({
         session,
         runContext,
@@ -285,10 +329,20 @@ export async function serve<I, O>(
         abortController,
         historyEvents: rest,
         anchorSeedMs,
+        executionMode,
+        checkpointState,
       });
+      activeCtx = ctx;
       currentContext = ctx;
 
+      // Anchor ctx.now() for fresh runs: the run.input append above is the
+      // first host-recorded event when the handshake carried no start time
+      // (simulator run_context has no started_at; real hosts may send one
+      // via run.start/replay_info, which extractAnchorMs prefers).
+      await ctx.refreshAnchor();
+
       const output = await agentDef.run(ctx);
+      await ctx.flushPendingRecords();
       ctx.assertFullyConsumed();
       const validatedOutput = validateWithSchema(agentDef.output, output, "agent output");
       const completeParams: Record<string, unknown> = { output: validatedOutput };
@@ -301,7 +355,17 @@ export async function serve<I, O>(
         idempotencyKey: sha256Hex(Buffer.from(`${runId}|run.complete`, "utf8")),
       });
     } catch (err) {
+      if (err instanceof ContinueAsNewSignal) {
+        // Segment closed atomically host-side (04 §8.2): the old segment
+        // must not send run.complete/run.fail.
+        return;
+      }
       const agentErr = normalizeError(err);
+      // Saga rollback on failure/cancel (shielded, LIFO, best-effort);
+      // skipped on replay mismatch, where compensations would mismatch too.
+      if (activeCtx !== null && !(agentErr instanceof NondeterminismError)) {
+        await activeCtx.rollbackSagas(agentErr).catch(() => undefined);
+      }
       if (agentErr instanceof NondeterminismError) {
         void session
           .notify("error.report", {
@@ -316,11 +380,25 @@ export async function serve<I, O>(
           })
           .catch(() => undefined);
       }
+      const sagaIncomplete =
+        agentErr instanceof SagaIncompleteError || (activeCtx !== null && activeCtx.sagaIncomplete);
       const failParams: Record<string, unknown> = {
-        code: runFailCodeFor(agentErr),
+        code: sagaIncomplete && agentErr.code === "cancelled" ? "internal" : runFailCodeFor(agentErr),
         message: agentErr.message,
       };
-      if (agentErr.subcode !== undefined) failParams["details"] = { subcode: agentErr.subcode };
+      if (sagaIncomplete) {
+        failParams["details"] = {
+          subcode: "saga_incomplete",
+          failures:
+            agentErr instanceof SagaIncompleteError
+              ? agentErr.failures
+              : activeCtx !== null
+                ? activeCtx.sagaFailures
+                : [],
+        };
+      } else if (agentErr.subcode !== undefined) {
+        failParams["details"] = { subcode: agentErr.subcode };
+      }
       await session
         .request("run.fail", failParams, {
           idempotencyKey: sha256Hex(Buffer.from(`${runId}|run.fail`, "utf8")),

@@ -49,6 +49,7 @@ __all__ = [
     "StepTimeoutError",
     "StepFailedError",
     "SagaCompensationFailedError",
+    "SagaIncompleteError",
     "ToolNotDeclaredError",
     "IdempotencyKeyRequiredError",
     "ModelTierNotDeclaredError",
@@ -346,6 +347,17 @@ class SagaCompensationFailedError(InternalError):
     default_subcode = "saga_compensation_failed"
 
 
+class SagaIncompleteError(SagaCompensationFailedError):
+    """Rollback did not complete: one or more compensations failed (04 §15.4).
+
+    ARP code ``internal`` with ``details.subcode="saga_incomplete"``; the
+    original failure remains primary (attached as ``__cause__`` by callers).
+    """
+
+    sdk_code = "SAGA_INCOMPLETE"
+    default_subcode = "saga_incomplete"
+
+
 class ToolNotDeclaredError(PermissionDeniedError):
     sdk_code = "TOOL_NOT_DECLARED"
     default_subcode = "tool_not_declared"
@@ -458,6 +470,19 @@ ARP_CODE_TO_CLASS: dict[str, type[AgentStoreError]] = {
 }
 
 
+# App.A subcodes that refine a coarser ARP code (05 App.C freeze): the wire
+# .code is preserved, but the class follows the subcode so callers can catch
+# ApprovalTimeoutError / SagaIncompleteError / WaitTimeoutError directly.
+_SUBCODE_TO_CLASS: dict[str, type[AgentStoreError]] = {
+    "approval_timeout": ApprovalTimeoutError,
+    "approval_denied": ApprovalDeniedError,
+    "approval_expired": ApprovalExpiredError,
+    "saga_incomplete": SagaIncompleteError,
+    "saga_compensation_failed": SagaCompensationFailedError,
+    "wait_timeout": WaitTimeoutError,
+}
+
+
 def _body_from_wire_dict(data: dict[str, Any]) -> AgentStoreError:
     code = data.get("code")
     if not isinstance(code, str) or not code:
@@ -479,7 +504,7 @@ def _body_from_wire_dict(data: dict[str, Any]) -> AgentStoreError:
     )
     cause_raw = data.get("cause")
     cause = _body_from_wire_dict(cause_raw) if isinstance(cause_raw, dict) else None
-    cls = ARP_CODE_TO_CLASS.get(code, AgentStoreError)
+    cls = _SUBCODE_TO_CLASS.get(subcode or "", ARP_CODE_TO_CLASS.get(code, AgentStoreError))
     return cls(
         message,
         code=code,

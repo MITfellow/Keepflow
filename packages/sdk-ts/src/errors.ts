@@ -137,6 +137,108 @@ export class ModelOutputInvalidError extends ModelFailedError {
   }
 }
 
+/** Approval denied by the approver (M3 task; subcode `approval_denied`). */
+export class ApprovalDeniedError extends PermissionDeniedError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super(message, { subcode: "approval_denied", ...opts });
+    this.name = "ApprovalDeniedError";
+  }
+}
+
+/** Approval expired before a decision (subcode `approval_expired`). */
+export class ApprovalExpiredError extends PermissionDeniedError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super(message, { subcode: "approval_expired", ...opts });
+    this.name = "ApprovalExpiredError";
+  }
+}
+
+/** Approval wait timed out (or escalated) without a decision. */
+export class ApprovalTimeoutError extends DeadlineExceededError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super(message, { subcode: "approval_timeout", ...opts });
+    this.name = "ApprovalTimeoutError";
+  }
+}
+
+/** Structured input still invalid after the bounded re-prompt rounds. */
+export class InputRejectedError extends InvalidArgumentError {
+  readonly fieldErrors: Array<{ path: string; message: string }>;
+
+  constructor(message: string, fieldErrors: Array<{ path: string; message: string }> = [], opts: AgentStoreErrorOptions = {}) {
+    super(message, { subcode: "input_rejected", ...opts });
+    this.name = "InputRejectedError";
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+/** Input-form wait timed out under a throw/reject `onTimeout` policy. */
+export class InputTimeoutError extends DeadlineExceededError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super(message, { subcode: "input_timeout", ...opts });
+    this.name = "InputTimeoutError";
+  }
+}
+
+/** A wait (signal/trigger/child) elapsed without a completion. */
+export class WaitTimeoutError extends DeadlineExceededError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super(message, { subcode: "wait_timeout", ...opts });
+    this.name = "WaitTimeoutError";
+  }
+}
+
+/** Scope timeoutMs elapsed; children observed cancellation. */
+export class ScopeTimeoutError extends DeadlineExceededError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super(message, { subcode: "scope_timeout", ...opts });
+    this.name = "ScopeTimeoutError";
+  }
+}
+
+/**
+ * One or more saga compensations failed terminally (04 §15.4:
+ * run fails with `details.subcode="saga_incomplete"`; the original
+ * error remains primary when the SDK attaches this to it).
+ */
+export class SagaIncompleteError extends AgentStoreError {
+  readonly failures: Array<{ name: string; message: string }>;
+
+  constructor(message: string, failures: Array<{ name: string; message: string }> = [], opts: AgentStoreErrorOptions = {}) {
+    super("internal", message, { subcode: "saga_incomplete", ...opts });
+    this.name = "SagaIncompleteError";
+    this.failures = failures;
+  }
+}
+
+/** Checkpoint state exceeds the configured checkpoint byte cap. */
+export class CheckpointTooLargeError extends AgentStoreError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super("payload_too_large", message, { subcode: "checkpoint_too_large", ...opts });
+    this.name = "CheckpointTooLargeError";
+  }
+}
+
+/**
+ * Internal terminal signal (not a run failure): `run.continue_as_new`
+ * succeeded; the old segment must not resume orchestration. `serve`
+ * intercepts this and ends the segment without run.complete/run.fail.
+ */
+export class ContinueAsNewSignal extends AgentStoreError {
+  readonly newRunId: string;
+  readonly state: unknown;
+
+  constructor(newRunId: string, state: unknown, message = "run continued as new") {
+    super("internal", message, { subcode: "continued_as_new" });
+    this.name = "ContinueAsNewSignal";
+    this.newRunId = newRunId;
+    this.state = state;
+  }
+}
+
+/** Alias kept for callers that phrase continueAsNew as an error type. */
+export const ContinueAsNewError = ContinueAsNewSignal;
+
 /** Replay fingerprint mismatch (04 §3.5). */
 export class NondeterminismError extends AgentStoreError {
   readonly expected: string;
@@ -181,6 +283,10 @@ const WIRE_CLASS_TABLE: Readonly<
   protocol_error: ProtocolError,
 };
 
+function isRecordLike(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Map a wire error body to the typed SDK error for its ARP code. */
 export function agentErrorFromWire(body: ArpErrorBodyLike): AgentStoreError {
   const opts: AgentStoreErrorOptions = { retryable: body.retryable ?? false };
@@ -196,6 +302,49 @@ export function agentErrorFromWire(body: ArpErrorBodyLike): AgentStoreError {
       historyIndex: typeof d["history_index"] === "number" ? d["history_index"] : -1,
       message: body.message,
     });
+  }
+  // M3 subcode-carrying classes: class survives a replay round-trip
+  // (recorded errors replay through agentErrorFromWire).
+  if (body.code === "permission_denied" && subcode === "approval_denied") {
+    return new ApprovalDeniedError(body.message, opts);
+  }
+  if (body.code === "permission_denied" && subcode === "approval_expired") {
+    return new ApprovalExpiredError(body.message, opts);
+  }
+  if (body.code === "deadline_exceeded" && (subcode === "approval_timeout" || subcode === "approval_escalated")) {
+    return new ApprovalTimeoutError(body.message, opts);
+  }
+  if (body.code === "invalid_argument" && subcode === "input_rejected") {
+    const raw = body.details?.["field_errors"];
+    const fieldErrors = Array.isArray(raw)
+      ? raw.filter(isRecordLike).map((e) => ({
+          path: typeof e["path"] === "string" ? e["path"] : "",
+          message: typeof e["message"] === "string" ? e["message"] : "invalid input",
+        }))
+      : [];
+    return new InputRejectedError(body.message, fieldErrors, opts);
+  }
+  if (body.code === "deadline_exceeded" && (subcode === "input_timeout" || subcode === "input_escalated")) {
+    return new InputTimeoutError(body.message, opts);
+  }
+  if (body.code === "deadline_exceeded" && subcode === "wait_timeout") {
+    return new WaitTimeoutError(body.message, opts);
+  }
+  if (body.code === "deadline_exceeded" && subcode === "scope_timeout") {
+    return new ScopeTimeoutError(body.message, opts);
+  }
+  if (body.code === "internal" && subcode === "saga_incomplete") {
+    const raw = body.details?.["failures"];
+    const failures = Array.isArray(raw)
+      ? raw.filter(isRecordLike).map((e) => ({
+          name: typeof e["name"] === "string" ? e["name"] : "unknown",
+          message: typeof e["message"] === "string" ? e["message"] : "compensation failed",
+        }))
+      : [];
+    return new SagaIncompleteError(body.message, failures, opts);
+  }
+  if (body.code === "payload_too_large" && subcode === "checkpoint_too_large") {
+    return new CheckpointTooLargeError(body.message, opts);
   }
   const Ctor = WIRE_CLASS_TABLE[body.code];
   if (Ctor !== undefined) return new Ctor(body.message, opts);

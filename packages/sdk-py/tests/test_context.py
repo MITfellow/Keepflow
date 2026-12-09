@@ -25,6 +25,7 @@ from agentstore_agent.errors import (
     IdempotencyKeyRequiredError,
     ModelOutputInvalidError,
     ModelTierNotDeclaredError,
+    PermissionDeniedError,
     QuotaExceededError,
     ToolNotDeclaredError,
     UnsupportedError,
@@ -280,17 +281,13 @@ class ModelObjectTests(unittest.IsolatedAsyncioTestCase):
 
 class StubAndLogTests(unittest.IsolatedAsyncioTestCase):
     async def test_m3_stubs_raise_unsupported(self) -> None:
+        # M3 surfaces are implemented; memory/artifacts/secrets/input-request
+        # and child spawn remain honest UnsupportedError stubs (M4+).
         ctx = make_ctx()
-        with self.assertRaises(UnsupportedError):
-            await ctx.approval.request(key="k")
         with self.assertRaises(UnsupportedError):
             await ctx.memory.user.get("key")
         with self.assertRaises(UnsupportedError):
             await ctx.memory.run.put("key", {"v": 1})
-        with self.assertRaises(UnsupportedError):
-            await ctx.sleep(1000)
-        with self.assertRaises(UnsupportedError):
-            await ctx.signal.wait_for("sig")
         with self.assertRaises(UnsupportedError):
             await ctx.artifacts.put({})
         with self.assertRaises(UnsupportedError):
@@ -298,10 +295,12 @@ class StubAndLogTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UnsupportedError):
             await ctx.request_input(key="k")
         with self.assertRaises(UnsupportedError):
+            await ctx.spawn_child("child")
+        # checkpoint is legal only in checkpoint mode (App.C).
+        with self.assertRaises(PermissionDeniedError):
             await ctx.checkpoint({"cursor": "1"})
-        with self.assertRaises(UnsupportedError):
-            async with ctx.scope():
-                pass
+        async with ctx.scope():
+            pass
         self.assertEqual(ctx.patched("anything"), False)
 
     async def test_log_schedules_notification(self) -> None:

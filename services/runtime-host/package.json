@@ -12,10 +12,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@agentstore/arp-spec": "workspace:*"
+    "@agentstore/arp-spec": "workspace:*",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
   },

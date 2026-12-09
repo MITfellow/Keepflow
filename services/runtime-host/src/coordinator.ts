@@ -14,15 +14,22 @@
  *    $secret_ref substitution into declared credential slots only
  *  - model.generate -> ModelGateway port (non-streaming only in M2)
  *  - in-memory budget ledger (reserve/settle/release/split + spawn escrow),
- *    secret handle registry, timer/wait registries (tick()-driven; the real
- *    durable scheduler is M3)
- *  - run lifecycle transitions per 04 §15.1 (assertTransition)
+ *    secret handle registry, timer/wait registries (tick()-driven; M3 adds
+ *    the durable TimerStore port — PG timers survive restart)
+ *  - run lifecycle transitions per 04 §15.1 (assertTransition) plus §15.2
+ *    pending-wait state derivation (sleeping/waiting_signal/waiting_input)
+ *  - cross-run signal routing via an injected SignalHub (M3): same-tenant
+ *    peer delivery persisted in the target run's history, cross-tenant
+ *    answers not_found
  *
  * Scope honesty: memory/artifact/checkpoint/streaming/agent.call methods
  * are capability-gated, then answered `unsupported` (not_in_m2_skeleton)
- * rather than faked. Atomicity of history-append + dedupe-record is a
- * sequenced in-memory pair here; the PostgreSQL history adapter must make
- * it one transaction (R-1).
+ * rather than faked. The PostgreSQL history adapter (M3) makes each
+ * append — and the continueAsNew close — one transaction under a per-run
+ * advisory lock; the append+dedupe-record pair is still sequenced across
+ * the (process-local) dedupe store and history, not one cross-store
+ * transaction, so a crash between them replays per the idempotency matrix
+ * (R-1 honesty note in 03 §6.14).
  *
  * One coordinator owns one run segment. Session death (transport close /
  * crash) is fenceAttempt(): the durable-ish in-memory state (history via
@@ -31,6 +38,7 @@
  * run.resume carrying the history count. The ScriptedAgent in tests plays
  * the agent side across attempts.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
 import { canonicalBytes, fingerprintCommand, sha256Hex } from "@agentstore/arp-spec/canonical";
@@ -47,6 +55,7 @@ import {
   CAPABILITY_REGISTRY,
   H2A_NOTIFICATIONS,
   H2A_REQUESTS,
+  HistoryConflictError,
   HostError,
   IDEMPOTENCY_REQUIRED,
   ModelGatewayError,
@@ -72,8 +81,10 @@ import {
   type RunKey,
   type SandboxRunner,
   type TenantKind,
+  type TenantRef,
   type ToolGateway,
 } from "./ports.js";
+import { InMemoryTimerStore, type TimerStore } from "./timers.js";
 
 export type ExecutionMode = "durable" | "checkpoint";
 
@@ -149,6 +160,15 @@ export class ManualClock {
     this.ms += ms;
     return this.ms;
   }
+
+  /** Set the clock to an absolute epoch ms (monotonic: never backwards). */
+  setNowMs(ms: number): number {
+    if (!Number.isFinite(ms) || ms < this.ms) {
+      throw new RangeError(`ManualClock.setNowMs: ms must be finite and >= current time (${this.ms}), got ${String(ms)}`);
+    }
+    this.ms = ms;
+    return this.ms;
+  }
 }
 
 // ---------------------------------------------------------------------- config
@@ -218,6 +238,13 @@ export interface CoordinatorConfig {
   locale?: string;
   timezone?: string;
   dryRun?: boolean;
+  /**
+   * Fast-wait threshold (04 §5.2): a sole pending timeout wait whose
+   * remaining time exceeds this parks the run in `sleeping` (worker
+   * released); at/below it the run stays `running` (fast-wait).
+   * Default 5000ms (04 §15.1 table).
+   */
+  fastWaitThresholdMs?: number;
 }
 
 export type AuditRecord = Record<string, unknown> & {
@@ -229,6 +256,17 @@ export type AuditRecord = Record<string, unknown> & {
 
 export interface CoordinatorDeps {
   history: HistoryStore;
+  /**
+   * Durable timer store. Default: InMemoryTimerStore (non-durable).
+   * Inject PgTimerStore for restart-surviving timers (M3).
+   */
+  timers?: TimerStore;
+  /**
+   * Cross-run signal routing hub. When supplied, this coordinator
+   * registers itself so `signal.send` can reach same-tenant peer runs
+   * (child/parent/run targets); cross-tenant targets answer not_found.
+   */
+  signalHub?: SignalHub;
   /** Default: UnavailableToolGateway. Kernel is enforced before any call. */
   toolGateway?: ToolGateway;
   /** Default: UnavailableModelGateway (never fakes completions). */
@@ -266,6 +304,8 @@ interface WaitRec {
   child_run_id?: string;
   timer_id?: string;
   step_path: string;
+  /** Clock ms when the wait registered (waiting_reason.since). */
+  sinceMs: number;
 }
 
 interface TimerRec {
@@ -276,7 +316,52 @@ interface TimerRec {
   status: "pending" | "fired" | "cancelled";
   step_path: string;
   creationSeq: number;
+  /** timer.start {park:true}: explicit park (sleeping regardless of threshold). */
+  park?: boolean;
 }
+
+export interface WaitingReason {
+  kind: "signal" | "approval" | "input" | "child" | "timeout" | "trigger";
+  source_id: string;
+  since: string;
+  deadline: string | null;
+  step_path: string;
+}
+
+/**
+ * Cross-run signal hub (M3): coordinators register by (tenant, run_id) so
+ * a run's `signal.send` can deliver into a same-tenant peer's inbox —
+ * persisted as signal.delivered events in the TARGET run's history.
+ * Lookup is tenant-exact; a run id that exists only under another tenant
+ * is indistinguishable from missing (not_found, no cross-tenant leak).
+ */
+export interface SignalHub {
+  register(coordinator: ExecutionCoordinator): void;
+  unregister(coordinator: ExecutionCoordinator): void;
+  lookup(tenant: TenantRef, runId: string): ExecutionCoordinator | null;
+}
+
+export class InMemorySignalHub implements SignalHub {
+  private readonly byKey = new Map<string, ExecutionCoordinator>();
+
+  private key(tenant: TenantRef, runId: string): string {
+    return `${tenant.tenantKind}\\u0000${tenant.tenantId}\\u0000${runId}`;
+  }
+
+  register(coordinator: ExecutionCoordinator): void {
+    this.byKey.set(this.key(coordinator.tenantRef, coordinator.currentRunId), coordinator);
+  }
+
+  unregister(coordinator: ExecutionCoordinator): void {
+    this.byKey.delete(this.key(coordinator.tenantRef, coordinator.currentRunId));
+  }
+
+  lookup(tenant: TenantRef, runId: string): ExecutionCoordinator | null {
+    return this.byKey.get(this.key(tenant, runId)) ?? null;
+  }
+}
+
+let coordinatorInstanceCounter = 0;
 
 const CAPABILITY_FOR: Record<string, string> = {
   "history.read": "durable_replay",
@@ -389,13 +474,17 @@ class DedupeStore {
   }
 
   aliasRun(oldRunId: string, newRunId: string): void {
-    const entries: Array<[string, DedupeEntry]> = [];
+    // MOVE semantics (F5): successor replaces predecessor — old keys
+    // are deleted, never copied-and-kept (copying made chains quadratic).
+    const prefix = `${oldRunId}\u0000`;
+    const entries: Array<[string, string, DedupeEntry]> = [];
     for (const [key, entry] of this.map.entries()) {
-      if (key.startsWith(`${oldRunId} `)) {
-        entries.push([`${newRunId} ${key.slice(oldRunId.length + 1)}`, entry]);
+      if (key.startsWith(prefix)) {
+        entries.push([key, `${newRunId}\u0000${key.slice(oldRunId.length + 1)}`, entry]);
       }
     }
-    for (const [key, entry] of entries) this.map.set(key, entry);
+    for (const [oldKey] of entries) this.map.delete(oldKey);
+    for (const [, newKey, entry] of entries) this.map.set(newKey, entry);
   }
 }
 
@@ -419,6 +508,12 @@ export class ExecutionCoordinator {
   readonly patchedMarkers: string[];
 
   private readonly depsHistory: HistoryStore;
+  private readonly timerStore: TimerStore;
+  private readonly signalHub?: SignalHub;
+  readonly fastWaitThresholdMs: number;
+  private readonly instanceSeq = ++coordinatorInstanceCounter;
+  private manualPark = false;
+  private bufferedSignalsRestored = false;
   private readonly toolGateway: ToolGateway;
   private readonly modelGateway: ModelGateway;
   private readonly kernelPolicy: KernelPolicy;
@@ -430,6 +525,11 @@ export class ExecutionCoordinator {
   private _runState: RunState = "queued";
   private terminated = false;
   private outSeq = 0;
+  private sessionEpoch = 0;
+  private readonly seqByEpoch = new Map<number, number>();
+  private readonly epochAls = new AsyncLocalStorage<number>();
+  private handleChain: Promise<void> = Promise.resolve();
+  private appendChain: Promise<void> = Promise.resolve();
   private lastReceivedSeq = 0;
   private runId: string;
   private attempt: number;
@@ -461,6 +561,13 @@ export class ExecutionCoordinator {
     this.config = config;
     this.clock = deps.clock ?? new ManualClock();
     this.depsHistory = deps.history;
+    this.timerStore = deps.timers ?? new InMemoryTimerStore();
+    if (deps.signalHub !== undefined) this.signalHub = deps.signalHub;
+    const fastWait = config.fastWaitThresholdMs ?? 5000;
+    if (!Number.isInteger(fastWait) || fastWait < 0) {
+      throw new RangeError(`CoordinatorConfig.fastWaitThresholdMs must be a non-negative integer, got ${String(fastWait)}`);
+    }
+    this.fastWaitThresholdMs = fastWait;
     this.toolGateway = deps.toolGateway ?? new UnavailableToolGateway();
     this.modelGateway = deps.modelGateway ?? new UnavailableModelGateway();
     this.kernelPolicy = deps.kernelPolicy ?? new DenyByDefaultKernelPolicy();
@@ -484,6 +591,127 @@ export class ExecutionCoordinator {
       spent_minor: 0,
       reservations: [],
     };
+    this.signalHub?.register(this);
+  }
+
+  get tenantRef(): TenantRef {
+    return { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId };
+  }
+
+  /** Lease owner identity for durable timer claims (process-unique, no idGen consumption). */
+  private timerOwnerId(): string {
+    return `coord:${this.config.tenantKind}:${this.config.tenantId}:${this.runId}:a${this.attempt}:s${this.segmentSeq}:#${this.instanceSeq}`;
+  }
+
+  /** Queue host-originated outbound messages (peer deliveries) for the transport loop to flush. */
+  queueOutboundMessages(msgs: ArpMessage[]): void {
+    this.outboundQueue.push(...msgs);
+  }
+
+  /** Drain queued outbound messages (peer signal/timer deliveries awaiting a transport flush). */
+  takeOutboundMessages(): ArpMessage[] {
+    return this.drainOutbound();
+  }
+
+  /** Same-tenant peer coordinator for a run id, via the signal hub (null when unrouted). */
+  peerCoordinator(runId: string): ExecutionCoordinator | null {
+    return this.signalHub?.lookup(this.tenantRef, runId) ?? null;
+  }
+
+  /** Explicit park: run enters sleeping (worker released) until unpark() or wake. */
+  park(): void {
+    this.manualPark = true;
+    this.deriveRunStateFromPendingWaits();
+    this.auditHost("run_parked");
+  }
+
+  /** Release an explicit park; state re-derives from pending waits. */
+  unpark(): void {
+    this.manualPark = false;
+    this.deriveRunStateFromPendingWaits();
+    this.auditHost("run_unparked");
+  }
+
+  /**
+   * Structured waiting_reason (04 §6.4/§15.2): the highest-precedence
+   * pending wait (approval/input > signal/trigger > child > timeout;
+   * ties broken by lowest step_path), or null when nothing is pending.
+   */
+  waitingReason(): WaitingReason | null {
+    const pending = [...this.waits.values()].filter((w) => w.status === "pending");
+    if (pending.length === 0) return null;
+    const rank = (kind: string): number =>
+      kind === "approval" || kind === "input" ? 0 : kind === "signal" || kind === "trigger" ? 1 : kind === "run.await" ? 2 : 3;
+    pending.sort((a, b) => rank(a.kind) - rank(b.kind) || (a.step_path < b.step_path ? -1 : a.step_path > b.step_path ? 1 : 0));
+    const w = pending[0] as WaitRec;
+    const kindMap: Record<string, WaitingReason["kind"]> = {
+      approval: "approval",
+      input: "input",
+      signal: "signal",
+      trigger: "trigger",
+      "run.await": "child",
+      timer: "timeout",
+    };
+    const timer = w.timer_id !== undefined ? this.timers.get(w.timer_id) : undefined;
+    return {
+      kind: kindMap[w.kind] ?? "timeout",
+      source_id: w.approval_id ?? w.input_id ?? w.signal_name ?? w.child_run_id ?? w.timer_id ?? w.wait_id,
+      since: new Date(w.sinceMs).toISOString(),
+      deadline: timer !== undefined ? new Date(timer.scheduledForMs).toISOString() : null,
+      step_path: w.step_path,
+    };
+  }
+
+  /**
+   * Run-state derivation from pending waits (04 §15.1/§15.2, wins over
+   * §6.4 for child waits): explicit park -> sleeping; any approval/input
+   * -> waiting_input; else any signal/trigger/child -> waiting_signal;
+   * else a sole timeout wait beyond the fast-wait threshold (or an
+   * explicitly parked timer) -> sleeping; otherwise running (fast-wait).
+   * An overdue-but-unfired sole timer keeps a sleeping run sleeping —
+   * the wake transition happens when the timer actually fires, not when
+   * the clock merely passes scheduled_for during a re-derivation.
+   * Moves between blocked states go sleeping/waiting -> starting ->
+   * running (-> target), the only legal §15.1 path. No-op outside
+   * running/sleeping/waiting_* (queued/starting/paused/terminal runs
+   * derive when they next enter running).
+   */
+  private deriveRunStateFromPendingWaits(): void {
+    const current = this._runState;
+    if (current !== "running" && current !== "sleeping" && current !== "waiting_signal" && current !== "waiting_input") {
+      return;
+    }
+    const pending = [...this.waits.values()].filter((w) => w.status === "pending");
+    let desired: RunState;
+    if (this.manualPark) {
+      desired = "sleeping";
+    } else if (pending.length === 0) {
+      desired = "running";
+    } else if (pending.some((w) => w.kind === "approval" || w.kind === "input")) {
+      desired = "waiting_input";
+    } else if (pending.some((w) => w.kind === "signal" || w.kind === "trigger" || w.kind === "run.await")) {
+      desired = "waiting_signal";
+    } else if (pending.length === 1 && (pending[0] as WaitRec).kind === "timer") {
+      const w = pending[0] as WaitRec;
+      const timer = w.timer_id !== undefined ? this.timers.get(w.timer_id) : undefined;
+      const remainingMs = timer !== undefined ? timer.scheduledForMs - this.clock.nowMs() : 0;
+      desired =
+        timer?.park === true || remainingMs > this.fastWaitThresholdMs || (current === "sleeping" && timer !== undefined && timer.status === "pending")
+          ? "sleeping"
+          : "running";
+    } else {
+      desired = "running";
+    }
+    if (desired === current) return;
+    if (current === "sleeping" || current === "waiting_signal" || current === "waiting_input") {
+      assertTransition(current, "starting");
+      this._runState = "starting";
+      assertTransition("starting", "running");
+      this._runState = "running";
+    }
+    if (desired === "running") return;
+    assertTransition("running", desired);
+    this._runState = desired;
   }
 
   get sessionClosed(): boolean {
@@ -552,8 +780,15 @@ export class ExecutionCoordinator {
   // ---------------------------------------------------------------- meta/msgs
 
   private nextOutSeq(): number {
-    this.outSeq += 1;
-    return this.outSeq;
+    // Epoch-scoped minting (F3): handlers capture their session epoch via
+    // AsyncLocalStorage; a straggler from a fenced epoch mints into its
+    // own discarded counter and its outputs are suppressed upstream, so
+    // the successor session's seq space always starts cleanly at 1.
+    const epoch = this.epochAls.getStore() ?? this.sessionEpoch;
+    const next = (this.seqByEpoch.get(epoch) ?? 0) + 1;
+    this.seqByEpoch.set(epoch, next);
+    this.outSeq = next;
+    return next;
   }
 
   private boundMeta(stepPath: string, idem: string | null, labels: string[], deadline: string | null = null): ArpMeta {
@@ -734,7 +969,24 @@ export class ExecutionCoordinator {
    * bytes via the store's canonical accounting), then a fenced append
    * carrying expectedLastSeq. Returns the assigned event_id.
    */
-  private async appendHistory(
+  private appendHistory(
+    kind: string,
+    stepPath: string,
+    payload: unknown,
+    labels: string[],
+    fingerprint?: string,
+  ): Promise<number> {
+    const prev = this.appendChain;
+    let release: () => void = () => undefined;
+    this.appendChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return prev
+      .then(() => this.appendHistoryInner(kind, stepPath, payload, labels, fingerprint))
+      .finally(() => release());
+  }
+
+  private async appendHistoryInner(
     kind: string,
     stepPath: string,
     payload: unknown,
@@ -788,6 +1040,17 @@ export class ExecutionCoordinator {
   // ------------------------------------------------------------------ session entry
 
   async handleMessage(msg: ArpMessage): Promise<ArpMessage[]> {
+    // Concurrent handlers (parallel branches must interleave), but each
+    // handler is bound to its session epoch: outputs produced after a
+    // fence (epoch change) are suppressed, and seq minting inside the
+    // handler scopes to the captured epoch (F3). History appends are
+    // separately serialized in appendHistory (F4).
+    const epoch = this.sessionEpoch;
+    const out = await this.epochAls.run(epoch, () => this.handleMessageInner(msg));
+    return epoch === this.sessionEpoch ? out : [];
+  }
+
+  private async handleMessageInner(msg: ArpMessage): Promise<ArpMessage[]> {
     if (this.sessionState === "closed") {
       if (msg.method !== undefined && msg.id !== undefined) {
         return [this.errResponse(msg, makeErrorBody("protocol_error", "session is closed"))];
@@ -824,10 +1087,17 @@ export class ExecutionCoordinator {
       }
       return [];
     }
+    // Successor segment: a fresh agent seq space restarts at 1 while the
+    // predecessor session's lastReceivedSeq may be higher — reset BEFORE
+    // seq dedupe/gap checks or the successor's initialize is dropped as a
+    // duplicate (mirrors the simulator host's fenced-state handling).
+    if (method === "initialize" && this.sessionState === "awaiting_successor") {
+      this.resetSession();
+    }
     const seq: number = meta.seq;
     if (seq <= this.lastReceivedSeq) {
       if (msg.id !== undefined && typeof meta.idempotency_key === "string") {
-        const entry = this.dedupe.peek(`${this.runId} ${method} ${meta.idempotency_key}`);
+        const entry = this.dedupe.peek(`${this.runId}\\u0000${method}\\u0000${meta.idempotency_key}`);
         if (entry?.outcome?.kind === "result") {
           return [this.okResponse(msg, deepClone(entry.outcome.value))];
         }
@@ -952,6 +1222,7 @@ export class ExecutionCoordinator {
     this.sessionState = "preinit";
     this.terminated = false;
     this.outSeq = 0;
+    this.sessionEpoch += 1;
     this.lastReceivedSeq = 0;
     this.grantedCapabilities = [];
     this.cancelPending = false;
@@ -977,6 +1248,7 @@ export class ExecutionCoordinator {
     this.attempt += 1;
     this.sessionState = "preinit";
     this.outSeq = 0;
+    this.sessionEpoch += 1;
     this.lastReceivedSeq = 0;
     this.grantedCapabilities = [];
     this.cancelPending = false;
@@ -1061,6 +1333,16 @@ export class ExecutionCoordinator {
     this.runContext = runContext;
     this.sessionState = "await_initialized";
     this.transitionOnInitialize();
+    // M3 restore: buffered signal inbox from history + pending durable
+    // timers from the timer store (restart survival). Failures degrade
+    // to local state with an audit record rather than wedging handshake.
+    try {
+      await this.restoreBufferedSignalsFromHistory();
+      await this.loadPendingTimers();
+      this.deriveRunStateFromPendingWaits();
+    } catch {
+      this.auditHost("restore_failed", { stage: "initialize" });
+    }
     return this.okResponse(msg, {
       selected_version: selected,
       granted_capabilities: [...this.grantedCapabilities],
@@ -1160,7 +1442,7 @@ export class ExecutionCoordinator {
         return this.errResponse(msg, makeErrorBody("internal", "internal host error"));
       }
     }
-    const scope = `${this.runId} ${method} ${idem}`;
+    const scope = `${this.runId}\\u0000${method}\\u0000${idem}`;
     let paramsHash: string;
     try {
       paramsHash = sha256Hex(canonicalBytes(params));
@@ -1521,7 +1803,7 @@ export class ExecutionCoordinator {
         const name = typeof params["name"] === "string" ? params["name"] : "";
         if (name === "") fail("invalid_argument", "step.begin requires name");
         const parent = typeof params["parent_step_path"] === "string" ? params["parent_step_path"] : stepPath;
-        const counterKey = `${parent} ${name}`;
+        const counterKey = `${parent}\\u0000${name}`;
         const counter = this.stepCounters.get(counterKey) ?? 0;
         this.stepCounters.set(counterKey, counter + 1);
         const childPath = parent === "" ? `${name}#${counter}` : `${parent}/${name}#${counter}`;
@@ -1566,6 +1848,7 @@ export class ExecutionCoordinator {
           wait_id: waitId,
         });
         this.registerWait(waitId, "approval", stepPath, groupId, { approval_id: approvalId });
+        this.deriveRunStateFromPendingWaits();
         await this.appendHistory("approval.request.completed", stepPath, { approval_id: approvalId }, labels, this.fingerprintFor(method, stepPath, params));
         return { approval_id: approvalId, status: "pending", wait_id: waitId };
       }
@@ -1574,6 +1857,7 @@ export class ExecutionCoordinator {
         const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
         this.inputs.set(inputId, { status: "pending", wait_id: inputId });
         this.registerWait(inputId, "input", stepPath, groupId, { input_id: inputId });
+        this.deriveRunStateFromPendingWaits();
         await this.appendHistory("input.request.completed", stepPath, { input_id: inputId }, labels, this.fingerprintFor(method, stepPath, params));
         return { input_id: inputId, status: "pending" };
       }
@@ -1585,18 +1869,40 @@ export class ExecutionCoordinator {
         const timerId = typeof params["timer_id"] === "string" ? params["timer_id"] : this.idGen();
         const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
         const scheduledForMs = this.clock.nowMs() + (delay as number);
+        const creationSeq = (this.timerCreationSeq += 1);
+        // Durable registration FIRST (M3): if the store cannot persist,
+        // the command fails retryably and no local-only timer is armed.
+        let stored: Awaited<ReturnType<TimerStore["register"]>>;
+        try {
+          stored = await this.timerStore.register({
+            tenantKind: this.config.tenantKind,
+            tenantId: this.config.tenantId,
+            runId: this.runId,
+            chainId: this.chainId,
+            segmentSeq: this.segmentSeq,
+            timerId,
+            waitId: timerId,
+            stepPath,
+            groupId: groupId ?? null,
+            scheduledForMs,
+            creationSeq,
+          });
+        } catch {
+          fail("unavailable", "durable timer registration failed", { retryable: true, subcode: "timer_store_failed" });
+        }
         const rec: TimerRec = {
           timer_id: timerId,
-          scheduledForMs,
+          scheduledForMs: Date.parse(stored.scheduledFor),
           ...(groupId !== undefined ? { group_id: groupId } : {}),
           wait_id: timerId,
           status: "pending",
           step_path: stepPath,
-          creationSeq: (this.timerCreationSeq += 1),
+          creationSeq: stored.creationSeq,
+          ...(params["park"] === true ? { park: true } : {}),
         };
         this.timers.set(timerId, rec);
         this.registerWait(timerId, "timer", stepPath, groupId, { timer_id: timerId });
-        const scheduledFor = new Date(scheduledForMs).toISOString();
+        const scheduledFor = new Date(rec.scheduledForMs).toISOString();
         await this.appendHistory(
           "timer.start.completed",
           stepPath,
@@ -1604,15 +1910,23 @@ export class ExecutionCoordinator {
           labels,
           this.fingerprintFor(method, stepPath, params),
         );
+        this.deriveRunStateFromPendingWaits();
         return { timer_id: timerId, wake_at: scheduledFor, scheduled_for: scheduledFor };
       }
       case "timer.cancel": {
         const timerId = typeof params["timer_id"] === "string" ? params["timer_id"] : "";
+        await this.loadPendingTimers();
         const rec = this.timers.get(timerId);
         if (rec === undefined || rec.status !== "pending") return { cancelled: false };
+        try {
+          await this.timerStore.cancel(this.runKey, timerId);
+        } catch {
+          fail("unavailable", "durable timer cancellation failed", { retryable: true, subcode: "timer_store_failed" });
+        }
         rec.status = "cancelled";
         const w = this.waits.get(rec.wait_id);
         if (w !== undefined) w.status = "cancelled";
+        this.deriveRunStateFromPendingWaits();
         await this.appendHistory("timer.cancel.completed", stepPath, { timer_id: timerId }, labels, this.fingerprintFor(method, stepPath, params));
         return { cancelled: true };
       }
@@ -1621,27 +1935,33 @@ export class ExecutionCoordinator {
         if (signalName === "") fail("invalid_argument", "signal.wait requires signal_name");
         const waitId = typeof params["wait_id"] === "string" ? params["wait_id"] : this.idGen();
         const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
+        // Inbox persisted in history (M3): a fresh coordinator over the
+        // same store rebuilds buffered signals from signal.delivered
+        // events before deciding pending vs buffered (§6.3 FIFO).
+        await this.restoreBufferedSignalsFromHistory();
         const idx = this.bufferedSignals.findIndex((s) => s.signal_name === signalName);
         if (idx >= 0) {
           const buffered = this.bufferedSignals[idx] as (typeof this.bufferedSignals)[number];
           this.bufferedSignals.splice(idx, 1);
           const rec = this.registerWait(waitId, "signal", stepPath, groupId, { signal_name: signalName });
           rec.status = "resolved";
+          this.deriveRunStateFromPendingWaits();
           await this.appendHistory(
             "signal.delivered.completed",
             stepPath,
-            { signal_id: buffered.signal_id, signal_name: signalName, buffered_consumed: true },
+            { signal_id: buffered.signal_id, signal_name: signalName, buffered_consumed: true, payload: deepClone(buffered.payload) },
             labels,
             this.fingerprintFor(method, stepPath, params),
           );
           return { wait_id: waitId, status: "resolved", signal_id: buffered.signal_id, payload: deepClone(buffered.payload) };
         }
         this.registerWait(waitId, "signal", stepPath, groupId, { signal_name: signalName });
+        this.deriveRunStateFromPendingWaits();
         await this.appendHistory("signal.wait.completed", stepPath, { wait_id: waitId, signal_name: signalName }, labels, this.fingerprintFor(method, stepPath, params));
         return { wait_id: waitId, status: "pending" };
       }
       case "signal.send":
-        return this.routeSignalSend(params, labels);
+        return this.routeSignalSend(params, labels, stepPath);
       case "run.spawn_child":
         return this.dispatchSpawnChild(params, labels, stepPath);
       case "run.await": {
@@ -1656,6 +1976,7 @@ export class ExecutionCoordinator {
         const waitId = typeof params["wait_id"] === "string" ? params["wait_id"] : this.idGen();
         const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
         this.registerWait(waitId, "run.await", stepPath, groupId, { child_run_id: childId });
+        this.deriveRunStateFromPendingWaits();
         await this.appendHistory("run.await.completed", stepPath, { child_run_id: childId, wait_id: waitId }, labels, this.fingerprintFor(method, stepPath, params));
         return { child_run_id: childId, status: "pending", wait_id: waitId };
       }
@@ -1737,7 +2058,7 @@ export class ExecutionCoordinator {
         const waitId = typeof params["wait_id"] === "string" ? params["wait_id"] : "";
         const rec = this.waits.get(waitId);
         if (rec === undefined || rec.status !== "pending") return { cancelled: false };
-        this.cancelWaitInternal(rec, false);
+        await this.cancelWaitInternal(rec, false);
         await this.appendHistory("wait.cancel.completed", stepPath, { wait_id: waitId }, labels, this.fingerprintFor(method, stepPath, params));
         return { cancelled: true };
       }
@@ -1963,6 +2284,7 @@ export class ExecutionCoordinator {
       kind,
       status: "pending",
       step_path: stepPath,
+      sinceMs: this.clock.nowMs(),
       ...(groupId !== undefined ? { group_id: groupId } : {}),
       ...extra,
     };
@@ -1970,12 +2292,24 @@ export class ExecutionCoordinator {
     return rec;
   }
 
-  private cancelWaitInternal(rec: WaitRec, notifyAgent: boolean): ArpMessage[] {
+  private async cancelWaitInternal(rec: WaitRec, notifyAgent: boolean): Promise<ArpMessage[]> {
     if (rec.status !== "pending") return [];
     rec.status = "cancelled";
     if (rec.kind === "timer" && rec.timer_id !== undefined) {
       const t = this.timers.get(rec.timer_id);
-      if (t !== undefined && t.status === "pending") t.status = "cancelled";
+      if (t !== undefined && t.status === "pending") {
+        t.status = "cancelled";
+        try {
+          await this.timerStore.cancel(this.runKey, t.timer_id);
+        } catch {
+          // Local state is cancelled; a failed durable cancel must not
+          // resurrect the timer locally. loadPendingTimers only merges
+          // ids absent locally, and claim() refuses non-pending rows —
+          // but a store still holding it pending could refire after a
+          // restart. Surface honestly instead of hiding it.
+          this.auditHost("timer_cancel_persist_failed", { timer_id: t.timer_id });
+        }
+      }
     }
     if (rec.kind === "approval" && rec.approval_id !== undefined) {
       const a = this.approvals.get(rec.approval_id);
@@ -1985,6 +2319,7 @@ export class ExecutionCoordinator {
       const i = this.inputs.get(rec.input_id);
       if (i !== undefined && i.status === "pending") i.status = "cancelled";
     }
+    this.deriveRunStateFromPendingWaits();
     if (!notifyAgent) return [];
     const params: Record<string, unknown> = { wait_id: rec.wait_id };
     if (rec.group_id !== undefined) params["group_id"] = rec.group_id;
@@ -1996,7 +2331,7 @@ export class ExecutionCoordinator {
     if (winner.group_id !== undefined) {
       for (const other of this.waits.values()) {
         if (other !== winner && other.group_id === winner.group_id && other.status === "pending") {
-          out.push(...this.cancelWaitInternal(other, true));
+          out.push(...(await this.cancelWaitInternal(other, true)));
           await this.appendHistory(
             "wait.cancel.completed",
             other.step_path,
@@ -2007,7 +2342,83 @@ export class ExecutionCoordinator {
         }
       }
     }
+    this.deriveRunStateFromPendingWaits();
     return out;
+  }
+
+  /**
+   * Merge durable-store pending timers for this run into the local
+   * registries (restart survival). Ids already known locally are never
+   * resurrected over a local fired/cancelled outcome; store rows a
+   * peer cancelled are refused at claim() time during tick().
+   */
+  private async loadPendingTimers(): Promise<void> {
+    let records: Awaited<ReturnType<TimerStore["listPending"]>>;
+    try {
+      records = await this.timerStore.listPending(this.runKey);
+    } catch {
+      this.auditHost("timer_load_failed");
+      return;
+    }
+    for (const stored of records) {
+      if (this.timers.has(stored.timerId)) continue;
+      const rec: TimerRec = {
+        timer_id: stored.timerId,
+        scheduledForMs: Date.parse(stored.scheduledFor),
+        ...(stored.groupId !== null ? { group_id: stored.groupId } : {}),
+        wait_id: stored.waitId,
+        status: "pending",
+        step_path: stored.stepPath,
+        creationSeq: stored.creationSeq,
+      };
+      this.timers.set(stored.timerId, rec);
+      if (!this.waits.has(stored.waitId)) {
+        this.registerWait(stored.waitId, "timer", stored.stepPath, stored.groupId ?? undefined, { timer_id: stored.timerId });
+      }
+      if (stored.creationSeq > this.timerCreationSeq) this.timerCreationSeq = stored.creationSeq;
+    }
+  }
+
+  /**
+   * Rebuild the buffered-signal inbox from persisted signal.delivered
+   * events (chain-wide when segment records exist, else this run).
+   * Buffered events add their payload; buffered_consumed events remove
+   * it. Idempotent and deduped by signal_id against the live inbox.
+   */
+  private async restoreBufferedSignalsFromHistory(): Promise<void> {
+    if (this.bufferedSignalsRestored) return;
+    this.bufferedSignalsRestored = true;
+    let events: Awaited<ReturnType<HistoryStore["readChain"]>>;
+    try {
+      events = await this.depsHistory.readChain(this.tenantRef, this.chainId);
+      if (events.length === 0) {
+        const page = await this.depsHistory.read(this.runKey, -1, Number.MAX_SAFE_INTEGER);
+        events = page.events;
+      }
+    } catch {
+      this.auditHost("signal_inbox_restore_failed");
+      return;
+    }
+    for (const event of events) {
+      if (event.kind !== "signal.delivered.completed") continue;
+      const payloadRec = asRecord(event.payload);
+      const signalId = payloadRec["signal_id"];
+      const signalName = payloadRec["signal_name"];
+      if (typeof signalId !== "string" || typeof signalName !== "string") continue;
+      if (payloadRec["buffered"] === true) {
+        if (!this.bufferedSignals.some((s) => s.signal_id === signalId)) {
+          this.bufferedSignals.push({
+            signal_id: signalId,
+            signal_name: signalName,
+            payload: deepClone(payloadRec["payload"] ?? null),
+            labels: Array.isArray(payloadRec["labels"]) ? (payloadRec["labels"] as string[]) : [],
+          });
+        }
+      } else if (payloadRec["buffered_consumed"] === true) {
+        const idx = this.bufferedSignals.findIndex((s) => s.signal_id === signalId);
+        if (idx >= 0) this.bufferedSignals.splice(idx, 1);
+      }
+    }
   }
 
   async resolveApproval(approvalId: string | null, decision: "approved" | "denied" | "expired", reason?: string): Promise<ArpMessage[]> {
@@ -2053,68 +2464,248 @@ export class ExecutionCoordinator {
     return out;
   }
 
-  async deliverSignal(args: { signal_name: string; payload: unknown; sender_run_id?: string; signal_id?: string; labels?: string[] }): Promise<ArpMessage[]> {
+  private async deliverSignalInternal(args: {
+    signal_name: string;
+    payload: unknown;
+    sender_run_id?: string;
+    signal_id?: string;
+    labels?: string[];
+  }): Promise<{ messages: ArpMessage[]; deliveredToWait: boolean }> {
     const signalId = args.signal_id ?? this.idGen();
     const sigLabels = args.labels ?? [];
     const wait = [...this.waits.values()].find((w) => w.kind === "signal" && w.status === "pending" && w.signal_name === args.signal_name);
     if (wait === undefined) {
       this.bufferedSignals.push({ signal_id: signalId, signal_name: args.signal_name, payload: deepClone(args.payload), labels: [...sigLabels] });
-      await this.appendHistory("signal.delivered.completed", "", { signal_id: signalId, signal_name: args.signal_name, buffered: true }, []);
-      return [];
+      // Inbox persistence (M3): the buffered event carries the signal
+      // payload so a restarted coordinator can rebuild the inbox from
+      // history alone (§6.3).
+      await this.appendHistory(
+        "signal.delivered.completed",
+        "",
+        { signal_id: signalId, signal_name: args.signal_name, buffered: true, payload: deepClone(args.payload), labels: [...sigLabels] },
+        [],
+      );
+      return { messages: [], deliveredToWait: false };
     }
     wait.status = "resolved";
-    await this.appendHistory("signal.delivered.completed", wait.step_path, { signal_id: signalId, signal_name: args.signal_name }, []);
+    await this.appendHistory(
+      "signal.delivered.completed",
+      wait.step_path,
+      { signal_id: signalId, signal_name: args.signal_name, payload: deepClone(args.payload), labels: [...sigLabels] },
+      [],
+    );
     const params: Record<string, unknown> = { signal_id: signalId, signal_name: args.signal_name, payload: deepClone(args.payload), labels: [...sigLabels] };
     if (args.sender_run_id !== undefined) params["sender_run_id"] = args.sender_run_id;
     const out: ArpMessage[] = [this.buildNotification("signal.deliver", params, { step_path: wait.step_path, labels: sigLabels })];
     out.push(...(await this.resolveWaitWithRaceLosers(wait)));
-    return out;
+    this.deriveRunStateFromPendingWaits();
+    return { messages: out, deliveredToWait: true };
   }
 
-  private async routeSignalSend(params: Record<string, unknown>, labels: string[]): Promise<Record<string, unknown>> {
+  /**
+   * Host control API (portal/console wiring): deliver an external signal
+   * into this run — to a pending signal wait, else buffered in history.
+   */
+  async deliverSignal(args: { signal_name: string; payload: unknown; sender_run_id?: string; signal_id?: string; labels?: string[] }): Promise<ArpMessage[]> {
+    const { messages } = await this.deliverSignalInternal(args);
+    return messages;
+  }
+
+  /**
+   * Peer delivery entry point used by a SENDER coordinator's signal.send
+   * routing (same tenant enforced by the hub lookup before this call).
+   * The delivery is persisted in THIS run's history and any resulting
+   * notifications are queued for this run's transport loop — never sent
+   * down the sender's session.
+   */
+  async deliverSignalFromPeer(args: { signal_name: string; payload: unknown; sender_run_id?: string; signal_id?: string; labels?: string[] }): Promise<{ delivered: number; queued: number }> {
+    const { messages, deliveredToWait } = await this.deliverSignalInternal(args);
+    this.queueOutboundMessages(messages);
+    return deliveredToWait ? { delivered: 1, queued: 0 } : { delivered: 0, queued: 1 };
+  }
+
+  private async routeSignalSend(params: Record<string, unknown>, labels: string[], stepPath: string): Promise<Record<string, unknown>> {
     const signalName = typeof params["signal_name"] === "string" ? params["signal_name"] : "";
     if (signalName === "") fail("invalid_argument", "signal.send requires signal_name and target");
-    const target = asRecord(params["target"]);
+    const rawTarget = params["target"];
+    const target = typeof rawTarget === "string" ? { kind: rawTarget } : asRecord(rawTarget);
     const payload = params["payload"] ?? null;
-    const kind = typeof target["kind"] === "string" ? target["kind"] : "";
+    const kind = typeof target["kind"] === "string" ? (target["kind"] as string) : "";
+    const targetRunId =
+      (typeof target["run_id"] === "string" ? (target["run_id"] as string) : undefined) ??
+      (typeof params["target_run_id"] === "string" ? (params["target_run_id"] as string) : undefined);
+
+    // Cross-tenant targets are indistinguishable from missing targets
+    // (not_found, no leak): an explicit tenant on the target that is not
+    // ours fails before any routing or history write.
+    const targetTenantKind = typeof target["tenant_kind"] === "string" ? (target["tenant_kind"] as string) : undefined;
+    const targetTenantId = typeof target["tenant_id"] === "string" ? (target["tenant_id"] as string) : undefined;
+    if (
+      (targetTenantKind !== undefined && targetTenantKind !== this.config.tenantKind) ||
+      (targetTenantId !== undefined && targetTenantId !== this.config.tenantId)
+    ) {
+      this.auditHost("signal_cross_tenant", { signal_name: signalName });
+      fail("not_found", "signal target not found", { subcode: "signal_target_not_found" });
+    }
+
+    const recordSend = async (delivered: number, queued: number, resolvedKind: string, resolvedRunId?: string): Promise<Record<string, unknown>> => {
+      await this.appendHistory(
+        "signal.send.completed",
+        stepPath,
+        {
+          signal_name: signalName,
+          target_kind: resolvedKind,
+          ...(resolvedRunId !== undefined ? { target_run_id: resolvedRunId } : {}),
+          delivered,
+          queued,
+        },
+        labels,
+        this.fingerprintFor("signal.send", stepPath, params),
+      );
+      return { delivered, queued };
+    };
+
     if (kind === "child") {
-      const childId = typeof target["run_id"] === "string" ? target["run_id"] : "";
+      const childId = targetRunId ?? "";
       const rec = this.children.get(childId);
       if (rec === undefined) fail("not_found", "signal target child not found");
       rec.inbox.push(deepClone(payload));
-      return { delivered: 1, queued: 0 };
+      const peer = this.peerCoordinator(childId);
+      if (peer !== null && peer !== this) {
+        const res = await peer.deliverSignalFromPeer({ signal_name: signalName, payload: deepClone(payload), sender_run_id: this.runId, labels });
+        return recordSend(res.delivered, res.queued, "child", childId);
+      }
+      // Spawned child with no attached coordinator session: the parent-side
+      // inbox record above is the delivery (child session attaches later
+      // and re-reads via its own inbox/history surface).
+      return recordSend(1, 0, "child", childId);
     }
     if (kind === "parent") {
-      fail("not_found", "signal target parent not found in single-run skeleton");
+      const parentId = this.config.parentRunId ?? undefined;
+      const peer = parentId !== undefined ? this.peerCoordinator(parentId) : null;
+      if (peer === null || peer === this) {
+        fail("not_found", "signal target parent not found", { subcode: "signal_target_not_found" });
+      }
+      const res = await (peer as ExecutionCoordinator).deliverSignalFromPeer({
+        signal_name: signalName,
+        payload: deepClone(payload),
+        sender_run_id: this.runId,
+        labels,
+      });
+      return recordSend(res.delivered, res.queued, "parent", parentId);
     }
+    if (kind === "run" || targetRunId !== undefined) {
+      const destId = targetRunId ?? "";
+      if (destId === this.runId) {
+        const before = this.bufferedSignals.length;
+        const msgs = await this.deliverSignal({ signal_name: signalName, payload, labels });
+        const delivered = msgs.length > 0 ? 1 : 0;
+        const queued = this.bufferedSignals.length > before ? 1 : 0;
+        this.outboundQueue.push(...msgs);
+        return recordSend(delivered, queued, "run", destId);
+      }
+      const peer = this.peerCoordinator(destId);
+      if (peer === null) {
+        this.auditHost("signal_target_missing", { signal_name: signalName });
+        fail("not_found", "signal target not found", { subcode: "signal_target_not_found" });
+      }
+      const res = await (peer as ExecutionCoordinator).deliverSignalFromPeer({
+        signal_name: signalName,
+        payload: deepClone(payload),
+        sender_run_id: this.runId,
+        labels,
+      });
+      return recordSend(res.delivered, res.queued, "run", destId);
+    }
+    // self / broadcast / unspecified: deliver to own pending wait or buffer.
     const before = this.bufferedSignals.length;
     const msgs = await this.deliverSignal({ signal_name: signalName, payload, labels });
     const delivered = msgs.length > 0 ? 1 : 0;
     const queued = this.bufferedSignals.length > before ? 1 : 0;
     this.outboundQueue.push(...msgs);
-    return { delivered, queued };
+    return recordSend(delivered, queued, kind === "" ? "self" : kind);
   }
 
-  /** Fire due timers against the injected clock (real scheduler is M3). */
-  async tick(): Promise<ArpMessage[]> {
+  /**
+   * Due-scan tick (M3): merge durable pending timers, claim each due
+   * timer under a fencing lease, then fire exactly once — history
+   * `timer.fired.completed` append precedes any outbound message.
+   * Wake semantics: a run that was `sleeping` transitions
+   * sleeping->starting->running (via wait derivation) and, when a
+   * worker is attached (ready session), is redispatched with a
+   * run.resume carrying the history cursor before the timer.fired
+   * notification. Fast-wait (running) timers only notify. With no
+   * worker attached the fire is still recorded durably; the worker
+   * observes it on resume replay instead of a live notification.
+   * `nowMs` optionally sets the injected clock (monotonic).
+   */
+  async tick(nowMs?: number): Promise<ArpMessage[]> {
+    if (nowMs !== undefined) this.clock.setNowMs(nowMs);
+    await this.loadPendingTimers();
+    this.deriveRunStateFromPendingWaits();
     const now = this.clock.nowMs();
     const due = [...this.timers.values()]
       .filter((t) => t.status === "pending" && t.scheduledForMs <= now)
       .sort((a, b) => a.scheduledForMs - b.scheduledForMs || a.creationSeq - b.creationSeq);
     const out: ArpMessage[] = [];
     for (const t of due) {
+      const stateBefore = this._runState;
+      let token: number | null;
+      try {
+        token = await this.timerStore.claim(this.runKey, t.timer_id, this.timerOwnerId(), 60_000, now);
+      } catch {
+        this.auditHost("timer_claim_failed", { timer_id: t.timer_id });
+        continue;
+      }
+      if (token === null) {
+        // Lost the race (peer fired/cancelled, or lease held elsewhere):
+        // mirror the durable outcome locally and never double-fire.
+        try {
+          const stored = await this.timerStore.get(this.runKey, t.timer_id);
+          if (stored !== null && stored.status !== "pending") {
+            t.status = stored.status;
+            const w = this.waits.get(t.wait_id);
+            if (w !== undefined && w.status === "pending") {
+              w.status = stored.status === "fired" ? "resolved" : "cancelled";
+            }
+            this.deriveRunStateFromPendingWaits();
+          }
+        } catch {
+          this.auditHost("timer_sync_failed", { timer_id: t.timer_id });
+        }
+        continue;
+      }
+      let firedOk: boolean;
+      try {
+        firedOk = await this.timerStore.markFired(this.runKey, t.timer_id, token, this.clock.nowIso());
+      } catch {
+        this.auditHost("timer_fire_persist_failed", { timer_id: t.timer_id });
+        continue;
+      }
+      if (!firedOk) continue;
       t.status = "fired";
       const wait = this.waits.get(t.wait_id);
       if (wait !== undefined && wait.status === "pending") wait.status = "resolved";
       await this.appendHistory("timer.fired.completed", t.step_path, { timer_id: t.timer_id }, []);
-      out.push(
-        this.buildNotification(
-          "timer.fired",
-          { timer_id: t.timer_id, fired_at: this.clock.nowIso(), wake_at: new Date(t.scheduledForMs).toISOString() },
-          { step_path: t.step_path },
-        ),
-      );
-      if (wait !== undefined) out.push(...(await this.resolveWaitWithRaceLosers(wait)));
+      const raceOut = wait !== undefined ? await this.resolveWaitWithRaceLosers(wait) : [];
+      this.deriveRunStateFromPendingWaits();
+      const batch: ArpMessage[] = [];
+      if (stateBefore === "sleeping" && this._runState === "running" && this.sessionState === "ready") {
+        batch.push(await this.resumeRun());
+      }
+      if (this.sessionState === "ready") {
+        batch.push(
+          this.buildNotification(
+            "timer.fired",
+            { timer_id: t.timer_id, fired_at: this.clock.nowIso(), wake_at: new Date(t.scheduledForMs).toISOString() },
+            { step_path: t.step_path },
+          ),
+        );
+      } else {
+        this.auditHost("timer_fired_unattached", { timer_id: t.timer_id });
+      }
+      batch.push(...raceOut);
+      out.push(...batch);
     }
     return out;
   }
@@ -2195,6 +2786,7 @@ export class ExecutionCoordinator {
         out.push(...(await this.resolveWaitWithRaceLosers(w)));
       }
     }
+    this.deriveRunStateFromPendingWaits();
     return out;
   }
 
@@ -2210,14 +2802,101 @@ export class ExecutionCoordinator {
     if (typeof carry["memory"] !== "boolean" || typeof carry["budget"] !== "boolean") {
       fail("invalid_argument", "run.continue_as_new requires carry {memory:boolean, budget:boolean}");
     }
-    await this.appendHistory("run.continued_as_new", stepPath, { segment_seq: this.segmentSeq }, labels, this.fingerprintFor("run.continue_as_new", stepPath, params));
     const oldRunId = this.runId;
+    const oldRunKey = this.runKey;
     const newRunId = this.idGen();
     const nextSegmentSeq = this.segmentSeq + 1;
-    await this.depsHistory.createSegment(
-      { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId, runId: newRunId },
-      { chainId: this.chainId, segmentSeq: nextSegmentSeq, predecessorRunId: oldRunId, createdAt: this.clock.nowIso() },
-    );
+    const successorRunKey: RunKey = {
+      tenantKind: this.config.tenantKind,
+      tenantId: this.config.tenantId,
+      runId: newRunId,
+    };
+    const expectedLastSeq = await this.ensureLastSeq();
+    const closeDraft = {
+      kind: "run.continued_as_new",
+      step_path: stepPath,
+      payload: {
+        segment_seq: this.segmentSeq,
+        successor_run_id: newRunId,
+        carry: { memory: carry["memory"], budget: carry["budget"] },
+      },
+      command_fingerprint: this.fingerprintFor("run.continue_as_new", stepPath, params),
+      labels: [...labels],
+      recorded_at: this.clock.nowIso(),
+    };
+    const headerDraft = {
+      kind: "segment.header",
+      step_path: "",
+      payload: {
+        chain_id: this.chainId,
+        segment_seq: nextSegmentSeq,
+        predecessor_run_id: oldRunId,
+        state: deepClone(params["state"]),
+        carry: { memory: carry["memory"], budget: carry["budget"] },
+        started_at: this.clock.nowIso(),
+      },
+      labels: [] as string[],
+      recorded_at: this.clock.nowIso(),
+    };
+    // Atomic segment close (04 §8.2/R-6): close event + successor segment
+    // (+ E[0] header) commit together when the store supports it (PG:
+    // one transaction; in-memory: one synchronous block). Stores without
+    // the atomic method fall back to the sequential pair.
+    if (this.depsHistory.closeSegmentAndCreateSuccessor !== undefined) {
+      try {
+        await this.depsHistory.closeSegmentAndCreateSuccessor(oldRunKey, {
+          closeEvent: closeDraft,
+          successorRunKey,
+          successor: {
+            chainId: this.chainId,
+            segmentSeq: nextSegmentSeq,
+            predecessorRunId: oldRunId,
+            createdAt: this.clock.nowIso(),
+          },
+          successorHeader: headerDraft,
+          expectedLastSeq,
+          predecessorSegmentSeq: this.segmentSeq,
+        });
+      } catch (err) {
+        if (err instanceof HistoryConflictError) {
+          fail("conflict", "history append conflicted with a concurrent append", { subcode: "history_conflict" });
+        }
+        throw err;
+      }
+      this.lastSeqCache = expectedLastSeq + 1;
+    } else {
+      await this.appendHistory(
+        "run.continued_as_new",
+        stepPath,
+        { segment_seq: this.segmentSeq, successor_run_id: newRunId },
+        labels,
+        this.fingerprintFor("run.continue_as_new", stepPath, params),
+      );
+      await this.depsHistory.createSegment(successorRunKey, {
+        chainId: this.chainId,
+        segmentSeq: nextSegmentSeq,
+        predecessorRunId: oldRunId,
+        createdAt: this.clock.nowIso(),
+      });
+      await this.depsHistory.append(successorRunKey, [headerDraft], {
+        expectedLastSeq: -1,
+        chainId: this.chainId,
+        segmentSeq: nextSegmentSeq,
+        nowIso: this.clock.nowIso(),
+      });
+    }
+    // Carry rules (04 §15.3): pending timers keep timer_id under the
+    // successor run id; buffered signals, saga registrations and
+    // pending approval/input entities carry on this coordinator (the
+    // successor session re-attaches by wait_id derivation); open budget
+    // reservations settle/release at close with the balance carrying
+    // iff carry.budget. Per-segment step counters restart.
+    try {
+      await this.timerStore.moveRun(oldRunKey, newRunId);
+    } catch {
+      this.auditHost("timer_carry_failed", { new_run_id: newRunId });
+    }
+    this.signalHub?.unregister(this);
     this.dedupe.aliasRun(oldRunId, newRunId);
     this.predecessorRunId = oldRunId;
     this.segmentSeq = nextSegmentSeq;
@@ -2225,13 +2904,22 @@ export class ExecutionCoordinator {
     this.runId = newRunId;
     this.attempt = 1;
     this.lastSeqCache = null;
+    this.manualPark = false;
+    this.stepCounters.clear();
+    this.steps.clear();
+    this.signalHub?.register(this);
     assertTransition("running", "continued_as_new");
     this._runState = "continued_as_new";
     this.terminated = true;
+    // Settle/release open reservations at close (balance carries iff carry.budget).
+    this.budget.reservations = [];
+    this.budget.reserved_minor = 0;
     if (carry["budget"] === false) {
       this.budget = { currency: this.currency, total_minor: this.initialBudgetTotal, reserved_minor: 0, spent_minor: 0, reservations: [] };
     }
-    // Memory carry is a no-op in M2: memory.* is not implemented (unsupported).
+    // Memory carry is a no-op in M3: memory.* is not implemented (unsupported);
+    // memory references carry by virtue of the chain, contents stay in the
+    // (future) memory service per §8.3.
     this.sessionState = "awaiting_successor";
     this.auditHost("run_continue_as_new", { new_run_id: newRunId });
     return { new_run_id: newRunId };

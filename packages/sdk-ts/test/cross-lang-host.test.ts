@@ -183,6 +183,81 @@ describe("Checkpoint 2: SDK agents vs real Runtime v2 coordinator", () => {
     }
   }, 60000);
 
+  it("TS agent durable: sleep + signal wait vs real coordinator (tick + deliverSignal)", async () => {
+    const { defineSignal } = await import("../src/index.js");
+    const store = new InMemoryHistoryStore();
+    const clock = new ManualClock();
+    const host = new ExecutionCoordinator(binding({ runId: "run-xlang-durable" }), {
+      history: store,
+      toolGateway: new SummarizeGatewayForTest(),
+      kernelPolicy: new AllowAllKernelForTest(),
+      modelGateway: new DeterministicEchoModelGateway(),
+      clock,
+    });
+    const agentToHost = new PassThrough();
+    const hostToAgent = new PassThrough();
+    const hostTransport = new StdioTransport(agentToHost, hostToAgent);
+    const detach = attachCoordinator(hostTransport, host);
+
+    const GoSignal = defineSignal("go", z.object({ n: z.number() }));
+    const agent = defineAgent({
+      name: "durable-sleeper",
+      id: "com.example.summarizer",
+      version: "1.0.0",
+      input: z.object({ text: z.string() }),
+      output: z.object({ slept: z.boolean(), signalN: z.number() }),
+      async run(ctx) {
+        await ctx.sleep(50);
+        const w = await ctx.waitFor(ctx.signal(GoSignal));
+        const value = w.value as { n: number };
+        return { slept: true, signalN: value.n };
+      },
+    });
+
+    const servePromise = serve(agent, {
+      readable: hostToAgent,
+      writable: {
+        write: (b: Uint8Array) => {
+          agentToHost.write(b);
+        },
+      },
+    });
+    servePromise.catch(() => undefined);
+
+    try {
+      // Wait until the timer is registered, then fire it via the
+      // coordinator tick (durable timer path, ManualClock-driven).
+      await vi.waitFor(
+        async () => {
+          const kinds = await historyKinds(store, "run-xlang-durable");
+          expect(kinds.some((k) => k.includes("timer"))).toBe(true);
+        },
+        { timeout: 15000, interval: 50 },
+      );
+      clock.advance(1000);
+      for (const m of await host.tick()) hostTransport.send(m);
+      for (const m of await host.deliverSignal({ signal_name: "go", payload: { n: 7 } })) {
+        hostTransport.send(m);
+      }
+      await vi.waitFor(
+        async () => {
+          const kinds = await historyKinds(store, "run-xlang-durable");
+          expect(kinds).toContain("run.completed");
+        },
+        { timeout: 15000, interval: 50 },
+      );
+      const kindsFinal = await historyKinds(store, "run-xlang-durable");
+      expect(kindsFinal).toContain("timer.fired.completed");
+      expect(kindsFinal).toContain("signal.delivered.completed");
+      expect(kindsFinal).toContain("run.completed");
+    } finally {
+      detach();
+      hostTransport.close();
+      agentToHost.end();
+      hostToAgent.end();
+    }
+  }, 30000);
+
   // Go proof client (Checkpoint 2 trio completion). Requires the Go
   // toolchain; skipped honestly when absent (CI setup-go covers it there).
   const GO_EXE =

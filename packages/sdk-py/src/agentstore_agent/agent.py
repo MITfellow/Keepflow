@@ -18,13 +18,14 @@ from typing import Any, Callable, Optional
 
 from .canonical import fingerprint_command
 from .client import ArpClient
-from .context import AgentContext, extract_anchor, extract_step_cache
+from .context import AgentContext, ContinueAsNewSignal, extract_anchor, extract_m3_history, extract_step_cache
 from .errors import (
     AgentCancelledError,
     AgentStoreError,
     ConflictError,
     InternalError,
     ProtocolError,
+    SagaIncompleteError,
     UnsupportedError,
     RUN_FAIL_CODES,
 )
@@ -121,6 +122,7 @@ class AgentDefinition:
     tiers: tuple[str, ...] = ()
     tools: Optional[tuple[Any, ...]] = None
     required_scopes: tuple[str, ...] = ()
+    execution_mode: str = "durable"
     run: Callable[..., Any] = field(default=lambda ctx: None)
     options: dict[str, Any] = field(default_factory=dict)
 
@@ -157,6 +159,7 @@ def define_agent(
     tiers: Any = (),
     tools: Any = None,
     required_scopes: Any = (),
+    execution_mode: Optional[str] = None,
     **options: Any,
 ) -> Any:
     """Register an agent (P-60). All of these forms are equivalent::
@@ -197,6 +200,21 @@ def define_agent(
     if "modelPins" in extra_options and "model_pins" not in extra_options:
         extra_options["model_pins"] = extra_options.pop("modelPins")
 
+    # Execution mode (04 §2): explicit execution_mode wins, then mode=
+    # ("replay" -> "durable"); segments record the authoritative mode in
+    # run_context at runtime, which overrides this declaration there.
+    mode_raw = execution_mode or extra_options.pop("execution_mode", None) or extra_options.pop("mode", None)
+    resolved_mode = "durable"
+    if mode_raw is not None:
+        mode_value = str(mode_raw)
+        if mode_value == "checkpoint":
+            resolved_mode = "checkpoint"
+        elif mode_value in ("durable", "replay"):
+            resolved_mode = "durable"
+        else:
+            raise TypeError(f"define_agent: execution_mode must be 'durable' or 'checkpoint', got {mode_raw!r}")
+    extra_options["execution_mode"] = resolved_mode
+
     def _build(fn: Any) -> AgentDefinition:
         return AgentDefinition(
             id=str(resolved_id or getattr(fn, "__name__", "agent")),
@@ -206,6 +224,7 @@ def define_agent(
             tiers=resolved_tiers,
             tools=resolved_tools,
             required_scopes=resolved_scopes,
+            execution_mode=resolved_mode,
             run=fn,
             options=dict(extra_options),
         )
@@ -293,30 +312,69 @@ async def serve(
         except Exception:
             pass
 
+    async def _run_saga_compensations(ctx: AgentContext) -> Optional[SagaIncompleteError]:
+        """Shielded LIFO rollback before terminal failure (04 §4.5/§15.4)."""
+        saga = getattr(ctx, "saga", None)
+        if saga is None or len(saga) == 0:
+            return None
+        try:
+            await ctx._await_shielded(saga.run_compensations())
+        except SagaIncompleteError as exc:
+            return exc
+        except Exception:
+            return None
+        return None
+
     async def _execute(ctx: AgentContext) -> None:
         try:
             output = await definition.run_with(ctx)
+        except ContinueAsNewSignal:
+            # run.continue_as_new already closed the segment atomically;
+            # saga registrations carry to the successor (04 §15.3) and no
+            # run.complete/run.fail is emitted for this segment.
+            run_done.set()
+            return
         except asyncio.CancelledError:
             task = asyncio.current_task()
             if task is not None and hasattr(task, "uncancel"):
                 task.uncancel()
-            await _send_fail(
-                ctx, _fail_params(AgentCancelledError("run cancelled"))
-            )
+            saga_error = await _run_saga_compensations(ctx)
+            fail_error: AgentStoreError = AgentCancelledError("run cancelled")
+            extra: dict[str, Any] = {}
+            if saga_error is not None:
+                extra.update(saga_error.details)
+                extra["subcode"] = "saga_incomplete"
+                fail_error = SagaIncompleteError(
+                    "run cancelled; saga compensations incomplete",
+                    details=extra,
+                    cause=AgentCancelledError("run cancelled"),
+                )
+            await _send_fail(ctx, _fail_params(fail_error, extra or None))
             run_done.set()
             raise
         except AgentStoreError as exc:
-            await _send_fail(ctx, _fail_params(exc))
+            saga_error = await _run_saga_compensations(ctx)
+            if saga_error is not None:
+                saga_error.__cause__ = exc
+                await _send_fail(ctx, _fail_params(saga_error, saga_error.details))
+            else:
+                await _send_fail(ctx, _fail_params(exc))
             run_done.set()
             return
         except Exception as exc:
-            await _send_fail(
-                ctx,
-                _fail_params(
-                    InternalError("agent execution failed"),
-                    {"error_type": type(exc).__name__},
-                ),
-            )
+            saga_error = await _run_saga_compensations(ctx)
+            internal = InternalError("agent execution failed")
+            if saga_error is not None:
+                saga_error.__cause__ = exc
+                await _send_fail(ctx, _fail_params(saga_error, saga_error.details))
+            else:
+                await _send_fail(
+                    ctx,
+                    _fail_params(
+                        internal,
+                        {"error_type": type(exc).__name__},
+                    ),
+                )
             run_done.set()
             return
         try:
@@ -413,6 +471,18 @@ async def serve(
                     start_run_id if isinstance(start_run_id, str) else None,
                     start_attempt if isinstance(start_attempt, int) and not isinstance(start_attempt, bool) else None,
                 )
+                all_history_events: list[Any] = list(events)
+                if isinstance(history, list):
+                    all_history_events.extend(list(history))
+                if isinstance(history_cache, list):
+                    all_history_events.extend(list(history_cache))
+                # Touch the extractor so its cache shape stays import-checked
+                # on this path; AgentContext re-extracts from the raw events.
+                _ = extract_m3_history(all_history_events)
+                checkpoint_resume: Any = params.get("checkpoint_state", params.get("checkpoint"))
+                ctx_kwargs: dict[str, Any] = {}
+                if checkpoint_resume is not None:
+                    ctx_kwargs["checkpoint_state"] = checkpoint_resume
                 try:
                     ctx = AgentContext(
                         client,
@@ -423,6 +493,8 @@ async def serve(
                         history_cache=cache,
                         history_times=times,
                         anchor=anchor,
+                        history_events=all_history_events,
+                        **ctx_kwargs,
                     )
                 except AgentStoreError as exc:
                     await endpoint.respond(message, error=exc)
@@ -450,19 +522,32 @@ async def serve(
                 await endpoint.respond(
                     message,
                     error=UnsupportedError(
-                        "query.invoke handlers are not implemented in Python SDK M2"
+                        "query.invoke handlers are not implemented in Python SDK"
                     ),
                 )
+            elif method in (
+                "timer.fired",
+                "signal.deliver",
+                "approval.resolved",
+                "input.provided",
+                "child.completed",
+                "wait.cancelled",
+                "trigger.fired",
+            ):
+                ctx_obj = run_task_holder["ctx"]
+                if isinstance(ctx_obj, AgentContext):
+                    ctx_obj.deliver_notification(str(method), params)
+                # With no active run the notification is dropped (no buffer
+                # survives across segments; hosts re-deliver on resume).
             else:
                 if "id" in message and isinstance(method, str):
                     await endpoint.respond(
                         message,
                         error=UnsupportedError(
-                            f"host method {method!r} is not implemented in Python SDK M2"
+                            f"host method {method!r} is not implemented in Python SDK"
                         ),
                     )
-                # Unknown notifications (timers/signals/etc. resolve M3+
-                # stubs) are dropped.
+                # Unknown notifications are dropped.
             if run_done.is_set():
                 break
     finally:

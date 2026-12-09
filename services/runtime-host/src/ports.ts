@@ -307,6 +307,37 @@ export interface HistoryReadResult {
 }
 
 /**
+ * Atomic continueAsNew segment close (04 §8.2 / 03 R-6): append the close
+ * event to the predecessor segment AND register the successor segment
+ * (optionally seeding its E[0] successor-header event) as one unit. A
+ * PostgreSQL store runs this in a single transaction under the
+ * predecessor run's advisory lock; the in-memory store performs the
+ * synchronous pair. Either both effects exist or neither does.
+ */
+export interface SegmentCloseInput {
+  closeEvent: HistoryEventDraft;
+  successorRunKey: RunKey;
+  successor: {
+    chainId: string;
+    segmentSeq: number;
+    predecessorRunId: string | null;
+    createdAt?: string;
+  };
+  /** Successor E[0] header draft; appended at seq 0 (successor partition must be empty). */
+  successorHeader?: HistoryEventDraft;
+  /** Optimistic concurrency on the predecessor partition (-1 = empty). */
+  expectedLastSeq?: number;
+  /** Segment seq recorded on the close event. */
+  predecessorSegmentSeq?: number;
+}
+
+export interface SegmentCloseResult {
+  closeSeq: number;
+  segment: SegmentRecord;
+  successorHeaderSeq?: number;
+}
+
+/**
  * Durable append-only history, partitioned by (tenant_kind, tenant_id, run_id).
  * A PostgreSQL adapter against the coordinator's history tables replaces the
  * in-memory implementation without changing this surface (02 §9 P2).
@@ -327,6 +358,15 @@ export interface HistoryStore {
   listSegments(tenant: TenantRef, chainId: string): Promise<SegmentRecord[]>;
   /** All events across a continueAsNew chain, segment order then event order. */
   readChain(tenant: TenantRef, chainId: string): Promise<StoredHistoryEvent[]>;
+  /**
+   * Atomic segment close (see SegmentCloseInput). OPTIONAL on the port so
+   * minimal stores keep working: coordinators fall back to the sequential
+   * append+createSegment pair when absent. Both shipped stores implement it.
+   */
+  closeSegmentAndCreateSuccessor?(
+    runKey: RunKey,
+    input: SegmentCloseInput,
+  ): Promise<SegmentCloseResult>;
 }
 
 // --------------------------------------------------------------------- kernel

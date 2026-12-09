@@ -9,10 +9,10 @@
  *  - ModelGateway: UnavailableModelGateway unless a gateway is explicitly
  *    injected. DeterministicEchoModelGateway exists for tests/dev emulator
  *    ONLY and is never a default.
- *  - SandboxRunner: UnavailableSandboxRunner. The WSL2 adapter wrapping
- *    apps/api `runInWslSandbox(files, entrypointPath, task, wallSeconds)`
- *    is coordinator/M3 work (02 §9.4); per tasking there is deliberately no
- *    cross-package runtime coupling for the sandbox in this skeleton.
+ *  - SandboxRunner: UnavailableSandboxRunner by default;
+ *    WslSandboxRunner (M3) dynamically wraps apps/api `runInWslSandbox`
+ *    behind the same port and fails closed with SandboxUnavailableError
+ *    whenever WSL2/the module is unavailable — never a faked result.
  *
  * apps/api dynamic-import seam: KernelPolicyAdapter / ToolGatewayAdapter
  * resolve the TypeScript sources under apps/api/src relative to this file
@@ -119,18 +119,98 @@ export class DeterministicEchoModelGateway implements ModelGateway {
 // --------------------------------------------------------------- sandbox default
 
 /**
- * Honest M2 sandbox state: the port exists, execution does not.
- * Integration point (coordinator/M3): wrap apps/api
- * `runInWslSandbox({ files, entrypointPath, task, wallSeconds })`
- * (apps/api/src/runtime/sandbox.ts) behind SandboxRunner, preserving its
- * documented isolation properties; SandboxUnavailableError is already the
- * failure shape that runner throws when WSL2 is absent.
+ * Honest default sandbox state: the port exists, execution does not.
+ * Production wiring injects WslSandboxRunner below (explicitly — like the
+ * kernel/tool adapters, nothing here silently enables execution).
  */
 export class UnavailableSandboxRunner implements SandboxRunner {
   async run(_req: SandboxRunRequest): Promise<SandboxRunResult> {
     throw new SandboxUnavailableError(
-      "sandbox runner is not configured in this runtime-host build (WSL2 adapter wiring is M3)",
+      "sandbox runner is not configured in this runtime-host build (inject WslSandboxRunner for WSL2 execution)",
     );
+  }
+}
+
+const SANDBOX_SERVICE_CANDIDATES = [
+  "../../../apps/api/src/runtime/sandbox.js",
+  "../../../apps/api/src/runtime/sandbox.ts",
+] as const;
+
+/**
+ * SandboxRunner over apps/api `runInWslSandbox({ files, entrypointPath,
+ * task, wallSeconds })` (apps/api/src/runtime/sandbox.ts, ADR-0004 WSL2):
+ * dropped privileges, mount/PID/network namespaces, scrubbed env, hard
+ * wall-clock bound — all preserved by delegating execution wholesale.
+ * Task text derivation: an object input's string `task` field wins; a
+ * string input is the task; anything else is JSON-encoded. Fail-closed:
+ * a missing module/function, an unrecognized result shape, or the
+ * platform runner's own sandbox_unavailable all surface as THIS
+ * package's SandboxUnavailableError — never a fabricated completion.
+ */
+export class WslSandboxRunner implements SandboxRunner {
+  private modulePromise: Promise<ModuleRecord | null> | null = null;
+
+  constructor(
+    private readonly opts: {
+      importCandidates?: readonly string[];
+      defaultEntrypointPath?: string;
+    } = {},
+  ) {}
+
+  private taskText(input: unknown): string {
+    if (typeof input === "string") return input;
+    if (isRecord(input) && typeof input["task"] === "string") return input["task"];
+    return JSON.stringify(input ?? "");
+  }
+
+  async run(req: SandboxRunRequest): Promise<SandboxRunResult> {
+    const mod = await this.loadModule();
+    const runInWslSandbox = mod?.["runInWslSandbox"];
+    if (typeof runInWslSandbox !== "function") {
+      throw new SandboxUnavailableError("WSL sandbox runner is unavailable to this host (apps/api runtime module not found)");
+    }
+    const files = req.files ?? [];
+    const entrypointPath =
+      req.entrypointPath ??
+      this.opts.defaultEntrypointPath ??
+      files.find((f) => f.path.startsWith("entrypoint/"))?.path ??
+      "entrypoint/main.js";
+    let outcome: unknown;
+    try {
+      outcome = await runInWslSandbox({
+        files,
+        entrypointPath,
+        task: this.taskText(req.input),
+        wallSeconds: req.wallSeconds,
+      });
+    } catch (err) {
+      // apps/api throws its own SandboxUnavailableError (code
+      // "sandbox_unavailable") for WSL2 absence and unsafe paths; map by
+      // code/name since class identity differs across the dynamic seam.
+      const rec = err as { code?: unknown; name?: unknown; message?: unknown } | null;
+      if (rec !== null && typeof rec === "object" && (rec.code === "sandbox_unavailable" || rec.name === "SandboxUnavailableError")) {
+        throw new SandboxUnavailableError(typeof rec.message === "string" ? rec.message : "WSL sandbox is unavailable");
+      }
+      throw new SandboxUnavailableError("WSL sandbox execution failed; refusing to fabricate a result");
+    }
+    const rec = asRecord(outcome);
+    const status = rec["status"];
+    if (status !== "completed" && status !== "failed" && status !== "timeout") {
+      throw new SandboxUnavailableError("WSL sandbox returned an unrecognized result shape");
+    }
+    return {
+      status,
+      stdout: typeof rec["stdout"] === "string" ? rec["stdout"] : "",
+      stderr: typeof rec["stderr"] === "string" ? rec["stderr"] : "",
+      outputText: typeof rec["outputText"] === "string" ? rec["outputText"] : "",
+      durationMs: typeof rec["durationMs"] === "number" ? rec["durationMs"] : 0,
+      truncated: rec["truncated"] === true,
+    };
+  }
+
+  private loadModule(): Promise<ModuleRecord | null> {
+    this.modulePromise ??= loadAppsApiModule(this.opts.importCandidates ?? SANDBOX_SERVICE_CANDIDATES);
+    return this.modulePromise;
   }
 }
 

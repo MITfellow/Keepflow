@@ -43,13 +43,13 @@ yet; claiming otherwise would violate the evidence rule.
 |---|---|---|---|---|
 | S-001…S-008 (A. ARP core) | `packages/arp-spec/schemas/*`, `src/simulator/*` | `packages/arp-spec/test/*` (94 tests) | `docs/evidence/sdk-m1.md` | implemented (M1; `verified` at M2 conformance vs real SDK/host) |
 | S-009…S-015 (B. Streaming) | \packages/sdk-ts/src/{transport,client}.ts\, \packages/sdk-py\ framing/credits, runtime-host stream accounting | framing/credit tests TS+Py | \docs/evidence/sdk-m2.md\ | implemented (producer streaming minimal; full M3) |
-| S-016…S-023 (C. Durable execution) | — (M3) | — | — | planned |
-| S-024…S-030 (D. Steps/sagas) | — (M3) | — | — | planned |
-| S-031…S-038 (E. Time/waits/HITL) | — (M3/M4) | — | — | planned |
-| S-039…S-045 (F. Concurrency) | — (M3) | — | — | planned |
-| S-046…S-052 (G. continueAsNew) | — (M3) | — | — | planned |
+| S-016…S-023 (C. Durable execution) | \packages/sdk-ts/src/context.ts\, \services/runtime-host/src/coordinator.ts\ | E1 crash-fuzz + replay suites | \docs/evidence/sdk-m3.md\ | implemented |
+| S-024…S-030 (D. Steps/sagas) | \packages/sdk-ts\, \packages/sdk-py\ | m3-durable + saga tests | \docs/evidence/sdk-m3.md\ | implemented |
+| S-031…S-038 (E. Time/waits/HITL) | \services/runtime-host/src/{timers,coordinator}.ts\, SDKs | timers/waits tests + durable E2E | \docs/evidence/sdk-m3.md\ | implemented (forms UI = M4) |
+| S-039…S-045 (F. Concurrency) | \packages/sdk-ts/src/context.ts\ | E2 permutation suite | \docs/evidence/sdk-m3.md\ | implemented |
+| S-046…S-052 (G. continueAsNew) | coordinator segment close + SDKs | E6 soak 5000 | \docs/evidence/sdk-m3.md\ | implemented |
 | S-053…S-060 (H. Memory/artifacts) | — (M4) | — | — | planned |
-| S-061…S-067 (I. Budgets) | — (M3/M4) | — | — | planned |
+| S-061…S-067 (I. Budgets) | coordinator ledger (in-memory) + SDK budget surface | budget suites | \docs/evidence/sdk-m3.md\ | implemented (PG ledger holds = M5) |
 | S-068…S-074 (J. Multi-agent) | — (M5) | — | — | planned |
 | S-075…S-081 (K. Triggers) | — (M3/M5) | — | — | planned |
 | S-082…S-088 (L. Agent UI) | — (M4) | — | — | planned |
