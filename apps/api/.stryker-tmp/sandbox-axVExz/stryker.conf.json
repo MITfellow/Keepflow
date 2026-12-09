@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stryker-mutator/stryker-js/master/packages/api/schema/stryker-schema.json",
+  "packageManager": "pnpm",
+  "testRunner": "vitest",
+  "coverageAnalysis": "off",
+  "mutators": ["*", "!BlockStatement", "!ExcludeOperator"],
+  "mutate": ["src/kernel/policy.ts"],
+  "vitest": {
+    "related": false,
+    "testFiles": ["src/kernel/policy.test.ts"]
+  },
+  "thresholds": { "high": 80, "low": 60, "break": null },
+  "reporters": ["progress", "clear-text"],
+  "concurrency": 2,
+  "timeoutMS": 60000
+}

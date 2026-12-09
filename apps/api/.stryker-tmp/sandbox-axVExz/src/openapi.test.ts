@@ -1,0 +1,59 @@
+// @ts-nocheck
+import { afterAll, describe, expect, it } from "vitest";
+import { buildApp, configFromEnv } from "./index.js";
+
+/**
+ * OpenAPI pipeline (M0): the served spec is generated from route schemas.
+ * Fails if any shipped route disappears from the document.
+ */
+describe("openapi generation", () => {
+  const app = buildApp(configFromEnv({}));
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("serves an OpenAPI 3 document covering the shipped routes", async () => {
+    const res = await app.inject({ method: "GET", url: "/openapi.json" });
+    expect(res.statusCode).toBe(200);
+    const spec = res.json() as {
+      openapi: string;
+      info: { title: string };
+      paths: Record<string, unknown>;
+    };
+    expect(spec.openapi).toMatch(/^3\./);
+    expect(spec.info.title).toBe("AgentStore API");
+    for (const path of [
+      "/healthz",
+      "/readyz",
+      "/v1/meta",
+      "/v1/auth/signup",
+      "/v1/auth/login",
+      "/v1/auth/logout",
+      "/v1/auth/session",
+      "/v1/me",
+      "/v1/workspaces",
+      "/v1/workspaces/{id}",
+      "/v1/workspaces/{id}/members",
+      "/v1/workspaces/{id}/invites",
+      "/v1/workspaces/{id}/invites/{inviteId}",
+      "/v1/agents",
+      "/v1/agents/{slug}",
+      "/v1/agents/{slug}/versions/{version}",
+      "/v1/publishers/{slug}",
+      "/v1/categories",
+      "/v1/search",
+      "/v1/search/autocomplete",
+      "/v1/search/facets",
+      "/v1/workspaces/{id}/grants",
+      "/v1/workspaces/{id}/grants/{grantId}",
+      "/v1/workspaces/{id}/policy/evaluate",
+      "/v1/workspaces/{id}/kill-switch",
+      "/v1/workspaces/{id}/runs/{runId}/approvals",
+      "/v1/workspaces/{id}/approvals",
+      "/v1/approvals/{id}/decide",
+    ]) {
+      expect(spec.paths, path).toHaveProperty(path);
+    }
+  });
+});

@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 };
 
 type Row = {
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   path: string;
   auth: string;
   desc: string;
@@ -38,6 +38,14 @@ const ROWS: Row[] = [
   { method: "GET", path: "/v1/search", auth: "—", desc: "Hybrid search (full-text + trigram typo tolerance) over published agents and publishers. Params: q, type, category, pricingModel, minRating, verified, autonomy, modelTier, maxCostMinor, maxTaskSeconds, sort, cursor, limit. Teams/tools sections are empty until their milestones." },
   { method: "GET", path: "/v1/search/autocomplete", auth: "—", desc: "Prefix/typo-tolerant suggestions: agents, publishers, use-case categories." },
   { method: "GET", path: "/v1/search/facets", auth: "—", desc: "Facet counts (categories, pricing models, tiers, autonomy, verified) over the matched set." },
+  { method: "POST", path: "/v1/workspaces/{id}/grants", auth: "Owner/Admin", desc: "Create a permission grant (optionally frozen with a snapshot). Audited." },
+  { method: "GET", path: "/v1/workspaces/{id}/grants", auth: "Member", desc: "List grants; ?state=active|revoked." },
+  { method: "DELETE", path: "/v1/workspaces/{id}/grants/{grantId}", auth: "Owner/Admin", desc: "Revoke a grant (soft). 204." },
+  { method: "POST", path: "/v1/workspaces/{id}/policy/evaluate", auth: "Member", desc: "Kernel decision for an action: allow | deny | needs_approval with a stable code. Untrusted text is injection-scanned first." },
+  { method: "PATCH", path: "/v1/workspaces/{id}/kill-switch", auth: "Owner/Admin", desc: "Toggle the workspace kill switch — takes effect on the next policy evaluation. Audited." },
+  { method: "POST", path: "/v1/workspaces/{id}/runs/{runId}/approvals", auth: "Member", desc: "Create an approval request (30-min default expiry)." },
+  { method: "GET", path: "/v1/workspaces/{id}/approvals", auth: "Member", desc: "List approvals; pending past expiry lazily become expired (default deny)." },
+  { method: "POST", path: "/v1/approvals/{id}/decide", auth: "Member", desc: "Approve/edit/deny. Idempotent for the same decision; 409 on conflict or expiry." },
 ];
 
 export default function ApiPage() {
@@ -54,8 +62,9 @@ export default function ApiPage() {
       <div className="status-note">
         <strong>Implemented today:</strong> health/readiness/meta, auth,
         session, me, workspaces, members, invites, the public catalog
-        (agents, pinned versions, publishers, categories), and hybrid
-        search (FTS + trigram) with autocomplete and facets.{" "}
+        (agents, pinned versions, publishers, categories), hybrid
+        search (FTS + trigram) with autocomplete and facets, and the M5
+        kernel (grants, policy evaluation, kill switch, approvals).{" "}
         <strong>Planned:</strong> installs, runs + approvals + streaming,
         billing, reviews, teams. Planned endpoints are not listed here until
         they exist.

@@ -234,6 +234,7 @@ pre code {
 
 .method-get { background: #e8f3fe; color: #004f9f; }
 .method-post { background: #e6f4ea; color: #14632e; }
+.method-patch { background: #fef3e2; color: #8a5a00; }
 .method-delete { background: #fdecea; color: #8c1d18; }
 
 .status-note {

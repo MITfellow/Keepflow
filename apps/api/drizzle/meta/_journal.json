@@ -36,6 +36,13 @@
       "when": 1796736908488,
       "tag": "0004_search_fts_widen",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796789724207,
+      "tag": "0005_grants",
+      "breakpoints": true
     }
   ]
 }

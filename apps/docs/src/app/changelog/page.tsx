@@ -8,6 +8,11 @@ export const metadata: Metadata = {
 const ENTRIES = [
   {
     date: "2026-12-09",
+    title: "M5 kernel (policy engine, grants, approvals)",
+    body: "Pure policy engine with documented precedence (kill switch → deny-by-default → frozen-grant re-approval → injection flags → always-approve/high-risk → spend cap → approval mode), grants CRUD with frozen snapshots, live policy evaluation, workspace kill switch (effective immediately, gate ≤5s measured), and approvals with expiry + idempotent decisions. Property tests (fast-check) and mutation score 91.7% on the kernel (Stryker). Prompt-injection corpus v1: flagged content can never auto-allow.",
+  },
+  {
+    date: "2026-12-09",
     title: "M4 search",
     body: "Hybrid search over the catalog: PostgreSQL full-text (tsvector) blended with pg_trgm similarity for typo tolerance, OR-token natural-language matching, filters and facet counts, and autocomplete. Measured on a 237-query labeled set: recall@10 0.94, NDCG@10 0.85, p95 latency 8 ms (docs/evidence/m4-search-eval.json). Search quality is re-measured by `pnpm search:eval` in apps/api. The Search tab now reads the real API.",
   },

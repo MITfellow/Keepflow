@@ -238,3 +238,25 @@ export const workspaceInvites = pgTable("workspace_invites", {
   acceptedAt: timestamp("accepted_at", { withTimezone: true }),
   ...timestamps,
 });
+
+/**
+ * Permission grants (M5 kernel): user-approved scopes per workspace.
+ * `frozenSnapshot` captures the grant terms at approval time; if the
+ * live grant later diverges from its frozen snapshot, policy requires
+ * fresh re-approval instead of silently widening access.
+ */
+export const grants = pgTable("grants", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id),
+  installationId: uuid("installation_id").references(() => installations.id),
+  agentSlug: text("agent_slug"),
+  scope: text("scope").notNull(),
+  resourcePattern: text("resource_pattern").notNull(),
+  risk: text("risk").notNull().default("medium"),
+  state: text("state").notNull().default("active"), // active | revoked
+  frozen: boolean("frozen").notNull().default(false),
+  frozenSnapshot: jsonb("frozen_snapshot"),
+  ...timestamps,
+});

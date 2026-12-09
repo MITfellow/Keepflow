@@ -12,6 +12,7 @@
     "db:seed": "tsx src/db/seed.ts",
     "admin": "tsx src/cli/admin.ts",
     "search:eval": "tsx src/search/evaluate.ts",
+    "test:mutation": "stryker run",
     "openapi:generate": "tsx src/openapi/generate.ts",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",
@@ -30,12 +31,15 @@
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^22.15.0",
     "@types/pg": "^8.23.1",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.75.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.5",
+    "fast-check": "^4.11.0",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"

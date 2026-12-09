@@ -44,6 +44,13 @@ describe("openapi generation", () => {
       "/v1/search",
       "/v1/search/autocomplete",
       "/v1/search/facets",
+      "/v1/workspaces/{id}/grants",
+      "/v1/workspaces/{id}/grants/{grantId}",
+      "/v1/workspaces/{id}/policy/evaluate",
+      "/v1/workspaces/{id}/kill-switch",
+      "/v1/workspaces/{id}/runs/{runId}/approvals",
+      "/v1/workspaces/{id}/approvals",
+      "/v1/approvals/{id}/decide",
     ]) {
       expect(spec.paths, path).toHaveProperty(path);
     }
