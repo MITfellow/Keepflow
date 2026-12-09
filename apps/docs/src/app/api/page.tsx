@@ -59,6 +59,17 @@ const ROWS: Row[] = [
   { method: "GET", path: "/v1/runs/{id}/events/stream", auth: "Member", desc: "SSE replay of run events (text/event-stream)." },
   { method: "POST", path: "/v1/runs/{id}/resume", auth: "Member", desc: "Resume after approval: approved→runs the approved step and completes; denied/expired→failed (default deny)." },
   { method: "POST", path: "/v1/runs/{id}/stop", auth: "Member", desc: "Stop a non-terminal run immediately (stopLatencyMs in response)." },
+  { method: "GET", path: "/v1/billing/ledger", auth: "Member", desc: "Credits-ledger entries (newest first). ?workspaceId= optional (defaults to your newest workspace)." },
+  { method: "GET", path: "/v1/billing/invoices", auth: "Member", desc: "Invoices with state open|paid|void." },
+  { method: "POST", path: "/v1/billing/topup", auth: "Member", desc: "Start a test-mode top-up checkout (100–1,000,000 minor units). Webhook confirmation credits the balance." },
+  { method: "GET", path: "/v1/billing/subscriptions", auth: "Member", desc: "Workspace subscriptions with plan names." },
+  { method: "POST", path: "/v1/billing/subscriptions", auth: "Member", desc: "Start a plan subscription (plus/pro/team; test-mode checkout + invoice)." },
+  { method: "DELETE", path: "/v1/billing/subscriptions/{id}", auth: "Member", desc: "Cancel at period end." },
+  { method: "GET", path: "/v1/billing/payment-methods", auth: "Member", desc: "Saved payment methods (brand + last4 only — full numbers are never accepted)." },
+  { method: "POST", path: "/v1/billing/payment-methods", auth: "Member", desc: "Add a payment method (last4 + expiry)." },
+  { method: "POST", path: "/v1/redeem", auth: "Member", desc: "Redeem a code → credits. Single-use; second redeem conflicts (409)." },
+  { method: "GET", path: "/v1/billing/reconcile", auth: "Member", desc: "Reconciliation report: per-transaction balance, holds integrity, invoice/revenue matching." },
+  { method: "POST", path: "/v1/billing/webhooks/{provider}", auth: "HMAC", desc: "Provider webhooks, signature-verified, deduped by event id (replays are no-ops; out-of-order renewals defer safely)." },
 ];
 
 export default function ApiPage() {

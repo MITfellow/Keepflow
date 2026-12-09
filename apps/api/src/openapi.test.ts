@@ -63,6 +63,15 @@ describe("openapi generation", () => {
       "/v1/runs/{id}/events/stream",
       "/v1/runs/{id}/resume",
       "/v1/runs/{id}/stop",
+      "/v1/billing/ledger",
+      "/v1/billing/invoices",
+      "/v1/billing/topup",
+      "/v1/billing/subscriptions",
+      "/v1/billing/subscriptions/{id}",
+      "/v1/billing/payment-methods",
+      "/v1/redeem",
+      "/v1/billing/reconcile",
+      "/v1/billing/webhooks/{provider}",
     ]) {
       expect(spec.paths, path).toHaveProperty(path);
     }

@@ -8,6 +8,11 @@ export const metadata: Metadata = {
 const ENTRIES = [
   {
     date: "2026-12-09",
+    title: "M8 billing",
+    body: "Double-entry ledger (credits/revenue/clearing, every transaction balanced, property-tested), credit holds with capture/release, plans (free/plus/pro/team), invoices, test-mode payment provider with HMAC webhooks — replays deduped by event id, out-of-order renewals deferred safely — single-use redemption codes, and a reconciliation report that flags tampered entries. All amounts integer minor units. Also fixed app-wide: Fastify validation errors now always emit the standard error envelope instead of failing serialization.",
+  },
+  {
+    date: "2026-12-09",
     title: "M7 model gateway + runtime",
     body: "Run lifecycle (queued→starting→running⇄waiting_approval→terminal) with append-only contract-typed events and SSE replay. Model provider abstraction: deterministic fake when no key is configured (reported as such), real OpenAI-compatible HTTP adapter when MODEL_API_KEY/MODEL_BASE_URL are set. Reference agents 1/2/5 run end-to-end: tool steps are kernel-policy-gated, high-risk steps pause for approval and resume after decision, denial fails safely, provider chaos fails cleanly. Stop is immediate and measured.",
   },

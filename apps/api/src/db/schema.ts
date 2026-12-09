@@ -225,11 +225,71 @@ export const ledgerEntries = pgTable("ledger_entries", {
   workspaceId: uuid("workspace_id")
     .notNull()
     .references(() => workspaces.id),
+  /** Double-entry account: credits (spendable) | revenue | clearing. */
+  account: text("account").notNull().default("credits"),
+  /** Shared by the balanced pair of a transaction (sum per tx = 0). */
+  txId: text("tx_id").notNull().default(""),
   kind: text("kind").notNull(),
   label: text("label").notNull(),
   amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
   currency: text("currency").notNull().default("USD"),
   idempotencyKey: text("idempotency_key"),
+  ...timestamps,
+});
+
+/** Credit holds (M8): reserved balance for in-flight runs. */
+export const creditHolds = pgTable("credit_holds", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id),
+  runId: uuid("run_id").references(() => runs.id),
+  amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+  capturedMinor: bigint("captured_minor", { mode: "number" }),
+  state: text("state").notNull().default("held"), // held | captured | released
+  idempotencyKey: text("idempotency_key"),
+  ...timestamps,
+});
+
+/** Invoices (M8): one per charge attempt; paid via webhook. */
+export const invoices = pgTable("invoices", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id),
+  subscriptionId: uuid("subscription_id").references(() => subscriptions.id),
+  kind: text("kind").notNull().default("topup"), // topup | subscription
+  planId: text("plan_id"),
+  amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+  currency: text("currency").notNull().default("USD"),
+  state: text("state").notNull().default("open"), // open | paid | void
+  providerRef: text("provider_ref"),
+  ...timestamps,
+});
+
+/** Webhook dedupe log (M8): (provider, eventId) unique — replays are no-ops. */
+export const webhookEvents = pgTable(
+  "webhook_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    provider: text("provider").notNull(),
+    eventId: text("event_id").notNull(),
+    type: text("type").notNull(),
+    payload: jsonb("payload").notNull(),
+    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique("webhook_events_provider_event_unique").on(table.provider, table.eventId)],
+);
+
+/** Redemption codes (M8): only SHA-256 hashes stored. */
+export const redemptionCodes = pgTable("redemption_codes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  codeHash: text("code_hash").notNull().unique(),
+  amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+  currency: text("currency").notNull().default("USD"),
+  redeemedByWorkspaceId: uuid("redeemed_by_workspace_id").references(() => workspaces.id),
+  redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
   ...timestamps,
 });
 

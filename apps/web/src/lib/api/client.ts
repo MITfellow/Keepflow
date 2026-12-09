@@ -63,6 +63,8 @@ export function isRealPath(path: string, realBase: string = BASE): boolean {
   if (path === "/v1/search" || path.startsWith("/v1/search?")) return true;
   if (path.startsWith("/v1/search/autocomplete")) return true;
   if (path.startsWith("/v1/search/facets")) return true;
+  if (path.startsWith("/v1/billing/")) return true;
+  if (path === "/v1/redeem") return true;
   return false;
 }
 

@@ -10,6 +10,7 @@ import { registerSearchRoutes } from "./routes/search.js";
 import { registerKernelRoutes } from "./routes/kernel.js";
 import { registerGatewayRoutes } from "./routes/gateway.js";
 import { registerRunRoutes } from "./routes/runs.js";
+import { registerBillingRoutes } from "./routes/billing.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
 
@@ -75,6 +76,21 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
 
 export function buildApp(config: ApiConfig): FastifyInstance {
   const app = Fastify({ logger: false });
+  // Capture raw JSON bodies (webhook HMAC verification needs exact bytes);
+  // parsed value handed to handlers is unchanged.
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    const text = Buffer.isBuffer(body) ? body.toString("utf8") : body;
+    (req as unknown as { rawBody?: string }).rawBody = text;
+    if (!text) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(text) as unknown);
+    } catch (err) {
+      done(err as Error, undefined);
+    }
+  });
   app.register(cookie);
   app.register(cors, { origin: config.corsOrigins, credentials: true });
   // OpenAPI spec is generated from route schemas (M0 pipeline);
@@ -107,6 +123,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
       baseUrl: config.modelBaseUrl,
       model: config.modelName,
     });
+    registerBillingRoutes(instance, config.databaseUrl);
 
     instance.get(
       "/healthz",
@@ -158,6 +175,29 @@ export function buildApp(config: ApiConfig): FastifyInstance {
       });
     },
     );
+  });
+
+  // Uniform error envelope: Fastify's built-in error bodies don't match
+  // { error: { code, message } }, which failed response serialization
+  // (500s) on schema-validation errors. Map everything here instead.
+  app.setErrorHandler((error, _req, reply) => {
+    const errObj = error as { statusCode?: number; validation?: unknown; message?: string };
+    const status = errObj.statusCode ?? 500;
+    const isValidation = Boolean(errObj.validation);
+    const code = isValidation
+      ? "validation_error"
+      : status === 404
+        ? "not_found"
+        : status === 401
+          ? "unauthorized"
+          : status >= 500
+            ? "server_error"
+            : "validation_error";
+    const message =
+      status >= 500
+        ? "Something went wrong. Please try again."
+        : errObj.message || "Request failed.";
+    reply.status(status).send({ error: { code, message } });
   });
 
   // Unknown routes: safe generic 404 (no internals leaked).

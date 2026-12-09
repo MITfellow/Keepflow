@@ -33,6 +33,13 @@ describe("isRealPath", () => {
     expect(isRealPath("/v1/search/facets?q=x", REAL)).toBe(true);
   });
 
+  it("routes M8 billing reads/writes to the real API", () => {
+    expect(isRealPath("/v1/billing/ledger", REAL)).toBe(true);
+    expect(isRealPath("/v1/billing/topup", REAL)).toBe(true);
+    expect(isRealPath("/v1/redeem", REAL)).toBe(true);
+    expect(isRealPath("/v1/billing/webhooks/test-mode", REAL)).toBe(true);
+  });
+
   it("is fully mock when no real base is configured", () => {
     expect(isRealPath("/v1/agents", "")).toBe(false);
     expect(isRealPath("/v1/agents/harbor-calendar", "")).toBe(false);
