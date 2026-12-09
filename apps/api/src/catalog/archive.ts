@@ -76,13 +76,28 @@ export function parseAgentArchive(bytes: Uint8Array): ParsedArchive {
   }
   const archiveHash = createHash("sha256").update(bytes).digest("hex");
 
+  let declaredTotal = 0;
+  let declaredEntries = 0;
   let entries: Record<string, Uint8Array>;
   try {
     entries = unzipSync(bytes, {
       filter: (file) => {
-        // fflate calls this per file BEFORE decompression when available.
-        if (file.originalSize !== undefined && file.originalSize > ARCHIVE_LIMITS.maxUncompressedBytes) {
-          throw new ArchiveError("archive_too_large", "Uncompressed size exceeds 200 MiB limit.");
+        declaredEntries += 1;
+        if (declaredEntries > ARCHIVE_LIMITS.maxEntries) {
+          throw new ArchiveError("archive_too_many_entries", `Archive has more than ${ARCHIVE_LIMITS.maxEntries} entries.`);
+        }
+        validateEntryPath(file.name);
+        if (file.originalSize !== undefined) {
+          if (file.originalSize > ARCHIVE_LIMITS.maxUncompressedBytes) {
+            throw new ArchiveError("archive_too_large", "Uncompressed size exceeds 200 MiB limit.");
+          }
+          declaredTotal += file.originalSize;
+          if (declaredTotal > ARCHIVE_LIMITS.maxUncompressedBytes) {
+            throw new ArchiveError("archive_too_large", "Uncompressed size exceeds 200 MiB limit.");
+          }
+          if (bytes.byteLength > 0 && file.originalSize / Math.max(bytes.byteLength, 1) > ARCHIVE_LIMITS.maxRatio) {
+            throw new ArchiveError("archive_ratio_exceeded", "Compression ratio exceeds 100:1 (possible zip bomb).");
+          }
         }
         return true;
       },
