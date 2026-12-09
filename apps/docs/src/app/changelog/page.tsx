@@ -8,6 +8,11 @@ export const metadata: Metadata = {
 const ENTRIES = [
   {
     date: "2026-12-09",
+    title: "M10 reviews, evals, trust score",
+    body: "Reviews with verified-run badges computed from logged completions (one per user, upsert), helpful-vote toggles, and four sort orders. Run-derived success stats are computed server-side with sample size and timestamp — never invented. Trust score (0–100) blends success/rating/eval/confidence and honestly returns null 'Not enough runs yet' under 10 samples. Eval harness runs reproducible dry-run suites stored with sample sizes; runs are admin-gated.",
+  },
+  {
+    date: "2026-12-09",
     title: "M9 add/hire lifecycle + reference agents 7–10",
     body: "Installations pin exact published versions and freeze manifest permissions as grants; updates compute new scopes server-side and require re-approval before applying; removal revokes grants while preserving run history. Trials are dry-run recordings with server-side counted limits (bypass-proof). Schedules (once/cron UTC, validated) execute due work via run-due. Catalog now has 10 first-party reference agents. Code-kind sandbox execution remains deferred to the worker (no arbitrary code runs anywhere yet).",
   },

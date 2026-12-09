@@ -70,6 +70,8 @@ export function isRealPath(path: string, realBase: string = BASE): boolean {
   if (path === "/v1/updates" || path === "/v1/updates/apply") return true;
   if (/^\/v1\/agents\/[^/]+\/trials$/.test(path)) return true;
   if (/^\/v1\/agents\/[^/]+\/waitlist$/.test(path)) return true;
+  if (/^\/v1\/agents\/[^/]+\/reviews(\?.*)?$/.test(path)) return true;
+  if (/^\/v1\/reviews\/[^/]+\/votes$/.test(path)) return true;
   return false;
 }
 

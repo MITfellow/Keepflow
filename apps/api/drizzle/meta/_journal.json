@@ -71,6 +71,13 @@
       "when": 1796791725394,
       "tag": "0009_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796792073229,
+      "tag": "0010_reviews_evals",
+      "breakpoints": true
     }
   ]
 }

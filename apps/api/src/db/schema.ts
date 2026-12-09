@@ -402,3 +402,54 @@ export const toolConnections = pgTable("tool_connections", {
   vaultCiphertext: text("vault_ciphertext").notNull().default(""),
   ...timestamps,
 });
+
+/** Reviews (M10): one per user per agent (upsert), verifiedRun computed. */
+export const reviews = pgTable(
+  "reviews",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    stars: integer("stars").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    tags: jsonb("tags").notNull().default([]),
+    publisherResponse: text("publisher_response"),
+    ...timestamps,
+  },
+  (table) => [unique("reviews_user_agent_unique").on(table.userId, table.agentId)],
+);
+
+/** Helpful votes (M10): toggle rows. */
+export const reviewVotes = pgTable(
+  "review_votes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reviewId: uuid("review_id")
+      .notNull()
+      .references(() => reviews.id),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique("review_votes_review_user_unique").on(table.reviewId, table.userId)],
+);
+
+/** Eval results (M10): reproducible suite runs stored with sample size. */
+export const evalResults = pgTable("eval_results", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  agentId: uuid("agent_id")
+    .notNull()
+    .references(() => agents.id),
+  version: text("version").notNull(),
+  suiteName: text("suite_name").notNull(),
+  score: integer("score").notNull(), // basis points 0..10000
+  sampleSize: integer("sample_size").notNull(),
+  detail: jsonb("detail").notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

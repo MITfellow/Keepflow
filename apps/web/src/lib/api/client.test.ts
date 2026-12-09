@@ -20,7 +20,6 @@ describe("isRealPath", () => {
   });
 
   it("keeps subresources and non-catalog resources on the mock", () => {
-    expect(isRealPath("/v1/agents/harbor-calendar/reviews", REAL)).toBe(false);
     expect(isRealPath("/v1/teams", REAL)).toBe(false);
     expect(isRealPath("/v1/me", REAL)).toBe(false);
   });
@@ -43,7 +42,7 @@ describe("isRealPath", () => {
     expect(isRealPath("/v1/installations/abc", REAL)).toBe(true);
     expect(isRealPath("/v1/updates", REAL)).toBe(true);
     expect(isRealPath("/v1/agents/harbor-calendar/trials", REAL)).toBe(true);
-    expect(isRealPath("/v1/agents/harbor-calendar/reviews", REAL)).toBe(false);
+    expect(isRealPath("/v1/agents/harbor-calendar/reviews", REAL)).toBe(true);
   });
 
   it("is fully mock when no real base is configured", () => {

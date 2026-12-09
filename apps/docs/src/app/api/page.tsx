@@ -83,6 +83,14 @@ const ROWS: Row[] = [
   { method: "POST", path: "/v1/workspaces/{id}/schedules/run-due", auth: "Member", desc: "Execute all due active schedules now (the durable scheduler entry point)." },
   { method: "POST", path: "/v1/agents/{slug}/waitlist", auth: "—", desc: "Join a waitlist (idempotent per agent+email)." },
   { method: "GET", path: "/v1/workspaces/{id}/waitlist", auth: "Member", desc: "Your workspace's waitlist signups." },
+  { method: "GET", path: "/v1/agents/{slug}/reviews", auth: "Optional", desc: "Reviews sorted most_helpful|newest|highest|lowest. verifiedRun computed from logged completed runs; votedHelpful reflects your session when present." },
+  { method: "POST", path: "/v1/agents/{slug}/reviews", auth: "Session", desc: "Create/update your review (one per user per agent, upsert)." },
+  { method: "POST", path: "/v1/reviews/{id}/votes", auth: "Session", desc: "Toggle a helpful vote." },
+  { method: "GET", path: "/v1/agents/{slug}/stats", auth: "—", desc: "Run-derived success stats: completed/failed counts, successRate, sampleSize, computedAt." },
+  { method: "GET", path: "/v1/agents/{slug}/trust", auth: "—", desc: "Trust score 0–100 (success 40% · rating 30% · eval 20% · confidence 10%) or null 'Not enough runs yet' under 10 samples." },
+  { method: "GET", path: "/v1/agents/{slug}/evals", auth: "—", desc: "Latest stored eval result per suite (score + sampleSize + date)." },
+  { method: "POST", path: "/v1/agents/{slug}/evals/run", auth: "Admin", desc: "Run the eval suite (dry-run tasks through the runtime). Reproducible on the deterministic provider." },
+  { method: "GET", path: "/v1/agents/{slug}/related", auth: "—", desc: "Related agents from the same primary category, excluding self." },
 ];
 
 export default function ApiPage() {

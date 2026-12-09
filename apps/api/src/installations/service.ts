@@ -35,10 +35,6 @@ export class InstallationError extends Error {
   }
 }
 
-async function latestPublished(db: Db, slug: string, version?: string): Promise<AgentDetail | null> {
-  return getAgentDetail(db, slug, version);
-}
-
 async function agentRow(db: Db, slug: string) {
   const rows = await db.select().from(agents).where(eq(agents.slug, slug));
   return rows[0] ?? null;
