@@ -16,7 +16,7 @@ services:
   - type: web
     name: keepflow-marketing
     runtime: static
-    buildCommand: corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile && pnpm --filter @agentstore/marketing build
+    buildCommand: corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile --prod=false && pnpm --filter @agentstore/marketing exec next build
     staticPublishPath: apps/marketing/out
     envVars:
       - key: NODE_VERSION
@@ -44,7 +44,7 @@ services:
   - type: web
     name: keepflow-docs
     runtime: static
-    buildCommand: corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile && pnpm --filter @agentstore/docs build
+    buildCommand: corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile --prod=false && pnpm --filter @agentstore/docs exec next build
     staticPublishPath: apps/docs/out
     envVars:
       - key: NODE_VERSION
@@ -72,7 +72,7 @@ services:
   - type: web
     name: agentstore-app
     runtime: node
-    buildCommand: corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile && pnpm --filter @agentstore/web build
+    buildCommand: corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile --prod=false && pnpm --filter @agentstore/web exec next build
     startCommand: corepack enable && pnpm --filter @agentstore/web start
     envVars:
       - key: NODE_ENV
