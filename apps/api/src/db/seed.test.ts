@@ -23,6 +23,10 @@ const AGENT_SLUGS = [
   "expense-scout",
   "meeting-notes",
   "trip-forge",
+  "scholar-scan",
+  "brief-builder",
+  "ledger-lookout",
+  "wander-guide",
 ];
 describeDb("seed (live DB)", () => {
   afterAll(async () => {
@@ -34,7 +38,7 @@ describeDb("seed (live DB)", () => {
     if (!db) throw new Error("db missing");
 
     const first = await runSeed(db);
-    expect(first).toEqual({ publishers: 3, agents: 6, versions: 6 });
+    expect(first).toEqual({ publishers: 3, agents: 10, versions: 10 });
 
     const second = await runSeed(db);
     expect(second).toEqual(first);
@@ -43,7 +47,7 @@ describeDb("seed (live DB)", () => {
       .select({ id: agents.id })
       .from(agents)
       .where(inArray(agents.slug, AGENT_SLUGS));
-    expect(agentRows).toHaveLength(6);
+    expect(agentRows).toHaveLength(10);
 
     const versionRows = await db
       .select({ id: agentVersions.id, version: agentVersions.version })
@@ -51,6 +55,6 @@ describeDb("seed (live DB)", () => {
       .where(inArray(agentVersions.agentId, agentRows.map((a) => a.id)));
     // Seed guarantees exactly one 1.0.0 per reference agent. (CLI imports
     // may legitimately add more versions later — e.g. meeting-notes 1.1.0.)
-    expect(versionRows.filter((v) => v.version === "1.0.0")).toHaveLength(6);
+    expect(versionRows.filter((v) => v.version === "1.0.0")).toHaveLength(10);
   });
 });

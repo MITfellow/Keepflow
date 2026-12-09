@@ -72,6 +72,21 @@ describe("openapi generation", () => {
       "/v1/redeem",
       "/v1/billing/reconcile",
       "/v1/billing/webhooks/{provider}",
+      "/v1/workspaces/{id}/installations",
+      "/v1/workspaces/{id}/installations/{installationId}",
+      "/v1/workspaces/{id}/updates",
+      "/v1/workspaces/{id}/updates/apply",
+      "/v1/workspaces/{id}/schedules",
+      "/v1/workspaces/{id}/schedules/{scheduleId}",
+      "/v1/workspaces/{id}/schedules/run-due",
+      "/v1/workspaces/{id}/agents/{slug}/trials",
+      "/v1/workspaces/{id}/waitlist",
+      "/v1/agents/{slug}/waitlist",
+      "/v1/installations",
+      "/v1/installations/{id}",
+      "/v1/updates",
+      "/v1/updates/apply",
+      "/v1/agents/{slug}/trials",
     ]) {
       expect(spec.paths, path).toHaveProperty(path);
     }

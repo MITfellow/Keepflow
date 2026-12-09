@@ -140,6 +140,10 @@ export default function HomePage() {
               { name: "Expense Scout", tag: "Catches duplicate charges and negotiates renewals.", pub: "Acme Intelligence", price: "$0.50 per run" },
               { name: "Meeting Notes", tag: "Records decisions and owners from every meeting.", pub: "Harbor Labs", price: "Free" },
               { name: "Trip Forge", tag: "Builds day-by-day trips inside a budget you set.", pub: "Northwind Systems", price: "$1.50 per plan" },
+              { name: "Scholar Scan", tag: "Answers questions from your own documents, with page citations.", pub: "Northwind Systems", price: "Free" },
+              { name: "Brief Builder", tag: "Turns messy notes into a polished one-page brief.", pub: "Harbor Labs", price: "$11/month" },
+              { name: "Ledger Lookout", tag: "Reconciles your books nightly and flags mismatches.", pub: "Acme Intelligence", price: "$0.80 per run" },
+              { name: "Wander Guide", tag: "Builds walking routes with local stops and opening hours.", pub: "Northwind Systems", price: "$1.20 per plan" },
             ].map((a) => (
               <li className="agent-card" key={a.name}>
                 <h3>{a.name}</h3>

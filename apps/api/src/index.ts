@@ -11,6 +11,7 @@ import { registerKernelRoutes } from "./routes/kernel.js";
 import { registerGatewayRoutes } from "./routes/gateway.js";
 import { registerRunRoutes } from "./routes/runs.js";
 import { registerBillingRoutes } from "./routes/billing.js";
+import { registerInstallationRoutes } from "./routes/installations.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
 
@@ -124,6 +125,11 @@ export function buildApp(config: ApiConfig): FastifyInstance {
       model: config.modelName,
     });
     registerBillingRoutes(instance, config.databaseUrl);
+    registerInstallationRoutes(instance, config.databaseUrl, {
+      apiKey: config.modelApiKey,
+      baseUrl: config.modelBaseUrl,
+      model: config.modelName,
+    });
 
     instance.get(
       "/healthz",

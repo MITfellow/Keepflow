@@ -118,21 +118,58 @@ export const agentVersions = pgTable(
   (table) => [unique("agent_versions_agent_version_unique").on(table.agentId, table.version)],
 );
 
-export const installations = pgTable("installations", {
+export const installations = pgTable(
+  "installations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id),
+    versionId: uuid("version_id").references(() => agentVersions.id),
+    state: text("state").notNull().default("active"),
+    approvalMode: approvalModeEnum("approval_mode").notNull().default("ask_risky"),
+    spendCapMinor: bigint("spend_cap_minor", { mode: "number" }),
+    customInstructions: text("custom_instructions"),
+    ...timestamps,
+  },
+  (table) => [unique("installations_workspace_agent_unique").on(table.workspaceId, table.agentId)],
+);
+
+/** Schedules (M9): durable cron/once triggers per installation. All times UTC. */
+export const schedules = pgTable("schedules", {
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id")
     .notNull()
     .references(() => workspaces.id),
-  agentId: uuid("agent_id")
+  installationId: uuid("installation_id")
     .notNull()
-    .references(() => agents.id),
-  versionId: uuid("version_id").references(() => agentVersions.id),
-  state: text("state").notNull().default("active"),
-  approvalMode: approvalModeEnum("approval_mode").notNull().default("ask_risky"),
-  spendCapMinor: bigint("spend_cap_minor", { mode: "number" }),
-  customInstructions: text("custom_instructions"),
+    .references(() => installations.id),
+  agentSlug: text("agent_slug").notNull(),
+  task: text("task").notNull(),
+  kind: text("kind").notNull(), // once | cron | trigger
+  label: text("label").notNull(),
+  cronExpr: text("cron_expr"),
+  state: text("state").notNull().default("active"), // active | paused | deleted
+  nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+  lastRunAt: timestamp("last_run_at", { withTimezone: true }),
   ...timestamps,
 });
+
+/** Waitlist signups (M9): one row per (agent, email). */
+export const waitlist = pgTable(
+  "waitlist",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentSlug: text("agent_slug").notNull(),
+    email: text("email").notNull(),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id),
+    ...timestamps,
+  },
+  (table) => [unique("waitlist_agent_email_unique").on(table.agentSlug, table.email)],
+);
 
 /** Append-only run event log (M7): seq-ordered, contract-typed payloads. */
 export const runEvents = pgTable("run_events", {

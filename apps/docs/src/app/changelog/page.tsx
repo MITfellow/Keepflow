@@ -8,6 +8,11 @@ export const metadata: Metadata = {
 const ENTRIES = [
   {
     date: "2026-12-09",
+    title: "M9 add/hire lifecycle + reference agents 7–10",
+    body: "Installations pin exact published versions and freeze manifest permissions as grants; updates compute new scopes server-side and require re-approval before applying; removal revokes grants while preserving run history. Trials are dry-run recordings with server-side counted limits (bypass-proof). Schedules (once/cron UTC, validated) execute due work via run-due. Catalog now has 10 first-party reference agents. Code-kind sandbox execution remains deferred to the worker (no arbitrary code runs anywhere yet).",
+  },
+  {
+    date: "2026-12-09",
     title: "M8 billing",
     body: "Double-entry ledger (credits/revenue/clearing, every transaction balanced, property-tested), credit holds with capture/release, plans (free/plus/pro/team), invoices, test-mode payment provider with HMAC webhooks — replays deduped by event id, out-of-order renewals deferred safely — single-use redemption codes, and a reconciliation report that flags tampered entries. All amounts integer minor units. Also fixed app-wide: Fastify validation errors now always emit the standard error envelope instead of failing serialization.",
   },

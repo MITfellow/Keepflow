@@ -43,7 +43,8 @@ describeDb("catalog routes (live DB)", () => {
 
     const travel = await app.inject({ method: "GET", url: "/v1/agents?category=travel" });
     const travelBody = travel.json() as { items: Array<{ slug: string }> };
-    expect(travelBody.items.map((i) => i.slug)).toEqual(["trip-forge"]);
+    expect(travelBody.items.map((i) => i.slug)).toContain("trip-forge");
+    expect(travelBody.items.length).toBeGreaterThanOrEqual(2);
 
     const rated = await app.inject({ method: "GET", url: "/v1/agents?minRating=4.5&limit=50" });
     const ratedBody = rated.json() as { items: Array<{ rating: number | null }> };

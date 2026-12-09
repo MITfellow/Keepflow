@@ -82,6 +82,7 @@ export interface CreateRunInput {
   task: string;
   actor: string;
   idempotencyKey?: string;
+  trial?: boolean;
 }
 
 export async function createRun(
@@ -111,7 +112,12 @@ export async function createRun(
       task: input.task,
       status: "queued",
       idempotencyKey: input.idempotencyKey ?? null,
-      input: { agentSlug: input.agentSlug, version: agent.version, task: input.task },
+      input: {
+        agentSlug: input.agentSlug,
+        version: agent.version,
+        task: input.task,
+        ...(input.trial ? { trial: true } : {}),
+      },
     })
     .returning();
   if (!run) throw new Error("run insert returned nothing");
@@ -227,6 +233,7 @@ export async function executeRun(
   runId: string,
   provider: ModelProvider,
   actor: string,
+  opts: { dryRun?: boolean } = {},
 ): Promise<typeof runs.$inferSelect> {
   const runRows = await db.select().from(runs).where(eq(runs.id, runId));
   let run = runRows[0];
@@ -291,7 +298,31 @@ export async function executeRun(
       elapsedMs: elapsed(),
     });
 
-    const tool = await runToolStep(db, run, agent, actor);
+    const tool = opts.dryRun
+      ? await (async () => {
+          await appendEvent(db, run.id, {
+            type: "tool_call.started",
+            runId: run.id,
+            at: Date.now(),
+            stepId: "tool",
+            callId: `${run.id}:trial:1`,
+            toolName: agent.toolsUsed?.[0] ?? "tool",
+            inputPreview: `Trial (dry-run): ${run.task}`,
+          });
+          await appendEvent(db, run.id, {
+            type: "tool_call.finished",
+            runId: run.id,
+            at: Date.now(),
+            stepId: "tool",
+            callId: `${run.id}:trial:1`,
+            toolName: agent.toolsUsed?.[0] ?? "tool",
+            outputPreview: "Dry-run recorded — no real tool was called and no real data was touched.",
+            durationMs: 1,
+            costMinor: 0,
+          });
+          return { kind: "skipped" as const };
+        })()
+      : await runToolStep(db, run, agent, actor);
     if (tool.kind === "needs_approval") {
       await appendEvent(db, run.id, {
         type: "approval.requested",

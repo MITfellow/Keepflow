@@ -40,6 +40,14 @@ describe("isRealPath", () => {
     expect(isRealPath("/v1/billing/webhooks/test-mode", REAL)).toBe(true);
   });
 
+  it("routes M9 installation aliases to the real API (not subresources)", () => {
+    expect(isRealPath("/v1/installations", REAL)).toBe(true);
+    expect(isRealPath("/v1/installations/abc", REAL)).toBe(true);
+    expect(isRealPath("/v1/updates", REAL)).toBe(true);
+    expect(isRealPath("/v1/agents/harbor-calendar/trials", REAL)).toBe(true);
+    expect(isRealPath("/v1/agents/harbor-calendar/reviews", REAL)).toBe(false);
+  });
+
   it("is fully mock when no real base is configured", () => {
     expect(isRealPath("/v1/agents", "")).toBe(false);
     expect(isRealPath("/v1/agents/harbor-calendar", "")).toBe(false);

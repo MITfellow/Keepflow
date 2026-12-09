@@ -65,6 +65,11 @@ export function isRealPath(path: string, realBase: string = BASE): boolean {
   if (path.startsWith("/v1/search/facets")) return true;
   if (path.startsWith("/v1/billing/")) return true;
   if (path === "/v1/redeem") return true;
+  if (path === "/v1/installations" || path.startsWith("/v1/installations?")) return true;
+  if (/^\/v1\/installations\/[^/]+$/.test(path)) return true;
+  if (path === "/v1/updates" || path === "/v1/updates/apply") return true;
+  if (/^\/v1\/agents\/[^/]+\/trials$/.test(path)) return true;
+  if (/^\/v1\/agents\/[^/]+\/waitlist$/.test(path)) return true;
   return false;
 }
 

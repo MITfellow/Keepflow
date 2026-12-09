@@ -70,6 +70,19 @@ const ROWS: Row[] = [
   { method: "POST", path: "/v1/redeem", auth: "Member", desc: "Redeem a code → credits. Single-use; second redeem conflicts (409)." },
   { method: "GET", path: "/v1/billing/reconcile", auth: "Member", desc: "Reconciliation report: per-transaction balance, holds integrity, invoice/revenue matching." },
   { method: "POST", path: "/v1/billing/webhooks/{provider}", auth: "HMAC", desc: "Provider webhooks, signature-verified, deduped by event id (replays are no-ops; out-of-order renewals defer safely)." },
+  { method: "POST", path: "/v1/workspaces/{id}/installations", auth: "Member", desc: "Install an agent at a pinned published version; manifest permissions become frozen grants. Re-install is idempotent." },
+  { method: "GET", path: "/v1/workspaces/{id}/installations", auth: "Member", desc: "Installations with updateAvailable + newScopes computed server-side." },
+  { method: "PATCH", path: "/v1/workspaces/{id}/installations/{installationId}", auth: "Member", desc: "Pause/resume, approval mode, spend cap, custom instructions." },
+  { method: "DELETE", path: "/v1/workspaces/{id}/installations/{installationId}", auth: "Member", desc: "Remove: grants revoked, schedules deleted, run history preserved unlinked. 204." },
+  { method: "GET", path: "/v1/workspaces/{id}/updates", auth: "Member", desc: "Installations with a newer published version available." },
+  { method: "POST", path: "/v1/workspaces/{id}/updates/apply", auth: "Member", desc: "Apply an update. New/changed permissions require approval first (needsApproval + approvalId), then re-apply." },
+  { method: "POST", path: "/v1/workspaces/{id}/agents/{slug}/trials", auth: "Member", desc: "Dry-run trial on sample-safe execution (no real tool calls). Server-counted limit (default 3/agent; 403 when exhausted)." },
+  { method: "POST", path: "/v1/workspaces/{id}/schedules", auth: "Member", desc: "Create a once/cron/trigger schedule (UTC cron). Cron validated at creation." },
+  { method: "GET", path: "/v1/workspaces/{id}/schedules", auth: "Member", desc: "Schedules, soonest first." },
+  { method: "PATCH", path: "/v1/workspaces/{id}/schedules/{scheduleId}", auth: "Member", desc: "Pause/resume/delete a schedule." },
+  { method: "POST", path: "/v1/workspaces/{id}/schedules/run-due", auth: "Member", desc: "Execute all due active schedules now (the durable scheduler entry point)." },
+  { method: "POST", path: "/v1/agents/{slug}/waitlist", auth: "—", desc: "Join a waitlist (idempotent per agent+email)." },
+  { method: "GET", path: "/v1/workspaces/{id}/waitlist", auth: "Member", desc: "Your workspace's waitlist signups." },
 ];
 
 export default function ApiPage() {
