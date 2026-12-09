@@ -1,0 +1,897 @@
+/**
+ * @agentstore/ui component styles (Stage 1 extraction, §7.3).
+ *
+ * Plain CSS on tokens.css variables — no Tailwind, no CSS modules — so the
+ * package works in any host (storefront, portal, review, Storybook).
+ * Import order for hosts: `@agentstore/ui/tokens.css` then
+ * `@agentstore/ui/ui.css` (last, so these rules win over host preflight
+ * where they intentionally differ).
+ *
+ * Visual values mirror apps/web (Button/TextField/Checkbox/Toast/Progress
+ * in apps/web/src/components/ui/* + type scale in apps/web/src/design/
+ * globals.css). Sizes that differ from web are called out inline.
+ * Table density follows docs/portal/11-ux.md §4/§6.
+ */
+
+/* ---------- Motion primitives ---------- */
+
+@keyframes ui-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- Utilities ---------- */
+
+.ui-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- Button (§7.14 sizes: small h-7, medium h-9, large h-12) ---------- */
+
+.ui-btn {
+  box-sizing: border-box;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  text-decoration: none;
+  transition:
+    transform 100ms ease-out,
+    background-color var(--dur-fast) var(--ease-standard),
+    filter var(--dur-fast) var(--ease-standard);
+}
+
+.ui-btn:active {
+  transform: scale(0.97);
+}
+
+.ui-btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+  cursor: default;
+}
+
+.ui-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-btn--primary {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.ui-btn--primary:hover {
+  filter: brightness(1.1);
+}
+
+.ui-btn--secondary {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+}
+
+.ui-btn--secondary:hover {
+  background: var(--surface-2);
+}
+
+.ui-btn--danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.ui-btn--danger:hover {
+  filter: brightness(1.1);
+}
+
+.ui-btn--tonal {
+  background: var(--surface-2);
+  color: var(--accent-text);
+}
+
+.ui-btn--tonal:hover {
+  background: var(--surface-3);
+}
+
+.ui-btn--plain {
+  background: transparent;
+  color: var(--accent-text);
+}
+
+.ui-btn--plain:hover {
+  text-decoration: underline;
+}
+
+.ui-btn--destructive-plain {
+  background: transparent;
+  color: var(--danger);
+}
+
+.ui-btn--destructive-plain:hover {
+  text-decoration: underline;
+}
+
+.ui-btn--small {
+  height: 28px;
+  padding-inline: 12px;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.ui-btn--medium {
+  height: 36px;
+  padding-inline: 16px;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.ui-btn--large {
+  height: 48px;
+  padding-inline: 24px;
+  font-size: 17px;
+  line-height: 22px;
+}
+
+.ui-btn__label-hidden {
+  visibility: hidden;
+}
+
+.ui-btn__spinner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ui-btn__spinner-ring {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: ui-spin 700ms linear infinite;
+}
+
+/* ---------- Form fields (TextField / Select / TextArea / Checkbox) ---------- */
+
+.ui-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ui-field__label {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.ui-field__input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 48px;
+  padding-inline: 16px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 17px;
+  line-height: 25px;
+}
+
+.ui-field__input::placeholder {
+  color: var(--text-3);
+}
+
+.ui-field__input:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.ui-field__input[aria-invalid="true"] {
+  box-shadow: 0 0 0 2px var(--danger);
+}
+
+.ui-field__input[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 2px var(--danger);
+}
+
+.ui-field__input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ui-field__textarea {
+  height: auto;
+  min-height: 96px;
+  padding-block: 12px;
+  resize: none;
+}
+
+.ui-field__select-wrap {
+  position: relative;
+}
+
+.ui-field__select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline-end: 44px;
+  cursor: pointer;
+}
+
+.ui-field__chevron {
+  position: absolute;
+  inset-inline-end: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--text-2);
+  pointer-events: none;
+}
+
+.ui-field__hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-2);
+}
+
+.ui-field__counter {
+  margin: 0;
+  align-self: flex-end;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-field__error {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--danger);
+}
+
+.ui-field__error-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+.ui-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ui-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: transparent;
+  cursor: pointer;
+}
+
+.ui-checkbox:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-6' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 14px 14px;
+}
+
+.ui-checkbox:indeterminate {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 14px 14px;
+}
+
+.ui-checkbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-checkbox:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ui-checkbox__label {
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.ui-checkbox-row:has(.ui-checkbox:disabled) .ui-checkbox__label {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------- Status (dot + label; never a filled pill — 11-ux §6.6/§8) ---------- */
+
+.ui-status-dot {
+  box-sizing: border-box;
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.ui-status-dot--success {
+  background: var(--success);
+}
+
+.ui-status-dot--warning {
+  background: var(--warning);
+}
+
+.ui-status-dot--danger {
+  background: var(--danger);
+}
+
+.ui-status-dot--info {
+  background: var(--accent);
+}
+
+.ui-status-dot--neutral {
+  background: var(--text-3);
+}
+
+.ui-status-dot--pulsing {
+  animation: ui-pulse 1600ms ease-in-out infinite;
+}
+
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* ---------- Skeleton / Spinner / Progress ---------- */
+
+.ui-skeleton {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  animation: ui-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.ui-spinner {
+  box-sizing: border-box;
+  display: inline-block;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border-style: solid;
+  border-color: var(--accent-tint);
+  border-top-color: var(--accent);
+  animation: ui-spin 800ms linear infinite;
+}
+
+.ui-progress-bar {
+  box-sizing: border-box;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+
+.ui-progress-bar__fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width var(--dur-base) var(--ease-standard);
+}
+
+.ui-progress-bar__fill--indeterminate {
+  width: 33%;
+  animation: ui-pulse 1400ms ease-in-out infinite;
+}
+
+.ui-progress-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ui-progress-ring__svg {
+  transform: rotate(-90deg);
+}
+
+.ui-progress-ring__track {
+  stroke: var(--accent-tint);
+}
+
+.ui-progress-ring__arc {
+  stroke: var(--accent);
+  transition: stroke-dashoffset var(--dur-slow) var(--ease-standard);
+}
+
+.ui-progress-ring__arc--indeterminate {
+  animation: ui-pulse 1400ms ease-in-out infinite;
+}
+
+.ui-progress-ring__center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------- Toast (§7.15: 48px pill, material, role=status) ---------- */
+
+.ui-toast-viewport {
+  box-sizing: border-box;
+  position: fixed;
+  inset-inline: 0;
+  bottom: 24px;
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 16px;
+  pointer-events: none;
+}
+
+.ui-toast {
+  box-sizing: border-box;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  max-width: 100%;
+  padding-inline: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--bar);
+  color: var(--text);
+  box-shadow: var(--e2);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.ui-toast__icon {
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+.ui-toast__icon--success {
+  color: var(--success);
+}
+
+.ui-toast__icon--error {
+  color: var(--danger);
+}
+
+.ui-toast__message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-toast__action {
+  flex-shrink: 0;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ui-toast__action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Modal / ConfirmDialog (lite: no Radix/Vaul in Stage 1) ---------- */
+
+.ui-modal-overlay {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.ui-modal-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--e3);
+  outline: none;
+}
+
+.ui-modal-panel--wide {
+  max-width: 640px;
+}
+
+.ui-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 20px 0 24px;
+}
+
+.ui-modal-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 25px;
+  font-weight: 600;
+}
+
+.ui-modal-close {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -8px -8px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.ui-modal-close:hover {
+  background: var(--surface-2);
+}
+
+.ui-modal-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-modal-description {
+  margin: 4px 0 0;
+  padding-inline: 24px;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--text-2);
+}
+
+.ui-modal-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 24px 24px;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.ui-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 24px 20px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- DataTable (11-ux §4 density, §6 structure) ---------- */
+
+.ui-table-wrap {
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.ui-table {
+  box-sizing: border-box;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.ui-table-wrap[data-density="compact"] .ui-table {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ui-table th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  text-align: start;
+  text-transform: none;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.ui-table-wrap[data-density="compact"] .ui-table th {
+  padding: 8px 12px;
+}
+
+.ui-table td {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.ui-table-wrap[data-density="compact"] .ui-table td {
+  padding: 6px 12px;
+}
+
+.ui-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ui-table tbody tr:hover td {
+    background: var(--surface-2);
+  }
+}
+
+.ui-table__numeric {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-table__align-center {
+  text-align: center;
+}
+
+.ui-table__align-end {
+  text-align: end;
+}
+
+.ui-table__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  margin: -2px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ui-table__sort:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-table__sort-icon {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-3);
+}
+
+.ui-table__sort-icon--active {
+  color: var(--accent-text);
+}
+
+.ui-table__cell-skeleton {
+  height: 1em;
+  border-radius: var(--radius-xs);
+}
+
+.ui-table-state {
+  box-sizing: border-box;
+  padding: 48px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 22px;
+  text-align: center;
+}
+
+.ui-table-state p {
+  margin: 0;
+}
+
+/* ---------- StatusTimeline (11-ux §8) ---------- */
+
+.ui-timeline {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+}
+
+.ui-timeline-item {
+  box-sizing: border-box;
+  position: relative;
+  padding-inline-start: 28px;
+  padding-bottom: 20px;
+}
+
+.ui-timeline-item::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 5px;
+  top: 20px;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+
+.ui-timeline-item:last-child {
+  padding-bottom: 0;
+}
+
+.ui-timeline-item:last-child::before {
+  display: none;
+}
+
+.ui-timeline-marker {
+  position: absolute;
+  inset-inline-start: 1px;
+  top: 5px;
+  display: inline-flex;
+}
+
+.ui-timeline-label {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.ui-timeline-actor {
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+.ui-timeline-meta {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-2);
+}
+
+.ui-timeline-explanation {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--text-2);
+}
+
+.ui-timeline-detail {
+  margin-top: 8px;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--text-2);
+}
+
+.ui-timeline-detail summary {
+  color: var(--accent-text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ui-timeline-detail summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Reduced motion (interaction and UI §1.3) ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton,
+  .ui-spinner,
+  .ui-btn__spinner-ring,
+  .ui-status-dot--pulsing,
+  .ui-progress-bar__fill--indeterminate,
+  .ui-progress-ring__arc--indeterminate {
+    animation: none;
+  }
+
+  .ui-btn {
+    transition: none;
+  }
+
+  .ui-btn:active {
+    transform: none;
+  }
+}
+
+html.reduce-motion .ui-skeleton,
+html.reduce-motion .ui-spinner,
+html.reduce-motion .ui-btn__spinner-ring,
+html.reduce-motion .ui-status-dot--pulsing,
+html.reduce-motion .ui-progress-bar__fill--indeterminate,
+html.reduce-motion .ui-progress-ring__arc--indeterminate {
+  animation: none;
+}

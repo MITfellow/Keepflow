@@ -27,3 +27,5 @@ apps/marketing/out/
 apps/docs/out/
 
 .stryker-tmp/
+
+storybook-static/

@@ -413,3 +413,311 @@ export const SubscriptionSchema = z.object({
   cancelAt: z.string().nullable(),
 });
 export type Subscription = z.infer<typeof SubscriptionSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Developer Portal vocabulary (ADR-0008) + governed ledger account
+   registry (ADR-0009). Inlined into this single-file package so Next
+   webpack resolution matches the existing pattern (no subpath module
+   to resolve). Source docs: docs/portal/03-data-model.md, 04-dev-api.md,
+   05-release-pipeline.md. */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Canonical Developer Portal vocabulary (ADR-0008) and governed ledger
+ * account-key registry (ADR-0009) for /dev/v1.
+ *
+ * Single source of truth: `docs/portal/03-data-model.md` §2/§3/§4/§7,
+ * `docs/portal/04-dev-api.md` §1/§2, `docs/portal/05-release-pipeline.md`
+ * §3/§4, `docs/adr/ADR-0008-canonical-portal-vocabulary.md`, and
+ * `docs/adr/ADR-0009-ledger-sign-and-accounts.md`. Do not fork these
+ * enums in consumers; import from here (re-exported by `./index.ts`).
+ */
+
+/* ------------------------------------------------------------------ */
+/* Release lifecycle (ADR-0008 §1; 03-data-model §4; 05 §3–§4)         */
+/* ------------------------------------------------------------------ */
+
+export const RELEASE_STATES = [
+  "draft",
+  "submitted",
+  "validating",
+  "scanning",
+  "evaluating",
+  "in_review",
+  "approved",
+  "changes_requested",
+  "rejected",
+  "scheduled",
+  "rolling_out",
+  "live",
+  "withdrawn",
+  "superseded",
+  "rolled_back",
+  "suspended",
+  "revoked",
+  "removed",
+] as const;
+export const ReleaseStateSchema = z.enum(RELEASE_STATES);
+export type ReleaseState = z.infer<typeof ReleaseStateSchema>;
+
+/**
+ * Terminal-for-that-version subset (05 §3.3): `removed` has no exit;
+ * `revoked` has the sole T34 appeal-restoration exit to `revoked_from`;
+ * `rejected` has the sole T21 appeal-overturn exit to `in_review`;
+ * `rolled_back` has no exit for the rolled-back version itself.
+ * `superseded` is deliberately NOT terminal (sole exit: T35 rollback
+ * reactivation, atomically with T28).
+ */
+export const RELEASE_TERMINAL_STATES = [
+  "removed",
+  "revoked",
+  "rejected",
+  "rolled_back",
+] as const satisfies readonly ReleaseState[];
+export const ReleaseTerminalStateSchema = z.enum(RELEASE_TERMINAL_STATES);
+export type ReleaseTerminalState = z.infer<typeof ReleaseTerminalStateSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Run source (ADR-0008 §2)                                            */
+/* ------------------------------------------------------------------ */
+
+export const RUN_SOURCES = [
+  "production",
+  "developer_test",
+  "preview",
+  "eval",
+  "reviewer",
+] as const;
+export const RunSourceSchema = z.enum(RUN_SOURCES);
+export type RunSource = z.infer<typeof RunSourceSchema>;
+
+/* ------------------------------------------------------------------ */
+/* API token scopes + expiry (ADR-0008 §3; 04-dev-api §2)              */
+/* ------------------------------------------------------------------ */
+
+export const TOKEN_SCOPES = [
+  "agents:read",
+  "agents:write",
+  "releases:submit",
+  "analytics:read",
+  "finance:read",
+  "support:write",
+  "webhooks:manage",
+  "audit:read",
+  "runs:execute",
+] as const;
+export const TokenScopeSchema = z.enum(TOKEN_SCOPES);
+export type TokenScope = z.infer<typeof TokenScopeSchema>;
+
+/** Human token default expiry: 90 days, in milliseconds. */
+export const TOKEN_EXPIRY_DEFAULT_MS = 90 * 24 * 60 * 60 * 1000;
+/** Human token maximum expiry: 365 days, in milliseconds. */
+export const TOKEN_EXPIRY_MAX_MS = 365 * 24 * 60 * 60 * 1000;
+
+/* ------------------------------------------------------------------ */
+/* Roles (ADR-0008 §5; 03-data-model §2)                               */
+/* ------------------------------------------------------------------ */
+
+export const ORG_ROLES = [
+  "owner",
+  "admin",
+  "developer",
+  "analyst",
+  "support",
+  "billing",
+  "readonly",
+] as const;
+export const OrgRoleSchema = z.enum(ORG_ROLES);
+export type OrgRole = z.infer<typeof OrgRoleSchema>;
+
+/** Organization-member role; reuses the canonical org-role enum. */
+export const MemberRoleSchema = OrgRoleSchema;
+export type MemberRole = OrgRole;
+
+export const INTERNAL_ROLES = [
+  "reviewer",
+  "senior_reviewer",
+  "trust_safety_admin",
+  "editor",
+] as const;
+export const InternalRoleSchema = z.enum(INTERNAL_ROLES);
+export type InternalRole = z.infer<typeof InternalRoleSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Verification + organization status (ADR-0008 §6; 03-data-model §2)  */
+/* ------------------------------------------------------------------ */
+
+export const VERIFICATION_STATES = [
+  "unverified",
+  "pending",
+  "verified",
+  "rejected",
+  "revoked",
+  "suspended",
+] as const;
+export const VerificationStateSchema = z.enum(VERIFICATION_STATES);
+export type VerificationState = z.infer<typeof VerificationStateSchema>;
+
+export const ORG_STATUSES = ["active", "closed"] as const;
+export const OrgStatusSchema = z.enum(ORG_STATUSES);
+export type OrgStatus = z.infer<typeof OrgStatusSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Listing kinds (03-data-model §3)                                    */
+/* ------------------------------------------------------------------ */
+
+export const LISTING_KINDS = ["agent", "tool", "team"] as const;
+export const ListingKindSchema = z.enum(LISTING_KINDS);
+export type ListingKind = z.infer<typeof ListingKindSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Agreement kinds (03-data-model §2, agreements)                      */
+/* ------------------------------------------------------------------ */
+
+export const AGREEMENT_KINDS = [
+  "publisher_agreement",
+  "monetization_addendum",
+  "data_processing_addendum",
+] as const;
+export const AgreementKindSchema = z.enum(AGREEMENT_KINDS);
+export type AgreementKind = z.infer<typeof AgreementKindSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Ledger account-key registry (ADR-0009 §2; 03-data-model §7)         */
+/* Stored signs are debit-positive; uniqueness is (account_key,        */
+/* currency). No other account strings may be posted.                  */
+/* ------------------------------------------------------------------ */
+
+/** Any governed ledger account key (static or templated). */
+export type LedgerAccountKey = string;
+
+/** Platform-scoped static account keys (no templated suffix). */
+export const PLATFORM_FEE_REVENUE_ACCOUNT_KEY = "platform_fee_revenue";
+export const COGS_PASS_THROUGH_ACCOUNT_KEY = "cogs_pass_through";
+
+export const LEDGER_ACCOUNT_KEYS = [
+  PLATFORM_FEE_REVENUE_ACCOUNT_KEY,
+  COGS_PASS_THROUGH_ACCOUNT_KEY,
+] as const;
+export type LedgerStaticAccountKey =
+  (typeof LEDGER_ACCOUNT_KEYS)[number];
+
+export function publisherPayableKey(orgId: string): LedgerAccountKey {
+  return `publisher_payable:${orgId}`;
+}
+
+export function publisherReserveKey(orgId: string): LedgerAccountKey {
+  return `publisher_reserve:${orgId}`;
+}
+
+export function trialSubsidyKey(orgId: string): LedgerAccountKey {
+  return `trial_subsidy:${orgId}`;
+}
+
+export function devTestAllowanceKey(orgId: string): LedgerAccountKey {
+  return `devtest_allowance:${orgId}`;
+}
+
+export function statementPayableKey(
+  orgId: string,
+  period: string,
+): LedgerAccountKey {
+  return `statement_payable:${orgId}:${period}`;
+}
+
+export function consumerFundsKey(workspaceId: string): LedgerAccountKey {
+  return `consumer_funds:${workspaceId}`;
+}
+
+/** All governed builders, including the two platform static keys. */
+export const ACCOUNT_KEY_BUILDERS = {
+  platformFeeRevenue: (): LedgerAccountKey =>
+    PLATFORM_FEE_REVENUE_ACCOUNT_KEY,
+  cogsPassThrough: (): LedgerAccountKey => COGS_PASS_THROUGH_ACCOUNT_KEY,
+  publisherPayable: publisherPayableKey,
+  publisherReserve: publisherReserveKey,
+  trialSubsidy: trialSubsidyKey,
+  devTestAllowance: devTestAllowanceKey,
+  statementPayable: statementPayableKey,
+  consumerFunds: consumerFundsKey,
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Problem details (RFC 9457 subset; 04-dev-api §1)                    */
+/* ------------------------------------------------------------------ */
+
+export const ProblemFieldSchema = z.object({
+  path: z.string().min(1),
+  message: z.string().min(1),
+});
+export type ProblemField = z.infer<typeof ProblemFieldSchema>;
+
+export const ProblemDetailsSchema = z.object({
+  type: z.string().min(1).optional(),
+  title: z.string().min(1),
+  status: z.number().int().min(100).max(599),
+  detail: z.string().min(1),
+  code: z.string().min(1),
+  docsUrl: z.string().min(1).optional(),
+  fields: z.array(ProblemFieldSchema).optional(),
+});
+export type ProblemDetails = z.infer<typeof ProblemDetailsSchema>;
+
+/** Alias matching the OpenAPI `Problem` component name. */
+export const ProblemSchema = ProblemDetailsSchema;
+export type Problem = ProblemDetails;
+
+/* ------------------------------------------------------------------ */
+/* Minimal portal entities (03-data-model §2/§3/§4)                    */
+/* Kept deliberately small for D0; enums/problem/accounts above are    */
+/* the canonical core. Not-NULL fields from the data model are         */
+/* required; everything not listed here is out of scope for D0.        */
+/* ------------------------------------------------------------------ */
+
+const PortalIdSchema = z.string().min(1);
+
+export const OrganizationSchema = z.object({
+  id: PortalIdSchema,
+  slug: z.string().regex(/^[a-z0-9-]{2,60}$/),
+  name: z.string().min(1),
+  country: z.string().length(2),
+  // 03-data-model §2 defines no closed organization `type` vocabulary
+  // (the `organizations` table has no type column); kept as a non-empty
+  // string until/unless an ADR canonicalizes org types. Do not add
+  // values here without one.
+  type: z.string().min(1),
+  status: OrgStatusSchema,
+  verificationState: VerificationStateSchema,
+});
+export type Organization = z.infer<typeof OrganizationSchema>;
+
+export const OrganizationMemberSchema = z.object({
+  id: PortalIdSchema,
+  organizationId: PortalIdSchema,
+  userId: PortalIdSchema,
+  role: OrgRoleSchema,
+});
+export type OrganizationMember = z.infer<typeof OrganizationMemberSchema>;
+
+export const AgreementSchema = z.object({
+  id: PortalIdSchema,
+  kind: AgreementKindSchema,
+  version: z.string().min(1),
+});
+export type Agreement = z.infer<typeof AgreementSchema>;
+
+export const ListingSchema = z.object({
+  id: PortalIdSchema,
+  organizationId: PortalIdSchema,
+  kind: ListingKindSchema,
+});
+export type Listing = z.infer<typeof ListingSchema>;
+
+export const ReleaseSchema = z.object({
+  id: PortalIdSchema,
+  listingId: PortalIdSchema,
+  organizationId: PortalIdSchema,
+  semver: z.string().min(1),
+  state: ReleaseStateSchema,
+});
+export type Release = z.infer<typeof ReleaseSchema>;
