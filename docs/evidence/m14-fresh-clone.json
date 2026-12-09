@@ -1,0 +1,32 @@
+{
+  "milestone": "M14 release candidate",
+  "repo": "https://github.com/MITfellow/Keepflow.git",
+  "commit": "2960671 (hardening) + M14 test-budget fixes",
+  "freshClone": {
+    "method": "git clone https://github.com/MITfellow/Keepflow.git to empty temp dir; brand-new PostgreSQL database agentstore_fresh",
+    "cloneSeconds": 10,
+    "installSeconds": 79,
+    "installCommand": "pnpm install --frozen-lockfile (exit 0)",
+    "migrate": "pnpm --filter @agentstore/api db:migrate (all 12 migrations applied)",
+    "seed": "db:seed → 3 publishers, 10 agents, 10 versions",
+    "verifySeconds": 209,
+    "verifyExit": 0,
+    "verifyDetail": "web lint+typecheck+27 tests+build, API typecheck+lint+216 tests, marketing/docs lint+typecheck — all green on the fresh clone + fresh DB"
+  },
+  "crossBrowser": {
+    "journeys": {
+      "chromium-desktop": "7/7 (historical + M14 rerun of fixed cases)",
+      "chromium-mobile": "7/7 after fill()/budget fixes (36.7s cold-compile run-console)",
+      "firefox-desktop": "7/7",
+      "webkit-desktop": "7/7"
+    },
+    "axe": {
+      "chromium-desktop": "6/6 (12 checks incl. mobile sizes)",
+      "firefox-desktop": "6/6",
+      "webkit-desktop": "6/6"
+    },
+    "visualBaselines": "chromium-desktop only (3 baselines); other engines intentionally not baselined",
+    "realCatalogE2e": "6/6 chromium-desktop against the real API"
+  },
+  "at": "2026-12-09"
+}

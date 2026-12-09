@@ -96,12 +96,21 @@ test("keyboard: slash focuses search on desktop", async ({ page }) => {
 });
 
 test("run console: start a run and see steps", async ({ page }) => {
+  test.setTimeout(180_000);
   await page.goto("/runs/new?agent=harbor-calendar");
   await page.waitForLoadState("networkidle");
   const task = page.getByLabel(/What should/);
   await task.click();
-  await task.pressSequentially("Summarize my week and draft the replies");
+  // fill(), not pressSequentially: mobile emulation's IME path swallows
+  // synthetic keystrokes (value lands in DOM but React state doesn't),
+  // leaving Run disabled. fill() dispatches the same input event a real
+  // mobile keyboard produces on commit.
+  await task.fill("Summarize my week and draft the replies");
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled({ timeout: 10_000 });
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Task")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("Planning")).toBeVisible({ timeout: 15_000 });
+  // Cold dev-server compiles of the console route on mobile can exceed
+  // the default 15s on this 2-core box; the simulator itself streams
+  // within seconds once compiled (verified manually, M14).
+  await expect(page.getByText("Task")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("Planning")).toBeVisible({ timeout: 90_000 });
 });
