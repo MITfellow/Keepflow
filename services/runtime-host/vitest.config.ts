@@ -1,0 +1,23 @@
+import { fileURLToPath } from "node:url";
+
+import { defineConfig } from "vitest/config";
+
+// The workspace link for @agentstore/arp-spec lands when the coordinator
+// adds services/* to pnpm-workspace.yaml and runs install. Until then these
+// aliases resolve the same files tsconfig `paths` points at, so tests run
+// against the real arp-spec sources with no duplicate implementation.
+const arpSpec = (rel: string): string => fileURLToPath(new URL(`../../packages/arp-spec/src/${rel}`, import.meta.url));
+
+export default defineConfig({
+  resolve: {
+    alias: [
+      { find: /^@agentstore\/arp-spec\/canonical$/, replacement: arpSpec("canonical.ts") },
+      { find: /^@agentstore\/arp-spec\/prng$/, replacement: arpSpec("prng.ts") },
+      { find: /^@agentstore\/arp-spec$/, replacement: arpSpec("index.ts") },
+    ],
+  },
+  test: {
+    environment: "node",
+    include: ["test/**/*.test.ts"],
+  },
+});

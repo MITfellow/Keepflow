@@ -36,7 +36,11 @@ async function checkLang(lang: "py" | "go", committedDir: string): Promise<numbe
     const list = async (dir: string): Promise<Map<string, string>> => {
       const out = new Map<string, string>();
       for (const name of (await readdir(dir)).sort()) {
-        out.set(name, norm(await readFile(path.join(dir, name))));
+        if (name === "__pycache__") continue;
+        const full = path.join(dir, name);
+        const { stat } = await import("node:fs/promises");
+        if (!(await stat(full)).isFile()) continue;
+        out.set(name, norm(await readFile(full)));
       }
       return out;
     };

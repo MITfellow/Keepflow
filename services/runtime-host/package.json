@@ -1,0 +1,25 @@
+{
+  "name": "@agentstore/runtime-host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runtime v2 host skeleton (SDK M2): ARP coordinator, history port, gateway/sandbox ports. Not yet a workspace member — coordinator adds services/* to pnpm-workspace.yaml.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agentstore/arp-spec": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

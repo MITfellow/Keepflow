@@ -1,0 +1,38 @@
+# agentstore-agent (Python SDK, M2). Stdlib-only per ADR-0016: no runtime
+# dependencies. Build backend reality (checked 2026-12-09 on the dev
+# machine, Python 3.11.9): setuptools 65.5.0 is importable; hatchling and
+# flit_core are NOT installed; the `wheel` package is also absent.
+# Therefore this project uses the setuptools backend:
+#   - PEP 517 isolated builds need network access to fetch setuptools/wheel
+#     (offline: use `--no-build-isolation` in an env that has setuptools
+#     AND wheel installed).
+#   - No install is needed for local development/tests: every test and
+#     the example put `src/` on sys.path / PYTHONPATH (see examples/README.md).
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentstore-agent"
+version = "0.1.0"
+description = "Python SDK for AgentStore agents (ARP client/agent runtime, stdlib-only M2)"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = { text = "MIT" }
+authors = [{ name = "AgentStore" }]
+keywords = ["agentstore", "arp", "ai-agent"]
+dependencies = []
+
+[project.optional-dependencies]
+# M2 ships stdlib-only (ADR-0016). Pydantic support is deferred; when it
+# lands it will be an optional extra here, never a hard dependency.
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+agentstore_agent = ["py.typed"]
+
+[tool.mypy]
+python_version = "3.11"
+files = "src/agentstore_agent"

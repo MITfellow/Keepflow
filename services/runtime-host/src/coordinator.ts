@@ -1,0 +1,2244 @@
+/**
+ * ExecutionCoordinator — host side of one ARP run session (SDK M2 skeleton).
+ *
+ * Semantics are ported from the M1 simulator host (packages/arp-spec
+ * simulator/host.ts), evolved into a port-driven skeleton:
+ *  - handshake with capability intersection + run_context (03 §6.4, R-6/R-10)
+ *  - seq tracking, duplicate drop with stored dedupe responses, gap = close
+ *  - dedupe per R-4: (run_id, op_family, idempotency_key), single-flight,
+ *    retryable errors not stored, secret.get exempt
+ *  - direction enforcement R-8 (known H2A method from agent => denied + close)
+ *  - history ownership R-1: host appends completions before acking; agent
+ *    history.append may only carry command.scheduled events
+ *  - tool.call -> KernelPolicy port -> ToolGateway port, with server-side
+ *    $secret_ref substitution into declared credential slots only
+ *  - model.generate -> ModelGateway port (non-streaming only in M2)
+ *  - in-memory budget ledger (reserve/settle/release/split + spawn escrow),
+ *    secret handle registry, timer/wait registries (tick()-driven; the real
+ *    durable scheduler is M3)
+ *  - run lifecycle transitions per 04 §15.1 (assertTransition)
+ *
+ * Scope honesty: memory/artifact/checkpoint/streaming/agent.call methods
+ * are capability-gated, then answered `unsupported` (not_in_m2_skeleton)
+ * rather than faked. Atomicity of history-append + dedupe-record is a
+ * sequenced in-memory pair here; the PostgreSQL history adapter must make
+ * it one transaction (R-1).
+ *
+ * One coordinator owns one run segment. Session death (transport close /
+ * crash) is fenceAttempt(): the durable-ish in-memory state (history via
+ * the HistoryStore port, dedupe, budget, timers, waits, secret handles)
+ * survives, seq spaces reset, and the next initialize is attempt+1 with a
+ * run.resume carrying the history count. The ScriptedAgent in tests plays
+ * the agent side across attempts.
+ */
+import { randomUUID } from "node:crypto";
+
+import { canonicalBytes, fingerprintCommand, sha256Hex } from "@agentstore/arp-spec/canonical";
+
+import {
+  DenyByDefaultKernelPolicy,
+  UnavailableModelGateway,
+  UnavailableSandboxRunner,
+  UnavailableToolGateway,
+} from "./adapters.js";
+import {
+  A2H_NOTIFICATIONS,
+  A2H_REQUESTS,
+  CAPABILITY_REGISTRY,
+  H2A_NOTIFICATIONS,
+  H2A_REQUESTS,
+  HostError,
+  IDEMPOTENCY_REQUIRED,
+  ModelGatewayError,
+  RUN_FAIL_CODES,
+  STREAM_METHODS,
+  ToolGatewayError,
+  VALID_LABELS,
+  asRecord,
+  deepClone,
+  errorMessage,
+  isRecord,
+  makeErrorBody,
+  type ArpErrorBody,
+  type ArpMessage,
+  type ArpMeta,
+  type BudgetReservation,
+  type BudgetSnapshot,
+  type HistoryStore,
+  type KernelDecision,
+  type KernelPolicy,
+  type KernelRisk,
+  type ModelGateway,
+  type RunKey,
+  type SandboxRunner,
+  type TenantKind,
+  type ToolGateway,
+} from "./ports.js";
+
+export type ExecutionMode = "durable" | "checkpoint";
+
+// ------------------------------------------------------------------ run states
+// 04 §15.1 transition table (Checkpoint 1 reconciliation, normative).
+
+export type RunState =
+  | "queued" | "starting" | "running" | "sleeping" | "waiting_signal"
+  | "waiting_input" | "paused" | "cancelling" | "completing"
+  | "continued_as_new" | "completed" | "failed" | "cancelled" | "timed_out";
+
+export const RUN_STATE_TRANSITIONS: Record<RunState, readonly RunState[]> = {
+  queued: ["starting", "cancelled", "timed_out"],
+  starting: ["running", "failed", "cancelled", "timed_out"],
+  running: [
+    "sleeping", "waiting_signal", "waiting_input", "paused", "cancelling",
+    "completing", "continued_as_new", "failed", "timed_out",
+  ],
+  sleeping: ["starting", "paused", "cancelling", "timed_out"],
+  waiting_signal: ["starting", "paused", "cancelling", "timed_out"],
+  waiting_input: ["starting", "paused", "cancelling", "timed_out"],
+  paused: ["starting", "cancelling", "cancelled"],
+  cancelling: ["cancelled", "failed", "timed_out", "paused"],
+  completing: ["completed", "failed"],
+  continued_as_new: [],
+  completed: [],
+  failed: [],
+  cancelled: [],
+  timed_out: [],
+};
+
+export const TERMINAL_RUN_STATES: ReadonlySet<RunState> = new Set([
+  "continued_as_new", "completed", "failed", "cancelled", "timed_out",
+]);
+
+/** Throws HostError(conflict/illegal_run_transition) unless from->to is in the §15.1 table. */
+export function assertTransition(from: RunState, to: RunState): void {
+  if (!RUN_STATE_TRANSITIONS[from].includes(to)) {
+    throw new HostError(
+      makeErrorBody("conflict", `illegal run state transition ${from} -> ${to}`, {
+        subcode: "illegal_run_transition",
+        details: { from, to },
+      }),
+    );
+  }
+}
+
+// ------------------------------------------------------------------------ clock
+
+/** Deterministic manual clock; injected everywhere, no wall-clock sleeps. */
+export class ManualClock {
+  private ms: number;
+
+  constructor(startIsoOrMs: string | number = "2026-12-09T12:00:00.000Z") {
+    this.ms = typeof startIsoOrMs === "string" ? Date.parse(startIsoOrMs) : startIsoOrMs;
+    if (!Number.isFinite(this.ms)) {
+      throw new TypeError(`ManualClock: invalid start ${String(startIsoOrMs)}`);
+    }
+  }
+
+  nowMs(): number {
+    return this.ms;
+  }
+
+  nowIso(): string {
+    return new Date(this.ms).toISOString();
+  }
+
+  advance(ms: number): number {
+    if (!Number.isInteger(ms) || ms < 0) {
+      throw new RangeError(`ManualClock.advance: ms must be a non-negative integer, got ${String(ms)}`);
+    }
+    this.ms += ms;
+    return this.ms;
+  }
+}
+
+// ---------------------------------------------------------------------- config
+
+export interface HostLimits {
+  max_frame_bytes: number;
+  max_history_events: number;
+  max_history_bytes: number;
+  max_inline_payload_bytes: number;
+  max_concurrent_commands: number;
+  rate_limits: Record<string, unknown>;
+}
+
+const DEFAULT_LIMITS: HostLimits = {
+  max_frame_bytes: 1048576,
+  max_history_events: 100000,
+  max_history_bytes: 268435456,
+  max_inline_payload_bytes: 262144,
+  max_concurrent_commands: 8,
+  rate_limits: {},
+};
+
+/** Host-side tool declaration used for slot/cost policy. Values are server-side only. */
+export interface ToolConfig {
+  credentialSlots?: string[];
+  allowsSecret?: boolean;
+  costMinor?: number;
+}
+
+export interface CoordinatorConfig {
+  tenantKind: TenantKind;
+  tenantId: string;
+  runId: string;
+  attempt?: number;
+  agentId?: string;
+  agentVersion?: string;
+  source?: string;
+  executionMode?: ExecutionMode;
+  supportedVersions?: string[];
+  manifestCapabilities?: string[];
+  tenantCapabilities?: string[];
+  hostCapabilities?: string[];
+  grantedScopes?: string[];
+  budget?: { currency?: string; totalMinor?: number };
+  limits?: Partial<HostLimits>;
+  /** Server-side granted secrets (name -> value). Values never leave the host. */
+  secrets?: { granted?: Record<string, string> };
+  /**
+   * Secret substitution point: resolve a minted handle's secret NAME to its
+   * value server-side (future vault-backed adapter). Default: the granted
+   * map above. The coordinator substitutes values into tool args before the
+   * ToolGateway call; handles, never values, appear on the wire.
+   */
+  resolveSecretValue?: (secretName: string, handleId: string) => string | undefined;
+  tools?: Record<string, ToolConfig>;
+  modelAllowsSecret?: boolean;
+  modelAllowsTainted?: boolean;
+  startInput?: unknown;
+  chainId?: string;
+  segmentSeq?: number;
+  predecessorRunId?: string | null;
+  parentRunId?: string | null;
+  rootRunId?: string;
+  patchedSet?: string[];
+  contentDigest?: string;
+  signatureKeyId?: string;
+  locale?: string;
+  timezone?: string;
+  dryRun?: boolean;
+}
+
+export type AuditRecord = Record<string, unknown> & {
+  at: string;
+  run_id: string;
+  attempt: number;
+  action: string;
+};
+
+export interface CoordinatorDeps {
+  history: HistoryStore;
+  /** Default: UnavailableToolGateway. Kernel is enforced before any call. */
+  toolGateway?: ToolGateway;
+  /** Default: UnavailableModelGateway (never fakes completions). */
+  modelGateway?: ModelGateway;
+  /** Default: DenyByDefaultKernelPolicy. Inject KernelPolicyAdapter(db) for apps/api policy. */
+  kernelPolicy?: KernelPolicy;
+  /** Reserved for the M3 sandbox pool; the coordinator session flow never executes agents. */
+  sandboxRunner?: SandboxRunner;
+  clock?: ManualClock;
+  idGen?: () => string;
+  audit?: (rec: AuditRecord) => void;
+}
+
+export interface ChildRecord {
+  child_run_id: string;
+  parent_run_id: string;
+  root_run_id: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  input: unknown;
+  budget_snapshot: BudgetSnapshot;
+  escrow_reservation_id: string | null;
+  output?: unknown;
+  error?: ArpErrorBody;
+  inbox: unknown[];
+}
+
+interface WaitRec {
+  wait_id: string;
+  kind: string;
+  group_id?: string;
+  status: "pending" | "resolved" | "cancelled";
+  approval_id?: string;
+  input_id?: string;
+  signal_name?: string;
+  child_run_id?: string;
+  timer_id?: string;
+  step_path: string;
+}
+
+interface TimerRec {
+  timer_id: string;
+  scheduledForMs: number;
+  group_id?: string;
+  wait_id: string;
+  status: "pending" | "fired" | "cancelled";
+  step_path: string;
+  creationSeq: number;
+}
+
+const CAPABILITY_FOR: Record<string, string> = {
+  "history.read": "durable_replay",
+  "history.append": "durable_replay",
+  "checkpoint.save": "checkpoint",
+  "checkpoint.load": "checkpoint",
+  "approval.request": "ui",
+  "input.request": "ui",
+  "ui.render": "ui",
+  "notify.user": "ui",
+  "memory.get": "memory", "memory.put": "memory", "memory.cas": "memory",
+  "memory.delete": "memory", "memory.query": "memory", "memory.list": "memory",
+  "memory.export": "memory",
+  "artifact.put": "artifacts", "artifact.get": "artifacts",
+  "artifact.list": "artifacts", "artifact.delete": "artifacts",
+  "run.spawn_child": "children", "run.await": "children", "child.cancel": "children",
+  "agent.call": "a2a",
+  "trigger.register": "triggers", "trigger.unregister": "triggers",
+};
+
+/** R-14: secret-labelled payloads are rejected at these sinks. */
+const SECRET_SINK_METHODS: ReadonlySet<string> = new Set([
+  "history.append", "checkpoint.save", "memory.put", "artifact.put", "signal.send", "run.spawn_child", "agent.call",
+]);
+
+function fail(
+  code: string,
+  message: string,
+  opts: { retryable?: boolean; subcode?: string; details?: Record<string, unknown> } = {},
+): never {
+  throw new HostError(makeErrorBody(code, message, opts));
+}
+
+// ----------------------------------------------------------------------- dedupe
+
+type DedupeOutcome =
+  | { kind: "result"; value: Record<string, unknown> }
+  | { kind: "error"; error: ArpErrorBody };
+
+interface DedupeEntry {
+  paramsHash: string;
+  state: "inflight" | "terminal";
+  outcome: DedupeOutcome | null;
+  promise: Promise<DedupeOutcome> | null;
+}
+
+/** (run, op_family, key) dedupe store (R-4): single-flight, retryable errors not stored. */
+class DedupeStore {
+  private readonly map = new Map<string, DedupeEntry>();
+
+  peek(scope: string): DedupeEntry | undefined {
+    return this.map.get(scope);
+  }
+
+  async execute(
+    scope: string,
+    paramsHash: string,
+    fn: () => Promise<Record<string, unknown>>,
+    isRetryableError: (e: ArpErrorBody) => boolean,
+  ): Promise<{ outcome: DedupeOutcome; replayed: boolean; conflict: boolean }> {
+    const existing = this.map.get(scope);
+    if (existing !== undefined) {
+      if (existing.paramsHash !== paramsHash) {
+        return {
+          outcome: {
+            kind: "error",
+            error: makeErrorBody("conflict", "idempotency key reused with different parameters", {
+              subcode: "idempotency_conflict",
+            }),
+          },
+          replayed: false,
+          conflict: true,
+        };
+      }
+      if (existing.state === "terminal" && existing.outcome !== null) {
+        return { outcome: existing.outcome, replayed: true, conflict: false };
+      }
+      if (existing.promise !== null) {
+        const outcome = await existing.promise;
+        return { outcome, replayed: true, conflict: false };
+      }
+    }
+    const entry: DedupeEntry = { paramsHash, state: "inflight", outcome: null, promise: null };
+    const promise: Promise<DedupeOutcome> = (async (): Promise<DedupeOutcome> => {
+      try {
+        const value = await fn();
+        const outcome: DedupeOutcome = { kind: "result", value };
+        entry.state = "terminal";
+        entry.outcome = outcome;
+        return outcome;
+      } catch (err) {
+        if (err instanceof HostError) {
+          if (isRetryableError(err.body)) {
+            if (this.map.get(scope) === entry) this.map.delete(scope);
+          } else {
+            entry.state = "terminal";
+            entry.outcome = { kind: "error", error: err.body };
+          }
+          return { kind: "error", error: err.body };
+        }
+        const body = makeErrorBody("internal", "internal host error");
+        if (this.map.get(scope) === entry) this.map.delete(scope);
+        return { kind: "error", error: body };
+      }
+    })();
+    entry.promise = promise;
+    this.map.set(scope, entry);
+    const outcome = await promise;
+    return { outcome, replayed: false, conflict: false };
+  }
+
+  aliasRun(oldRunId: string, newRunId: string): void {
+    const entries: Array<[string, DedupeEntry]> = [];
+    for (const [key, entry] of this.map.entries()) {
+      if (key.startsWith(`${oldRunId} `)) {
+        entries.push([`${newRunId} ${key.slice(oldRunId.length + 1)}`, entry]);
+      }
+    }
+    for (const [key, entry] of entries) this.map.set(key, entry);
+  }
+}
+
+// ----------------------------------------------------------------- coordinator
+
+type SessionState = "preinit" | "await_initialized" | "ready" | "closed" | "awaiting_successor";
+
+export class ExecutionCoordinator {
+  readonly config: CoordinatorConfig;
+  readonly clock: ManualClock;
+  readonly limits: HostLimits;
+  /** Sandbox port wiring point (M3 pool). The M2 session flow never calls it. */
+  readonly sandboxRunner: SandboxRunner;
+  readonly auditLog: AuditRecord[] = [];
+  readonly children = new Map<string, ChildRecord>();
+  grantedCapabilities: string[] = [];
+  runContext: Record<string, unknown> | null = null;
+  lastAgentResponse: ArpMessage | null = null;
+  readonly agentResponsesById = new Map<string, ArpMessage>();
+  sagaIncomplete = false;
+  readonly patchedMarkers: string[];
+
+  private readonly depsHistory: HistoryStore;
+  private readonly toolGateway: ToolGateway;
+  private readonly modelGateway: ModelGateway;
+  private readonly kernelPolicy: KernelPolicy;
+  private readonly idGen: () => string;
+  private readonly auditSink?: (rec: AuditRecord) => void;
+  private readonly dedupe = new DedupeStore();
+
+  private sessionState: SessionState = "preinit";
+  private _runState: RunState = "queued";
+  private terminated = false;
+  private outSeq = 0;
+  private lastReceivedSeq = 0;
+  private runId: string;
+  private attempt: number;
+  private chainId: string;
+  private segmentSeq: number;
+  private predecessorRunId: string | null;
+  private successorRunId: string | null = null;
+  private readonly executionMode: ExecutionMode;
+  private budget: BudgetSnapshot;
+  private readonly initialBudgetTotal: number;
+  private readonly currency: string;
+  private lastSeqCache: number | null = null;
+  private timerCreationSeq = 0;
+  private readonly timers = new Map<string, TimerRec>();
+  private readonly waits = new Map<string, WaitRec>();
+  private readonly approvals = new Map<string, { status: string; decision?: string; scopes?: string[]; wait_id: string }>();
+  private readonly inputs = new Map<string, { status: string; wait_id: string }>();
+  private readonly bufferedSignals: Array<{ signal_id: string; signal_name: string; payload: unknown; labels: string[] }> = [];
+  private readonly steps = new Map<string, { step_id: string; step_path: string; outcome?: string }>();
+  private readonly stepCounters = new Map<string, number>();
+  private readonly sagas = new Map<string, { name: string; step_path: string }>();
+  private readonly splits = new Map<string, number>();
+  /** handle_id -> secret_name. Values stay server-side behind the gateway seam. */
+  private readonly validHandles = new Map<string, string>();
+  private cancelPending = false;
+  private readonly outboundQueue: ArpMessage[] = [];
+
+  constructor(config: CoordinatorConfig, deps: CoordinatorDeps) {
+    this.config = config;
+    this.clock = deps.clock ?? new ManualClock();
+    this.depsHistory = deps.history;
+    this.toolGateway = deps.toolGateway ?? new UnavailableToolGateway();
+    this.modelGateway = deps.modelGateway ?? new UnavailableModelGateway();
+    this.kernelPolicy = deps.kernelPolicy ?? new DenyByDefaultKernelPolicy();
+    this.sandboxRunner = deps.sandboxRunner ?? new UnavailableSandboxRunner();
+    this.idGen = deps.idGen ?? (() => randomUUID());
+    if (deps.audit !== undefined) this.auditSink = deps.audit;
+    this.limits = { ...DEFAULT_LIMITS, ...(config.limits ?? {}) };
+    this.runId = config.runId;
+    this.attempt = config.attempt ?? 1;
+    this.chainId = config.chainId ?? config.runId;
+    this.segmentSeq = config.segmentSeq ?? 0;
+    this.predecessorRunId = config.predecessorRunId ?? null;
+    this.executionMode = config.executionMode ?? "durable";
+    this.patchedMarkers = [...(config.patchedSet ?? [])];
+    this.currency = config.budget?.currency ?? "USD";
+    this.initialBudgetTotal = config.budget?.totalMinor ?? 100000;
+    this.budget = {
+      currency: this.currency,
+      total_minor: this.initialBudgetTotal,
+      reserved_minor: 0,
+      spent_minor: 0,
+      reservations: [],
+    };
+  }
+
+  get sessionClosed(): boolean {
+    return this.sessionState === "closed";
+  }
+
+  get closed(): boolean {
+    return this.sessionState === "closed";
+  }
+
+  get ready(): boolean {
+    return this.sessionState === "ready";
+  }
+
+  get isTerminated(): boolean {
+    return this.terminated;
+  }
+
+  get runState(): RunState {
+    return this._runState;
+  }
+
+  get currentRunId(): string {
+    return this.runId;
+  }
+
+  get currentAttempt(): number {
+    return this.attempt;
+  }
+
+  get currentSegmentSeq(): number {
+    return this.segmentSeq;
+  }
+
+  get successorRunIdValue(): string | null {
+    return this.successorRunId;
+  }
+
+  get runKey(): RunKey {
+    return { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId, runId: this.runId };
+  }
+
+  budgetSnapshot(): BudgetSnapshot {
+    return deepClone(this.budget);
+  }
+
+  pendingTimerIds(): string[] {
+    return [...this.timers.values()].filter((t) => t.status === "pending").map((t) => t.timer_id);
+  }
+
+  childRecord(childRunId: string): ChildRecord | undefined {
+    const rec = this.children.get(childRunId);
+    return rec === undefined ? undefined : deepClone(rec);
+  }
+
+  async historyKinds(): Promise<string[]> {
+    const page = await this.depsHistory.read(this.runKey, -1, Number.MAX_SAFE_INTEGER);
+    return page.events.map((e) => e.kind);
+  }
+
+  /** Delegate to the sandbox port (M3 pool wiring). Never invoked by the session flow in M2. */
+  async runInSandbox(input: Parameters<SandboxRunner["run"]>[0]): Promise<Awaited<ReturnType<SandboxRunner["run"]>>> {
+    return this.sandboxRunner.run(input);
+  }
+
+  // ---------------------------------------------------------------- meta/msgs
+
+  private nextOutSeq(): number {
+    this.outSeq += 1;
+    return this.outSeq;
+  }
+
+  private boundMeta(stepPath: string, idem: string | null, labels: string[], deadline: string | null = null): ArpMeta {
+    return {
+      seq: this.nextOutSeq(),
+      run_id: this.runId,
+      attempt: this.attempt,
+      step_path: stepPath,
+      trace: { traceparent: "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01" },
+      deadline,
+      idempotency_key: idem,
+      labels: [...labels],
+    };
+  }
+
+  private preMeta(stepPath: string): ArpMeta {
+    return {
+      seq: this.nextOutSeq(),
+      run_id: null,
+      attempt: null,
+      step_path: stepPath,
+      trace: { traceparent: "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01" },
+      deadline: null,
+      idempotency_key: null,
+      labels: [],
+    };
+  }
+
+  private respMeta(req: ArpMessage, labels: string[] = []): ArpMeta {
+    const reqMeta = req.meta;
+    return this.boundMeta(
+      typeof reqMeta?.step_path === "string" ? reqMeta.step_path : "",
+      typeof reqMeta?.idempotency_key === "string" ? reqMeta.idempotency_key : null,
+      labels.length > 0 ? labels : Array.isArray(reqMeta?.labels) ? [...reqMeta.labels] : [],
+      typeof reqMeta?.deadline === "string" ? reqMeta.deadline : null,
+    );
+  }
+
+  private okResponse(req: ArpMessage, result: Record<string, unknown>, labels: string[] = []): ArpMessage {
+    return { jsonrpc: "2.0", id: String(req.id ?? ""), result, meta: this.respMeta(req, labels) };
+  }
+
+  private errResponse(req: ArpMessage, body: ArpErrorBody): ArpMessage {
+    return errorMessage(String(req.id ?? ""), body, this.respMeta(req));
+  }
+
+  buildNotification(method: string, params: Record<string, unknown>, opts: { labels?: string[]; step_path?: string } = {}): ArpMessage {
+    return {
+      jsonrpc: "2.0",
+      method,
+      params,
+      meta: this.boundMeta(opts.step_path ?? "", null, opts.labels ?? []),
+    };
+  }
+
+  buildRequest(method: string, params: Record<string, unknown>, opts: { labels?: string[]; step_path?: string } = {}): ArpMessage {
+    return {
+      jsonrpc: "2.0",
+      id: `host-req-${this.outSeq + 1}`,
+      method,
+      params,
+      meta: this.boundMeta(opts.step_path ?? "", null, opts.labels ?? []),
+    };
+  }
+
+  handleResponse(msg: ArpMessage): void {
+    this.lastAgentResponse = msg;
+    if (typeof msg.id === "string") this.agentResponsesById.set(msg.id, msg);
+    const seq = msg.meta?.seq;
+    if (typeof seq === "number" && seq > this.lastReceivedSeq) {
+      this.lastReceivedSeq = seq;
+    }
+  }
+
+  private requireReadyForOutbound(): void {
+    if (this.sessionState !== "ready") {
+      fail("protocol_error", "host must not send before initialized is received", { subcode: "pre_initialized_send" });
+    }
+  }
+
+  startRun(input: unknown): ArpMessage {
+    this.requireReadyForOutbound();
+    return this.buildRequest("run.start", { run_id: this.runId, attempt: this.attempt, input, step_path: "" });
+  }
+
+  async resumeRun(): Promise<ArpMessage> {
+    this.requireReadyForOutbound();
+    const count = (await this.ensureLastSeq()) + 1;
+    return this.buildRequest("run.resume", {
+      run_id: this.runId,
+      attempt: this.attempt,
+      replay_info: { is_replay: true, history_event_count: count, resume_seq: 1 },
+    });
+  }
+
+  pingAgent(): ArpMessage {
+    this.requireReadyForOutbound();
+    return this.buildRequest("ping", {});
+  }
+
+  queryAgent(queryName: string, payload: unknown): ArpMessage {
+    this.requireReadyForOutbound();
+    return this.buildRequest("query.invoke", { query_name: queryName, payload });
+  }
+
+  shutdownPrepare(reason: string, graceDeadlineIso: string): ArpMessage {
+    this.requireReadyForOutbound();
+    return this.buildRequest("shutdown.prepare", { reason, grace_deadline: graceDeadlineIso });
+  }
+
+  cancelRun(params: { grace_deadline: string; force_kill_deadline?: string; reason?: string }): ArpMessage {
+    this.requireReadyForOutbound();
+    this.cancelPending = true;
+    if (this.sagas.size > 0) this.sagaIncomplete = true;
+    const p: Record<string, unknown> = { grace_deadline: params.grace_deadline };
+    if (params.force_kill_deadline !== undefined) p["force_kill_deadline"] = params.force_kill_deadline;
+    if (params.reason !== undefined) p["reason"] = params.reason;
+    return this.buildNotification("cancel", p);
+  }
+
+  /** R-7: SIGKILL at force-kill leaves run paused with saga incomplete. */
+  forceKill(): void {
+    if (this.cancelPending && !this.terminated) {
+      if (this._runState === "running") {
+        assertTransition("running", "paused");
+        this._runState = "paused";
+      }
+      this.sagaIncomplete = this.sagas.size > 0;
+    }
+  }
+
+  private async buildStartOrResume(): Promise<ArpMessage> {
+    const count = (await this.ensureLastSeq()) + 1;
+    if (this.attempt > 1 || count > 0) {
+      return this.buildRequest("run.resume", {
+        run_id: this.runId,
+        attempt: this.attempt,
+        replay_info: { is_replay: true, history_event_count: count, resume_seq: 1 },
+      });
+    }
+    return this.buildRequest("run.start", {
+      run_id: this.runId,
+      attempt: this.attempt,
+      input: this.config.startInput ?? null,
+      step_path: "",
+    });
+  }
+
+  // ------------------------------------------------------------------ audit/history
+
+  private auditHost(action: string, extra: Record<string, unknown> = {}): void {
+    const rec: AuditRecord = {
+      at: this.clock.nowIso(),
+      run_id: this.runId,
+      attempt: this.attempt,
+      action,
+      ...extra,
+    };
+    this.auditLog.push(rec);
+    this.auditSink?.(rec);
+  }
+
+  private fingerprintFor(method: string, stepPath: string, params: unknown): string {
+    try {
+      return fingerprintCommand({ type: method, step_path: stepPath, target: params });
+    } catch {
+      return sha256Hex(Buffer.from(method, "utf8"));
+    }
+  }
+
+  private async ensureLastSeq(): Promise<number> {
+    this.lastSeqCache ??= await this.depsHistory.lastSeq(this.runKey);
+    return this.lastSeqCache;
+  }
+
+  /**
+   * Host-side history append (R-1). Quota admission first (count exact;
+   * bytes via the store's canonical accounting), then a fenced append
+   * carrying expectedLastSeq. Returns the assigned event_id.
+   */
+  private async appendHistory(
+    kind: string,
+    stepPath: string,
+    payload: unknown,
+    labels: string[],
+    fingerprint?: string,
+  ): Promise<number> {
+    const lastSeq = await this.ensureLastSeq();
+    if (lastSeq + 2 > this.limits.max_history_events) {
+      fail("quota_exceeded", "history event bound exceeded", { subcode: "history_limit" });
+    }
+    const recordedAt = this.clock.nowIso();
+    try {
+      const estimate = canonicalBytes({
+        event_id: lastSeq + 1,
+        kind,
+        step_path: stepPath,
+        payload,
+        labels: [...labels],
+        recorded_at: recordedAt,
+        chain_id: this.chainId,
+        segment_seq: this.segmentSeq,
+      }).length;
+      const currentBytes = await this.depsHistory.byteTotal(this.runKey);
+      if (currentBytes + estimate > this.limits.max_history_bytes) {
+        fail("quota_exceeded", "history byte bound exceeded", { subcode: "history_limit" });
+      }
+    } catch (err) {
+      if (err instanceof HostError) throw err;
+      fail("internal", "history payload is not canonical JSON data");
+    }
+    const result = await this.depsHistory.append(
+      this.runKey,
+      [
+        {
+          kind,
+          step_path: stepPath,
+          payload,
+          ...(fingerprint !== undefined ? { command_fingerprint: fingerprint } : {}),
+          labels: [...labels],
+          recorded_at: recordedAt,
+        },
+      ],
+      { expectedLastSeq: lastSeq, chainId: this.chainId, segmentSeq: this.segmentSeq, nowIso: recordedAt },
+    );
+    this.lastSeqCache = result.lastSeq;
+    const seq = result.seqs[0];
+    if (seq === undefined) fail("internal", "history append returned no sequence");
+    return seq;
+  }
+
+  // ------------------------------------------------------------------ session entry
+
+  async handleMessage(msg: ArpMessage): Promise<ArpMessage[]> {
+    if (this.sessionState === "closed") {
+      if (msg.method !== undefined && msg.id !== undefined) {
+        return [this.errResponse(msg, makeErrorBody("protocol_error", "session is closed"))];
+      }
+      return [];
+    }
+    if (msg.method === undefined) {
+      this.handleResponse(msg);
+      return [];
+    }
+    const method = msg.method;
+    const meta = msg.meta as ArpMeta | undefined;
+    if (meta === undefined || typeof meta !== "object" || meta === null || !Number.isInteger(meta.seq) || meta.seq < 1) {
+      const field = meta === undefined || typeof meta !== "object" || meta === null ? "meta" : "seq";
+      const body = makeErrorBody("protocol_error", `missing or invalid meta field: ${field}`, {
+        subcode: `missing_meta:${field}`,
+      });
+      this.closeSession();
+      if (msg.id !== undefined) return [errorMessage(String(msg.id), body, this.preMeta(""))];
+      return [];
+    }
+    const labels: string[] = Array.isArray(meta.labels) ? meta.labels : [];
+    for (const lab of labels) {
+      if (!VALID_LABELS.includes(lab)) {
+        if (msg.id !== undefined) {
+          return [this.errResponse(msg, makeErrorBody("invalid_argument", `unknown security label: ${lab}`))];
+        }
+        return [];
+      }
+    }
+    if (meta.step_path !== undefined && typeof meta.step_path !== "string") {
+      if (msg.id !== undefined) {
+        return [this.errResponse(msg, makeErrorBody("invalid_argument", "meta.step_path must be a string (R-5)"))];
+      }
+      return [];
+    }
+    const seq: number = meta.seq;
+    if (seq <= this.lastReceivedSeq) {
+      if (msg.id !== undefined && typeof meta.idempotency_key === "string") {
+        const entry = this.dedupe.peek(`${this.runId} ${method} ${meta.idempotency_key}`);
+        if (entry?.outcome?.kind === "result") {
+          return [this.okResponse(msg, deepClone(entry.outcome.value))];
+        }
+        if (entry?.outcome?.kind === "error") {
+          return [this.errResponse(msg, deepClone(entry.outcome.error))];
+        }
+      }
+      return [];
+    }
+    if (seq > this.lastReceivedSeq + 1) {
+      const body = makeErrorBody("protocol_error", `sequence gap: expected ${this.lastReceivedSeq + 1}, received ${seq}`, {
+        subcode: "seq_gap",
+      });
+      this.closeSession();
+      if (msg.id !== undefined) return [this.errResponse(msg, body)];
+      return [];
+    }
+    this.lastReceivedSeq = seq;
+
+    const isRequest = msg.id !== undefined;
+    // Direction enforcement (R-8): known H2A method from agent => denied + close.
+    if (H2A_REQUESTS.includes(method) || H2A_NOTIFICATIONS.includes(method)) {
+      const body = makeErrorBody("permission_denied", `method ${method} is host-to-agent only`, {
+        subcode: "wrong_direction",
+      });
+      this.auditHost("wrong_direction", { method, code: "permission_denied" });
+      this.closeSession();
+      if (isRequest) return [this.errResponse(msg, body)];
+      return [];
+    }
+    if (STREAM_METHODS.includes(method)) {
+      // M2 has no streaming implementation; answer honestly, keep the session.
+      if (isRequest) {
+        return [
+          this.errResponse(
+            msg,
+            makeErrorBody("unsupported", "streaming methods are not implemented in the M2 runtime-host skeleton", {
+              subcode: "not_in_m2_skeleton",
+            }),
+          ),
+        ];
+      }
+      return [];
+    }
+    const known = method === "initialize" || A2H_REQUESTS.includes(method) || A2H_NOTIFICATIONS.includes(method);
+    if (!known) {
+      if (isRequest) {
+        return [this.errResponse(msg, makeErrorBody("unsupported", `unknown method: ${method}`))];
+      }
+      return [];
+    }
+    if (method === "initialize") {
+      if (this.sessionState === "awaiting_successor") {
+        this.resetSession();
+      }
+      if (this.sessionState !== "preinit") {
+        const body = makeErrorBody("protocol_error", "initialize already completed for this session", {
+          subcode: "duplicate_initialize",
+        });
+        this.closeSession();
+        return [this.errResponse(msg, body)];
+      }
+      return [await this.handleInitialize(msg)];
+    }
+    if (method === "initialized") {
+      if (this.sessionState === "await_initialized") {
+        this.sessionState = "ready";
+        this.auditHost("initialized");
+        const kickoff = await this.buildStartOrResume();
+        return [kickoff, ...this.drainOutbound()];
+      }
+      const body = makeErrorBody("protocol_error", "initialized received out of sequence", {
+        subcode: "unexpected_initialized",
+      });
+      this.closeSession();
+      if (isRequest) return [this.errResponse(msg, body)];
+      return [];
+    }
+    if (this.sessionState !== "ready") {
+      if (this.terminated && this.sessionState === "awaiting_successor") {
+        const body = makeErrorBody("conflict", "run has continued as new; old session is terminal", {
+          subcode: "post_terminal",
+        });
+        if (isRequest) return [this.errResponse(msg, body)];
+        return [];
+      }
+      const body = makeErrorBody("protocol_error", "message received before initialized", {
+        subcode: "pre_initialized",
+      });
+      this.auditHost("pre_initialized_violation", { method });
+      this.closeSession();
+      if (isRequest) return [this.errResponse(msg, body)];
+      return [];
+    }
+    if (meta.run_id !== null && meta.run_id !== undefined && meta.run_id !== this.runId) {
+      const body = makeErrorBody("protocol_error", "run_id does not match session binding", {
+        subcode: "run_id_mismatch",
+      });
+      this.closeSession();
+      if (isRequest) return [this.errResponse(msg, body)];
+      return [];
+    }
+    if (!isRequest) {
+      this.handleAgentNotification(msg);
+      return [];
+    }
+    const resp = await this.handleRequest(msg);
+    return [resp, ...this.drainOutbound()];
+  }
+
+  private drainOutbound(): ArpMessage[] {
+    const out = this.outboundQueue.splice(0, this.outboundQueue.length);
+    return out;
+  }
+
+  private closeSession(): void {
+    this.sessionState = "closed";
+  }
+
+  /** Reset seq spaces/state for a fresh connection (successor segment). */
+  resetSession(): void {
+    this.sessionState = "preinit";
+    this.terminated = false;
+    this.outSeq = 0;
+    this.lastReceivedSeq = 0;
+    this.grantedCapabilities = [];
+    this.cancelPending = false;
+    this._runState = "queued";
+  }
+
+  /**
+   * Fence the current attempt (transport close / crash): attempt+1, seq
+   * spaces reset, run pauses if it was driving. Durable coordinator state
+   * (history, dedupe, budget, timers, waits, handles) survives the fence.
+   */
+  fenceAttempt(): void {
+    if (this.terminated || this.sessionState === "closed") return;
+    if (
+      this._runState === "running" ||
+      this._runState === "sleeping" ||
+      this._runState === "waiting_signal" ||
+      this._runState === "waiting_input"
+    ) {
+      assertTransition(this._runState, "paused");
+      this._runState = "paused";
+    }
+    this.attempt += 1;
+    this.sessionState = "preinit";
+    this.outSeq = 0;
+    this.lastReceivedSeq = 0;
+    this.grantedCapabilities = [];
+    this.cancelPending = false;
+  }
+
+  /** Transport-close hook: same fencing semantics as a crash. */
+  closeTransport(): void {
+    if (this.terminated) {
+      this.closeSession();
+      return;
+    }
+    this.fenceAttempt();
+  }
+
+  private async handleInitialize(msg: ArpMessage): Promise<ArpMessage> {
+    const params = asRecord(msg.params);
+    const supported = Array.isArray(params["supported_versions"]) ? (params["supported_versions"] as unknown[]) : [];
+    const sdk = asRecord(params["sdk"]);
+    if (supported.length === 0 || typeof sdk["name"] !== "string" || typeof sdk["version"] !== "string" || typeof sdk["language"] !== "string") {
+      return this.errResponse(
+        msg,
+        makeErrorBody("invalid_argument", "initialize: supported_versions, sdk.name/version/language are required"),
+      );
+    }
+    const requested = Array.isArray(params["requested_capabilities"])
+      ? (params["requested_capabilities"] as unknown[]).filter((x): x is string => typeof x === "string")
+      : [];
+    const hostSupported = this.config.supportedVersions ?? ["arp/1"];
+    const agentVersions = supported.filter((x): x is string => typeof x === "string");
+    const common = agentVersions.filter((v) => hostSupported.includes(v));
+    if (common.length === 0) {
+      const body = makeErrorBody("unsupported", "no common arp version", {
+        subcode: "version_mismatch",
+        details: { supported_versions: [...hostSupported] },
+      });
+      const resp = errorMessage(
+        String(msg.id ?? ""),
+        body,
+        this.preMeta(typeof msg.meta.step_path === "string" ? msg.meta.step_path : ""),
+      );
+      this.closeSession();
+      return resp;
+    }
+    const selected = common.sort((a, b) => {
+      const na = Number.parseInt(a.slice(4), 10);
+      const nb = Number.parseInt(b.slice(4), 10);
+      return nb - na;
+    })[0] ?? "arp/1";
+    const manifest = this.config.manifestCapabilities ?? [...CAPABILITY_REGISTRY];
+    const tenant = this.config.tenantCapabilities ?? [...CAPABILITY_REGISTRY];
+    const hostCaps = this.config.hostCapabilities ?? [...CAPABILITY_REGISTRY];
+    this.grantedCapabilities = CAPABILITY_REGISTRY.filter(
+      (c) => requested.includes(c) && manifest.includes(c) && tenant.includes(c) && hostCaps.includes(c),
+    );
+    const historyCount = (await this.ensureLastSeq()) + 1;
+    const isReplay = this.attempt > 1 || historyCount > 0;
+    const runContext: Record<string, unknown> = {
+      run_id: this.runId,
+      attempt: this.attempt,
+      agent_id: this.config.agentId ?? "com.example.agent",
+      agent_version: this.config.agentVersion ?? "1.0.0",
+      source: this.config.source ?? "developer_test",
+      dry_run: this.config.dryRun ?? false,
+      locale: this.config.locale ?? "en-US",
+      timezone: this.config.timezone ?? "UTC",
+      granted_scopes: [...(this.config.grantedScopes ?? [])],
+      budget_snapshot: this.budgetSnapshot(),
+      parent_run_id: this.config.parentRunId ?? null,
+      root_run_id: this.config.rootRunId ?? this.runId,
+      trigger_event: null,
+      execution_mode: this.executionMode,
+      replay_info: { is_replay: isReplay, history_event_count: historyCount, resume_seq: 1 },
+      chain_id: this.chainId,
+      segment_seq: this.segmentSeq,
+      predecessor_run_id: this.predecessorRunId,
+      patched_set: [...this.patchedMarkers],
+      content_digest:
+        this.config.contentDigest ??
+        sha256Hex(canonicalBytes({ agent_id: this.config.agentId ?? "com.example.agent", agent_version: this.config.agentVersion ?? "1.0.0" })),
+      signature_key_id: this.config.signatureKeyId ?? "unconfigured",
+    };
+    this.runContext = runContext;
+    this.sessionState = "await_initialized";
+    this.transitionOnInitialize();
+    return this.okResponse(msg, {
+      selected_version: selected,
+      granted_capabilities: [...this.grantedCapabilities],
+      limits: deepClone(this.limits),
+      run_context: deepClone(runContext),
+    });
+  }
+
+  private transitionOnInitialize(): void {
+    if (this._runState === "running") return;
+    if (this._runState !== "starting") {
+      assertTransition(this._runState, "starting");
+      this._runState = "starting";
+    }
+    assertTransition("starting", "running");
+    this._runState = "running";
+  }
+
+  private handleAgentNotification(msg: ArpMessage): void {
+    const method = msg.method ?? "";
+    this.auditHost(`notification:${method}`);
+  }
+
+  // ------------------------------------------------------------------ requests
+
+  private async handleRequest(msg: ArpMessage): Promise<ArpMessage> {
+    const method = msg.method ?? "";
+    const meta = msg.meta;
+    const params = asRecord(msg.params);
+    const labels: string[] = Array.isArray(meta.labels) ? [...meta.labels] : [];
+    let cap: string | undefined = CAPABILITY_FOR[method];
+    if (method === "model.generate" && params["stream"] === true) cap = "streaming_model";
+    if (method === "tool.call" && params["stream"] === true) cap = "streaming_tool";
+    if (cap !== undefined && !this.grantedCapabilities.includes(cap)) {
+      this.auditHost("permission_denied", { method, capability: cap, code: "permission_denied" });
+      return this.errResponse(
+        msg,
+        makeErrorBody("permission_denied", `capability ${cap} was not granted for this run`, {
+          subcode: "capability_not_granted",
+          details: { capability: cap },
+        }),
+      );
+    }
+    if ((method === "history.read" || method === "history.append") && this.executionMode !== "durable") {
+      return this.errResponse(
+        msg,
+        makeErrorBody("permission_denied", "history APIs require durable execution mode", {
+          subcode: "wrong_execution_mode",
+        }),
+      );
+    }
+    if ((method === "checkpoint.save" || method === "checkpoint.load") && this.executionMode !== "checkpoint") {
+      return this.errResponse(
+        msg,
+        makeErrorBody("permission_denied", "checkpoint APIs require checkpoint execution mode", {
+          subcode: "wrong_execution_mode",
+        }),
+      );
+    }
+    const idem: string | null = typeof meta.idempotency_key === "string" ? meta.idempotency_key : null;
+    if (IDEMPOTENCY_REQUIRED.has(method) && (idem === null || idem === "")) {
+      return this.errResponse(
+        msg,
+        makeErrorBody("invalid_argument", `${method} requires a non-empty idempotency_key`, {
+          subcode: "missing_idempotency_key",
+        }),
+      );
+    }
+    // secret.get is dedupe-exempt (R-4/R-14): never stored, never replayed.
+    if (method === "secret.get") {
+      try {
+        this.checkTaint(method, params, labels);
+        const result = this.dispatchSecret(params);
+        return this.okResponse(msg, result, ["secret"]);
+      } catch (err) {
+        if (err instanceof HostError) return this.errResponse(msg, err.body);
+        throw err;
+      }
+    }
+    const runFn = async (): Promise<Record<string, unknown>> => {
+      if (this.terminated) {
+        fail("conflict", "run is already terminated", { subcode: "post_terminal" });
+      }
+      const deadline = typeof meta.deadline === "string" ? Date.parse(meta.deadline) : Number.NaN;
+      if (Number.isFinite(deadline) && deadline < this.clock.nowMs()) {
+        fail("deadline_exceeded", "request deadline has passed", { retryable: true, subcode: "deadline_passed" });
+      }
+      this.checkTaint(method, params, labels);
+      return this.dispatch(method, params, msg, labels);
+    };
+    if (idem === null || idem === "") {
+      try {
+        const result = await runFn();
+        return this.okResponse(msg, result);
+      } catch (err) {
+        if (err instanceof HostError) return this.errResponse(msg, err.body);
+        return this.errResponse(msg, makeErrorBody("internal", "internal host error"));
+      }
+    }
+    const scope = `${this.runId} ${method} ${idem}`;
+    let paramsHash: string;
+    try {
+      paramsHash = sha256Hex(canonicalBytes(params));
+    } catch {
+      paramsHash = sha256Hex(Buffer.from(method, "utf8"));
+    }
+    const { outcome, conflict } = await this.dedupe.execute(scope, paramsHash, runFn, (e) => e.retryable === true);
+    if (conflict) {
+      return this.errResponse(
+        msg,
+        makeErrorBody("conflict", "idempotency key reused with different parameters", {
+          subcode: "idempotency_conflict",
+        }),
+      );
+    }
+    if (outcome.kind === "result") return this.okResponse(msg, deepClone(outcome.value));
+    return this.errResponse(msg, deepClone(outcome.error));
+  }
+
+  private checkTaint(method: string, params: Record<string, unknown>, metaLabels: string[]): void {
+    const paramLabels = Array.isArray(params["labels"])
+      ? (params["labels"] as unknown[]).filter((x): x is string => typeof x === "string")
+      : [];
+    const labels = new Set<string>([...metaLabels, ...paramLabels]);
+    if (labels.has("trusted")) {
+      this.auditHost("taint_violation", { method, reason: "agent_minted_trusted" });
+      fail("taint_violation", "only the host may mint the trusted label", { subcode: "agent_minted_trusted" });
+    }
+    // Canary scan: granted secret values must never appear as payload values.
+    const granted = this.config.secrets?.granted ?? {};
+    let canonicalParams = "";
+    try {
+      canonicalParams = canonicalBytes(params).toString("utf8");
+    } catch {
+      canonicalParams = "";
+    }
+    for (const value of Object.values(granted)) {
+      if (value.length > 0 && canonicalParams.includes(value)) {
+        this.auditHost("taint_violation", { method, reason: "secret_value_in_payload" });
+        fail("taint_violation", "secret material must not be sent as a payload value", {
+          subcode: "secret_in_payload",
+        });
+      }
+    }
+    if (labels.has("secret")) {
+      if (SECRET_SINK_METHODS.has(method)) {
+        this.auditHost("taint_violation", { method, reason: "secret_labelled_sink" });
+        fail("taint_violation", "secret-labelled payloads are rejected for this operation", {
+          subcode: "secret_labelled_sink",
+        });
+      }
+      if (method.startsWith("model.") && this.config.modelAllowsSecret !== true) {
+        this.auditHost("taint_violation", { method, reason: "secret_to_model" });
+        fail("taint_violation", "secret-labelled content must not be sent to a model", {
+          subcode: "secret_to_model",
+        });
+      }
+      if (method === "tool.call") {
+        const toolId = typeof params["tool_id"] === "string" ? params["tool_id"] : "";
+        const tool = this.config.tools?.[toolId];
+        if (tool?.allowsSecret !== true) {
+          this.auditHost("taint_violation", { method, reason: "secret_to_tool" });
+          fail("taint_violation", "secret-labelled content must not be sent to this tool", {
+            subcode: "secret_to_tool",
+          });
+        }
+      }
+    }
+    if (labels.has("tainted") && method.startsWith("model.") && this.config.modelAllowsTainted === false) {
+      this.auditHost("taint_violation", { method, reason: "tainted_to_model" });
+      fail("taint_violation", "tainted content is not permitted for this model", { subcode: "tainted_to_model" });
+    }
+    if (method === "history.append") {
+      const events = Array.isArray(params["events"]) ? params["events"] : [];
+      for (const ev of events) {
+        const rec = asRecord(ev);
+        const evLabels = Array.isArray(rec["labels"]) ? (rec["labels"] as unknown[]) : [];
+        if (evLabels.includes("secret")) {
+          this.auditHost("taint_violation", { method, reason: "secret_in_history_event" });
+          fail("taint_violation", "secret-labelled history events are rejected", {
+            subcode: "secret_labelled_sink",
+          });
+        }
+      }
+    }
+  }
+
+  private dispatchSecret(params: Record<string, unknown>): Record<string, unknown> {
+    const name = typeof params["secret_name"] === "string" ? params["secret_name"] : "";
+    if (name === "") {
+      this.auditHost("secret_get", { result: "deny", reason: "missing_name" });
+      fail("invalid_argument", "secret.get requires secret_name");
+    }
+    const granted = this.config.secrets?.granted ?? {};
+    const resolverKnows = this.config.resolveSecretValue !== undefined;
+    const isGranted = Object.prototype.hasOwnProperty.call(granted, name) || resolverKnows;
+    if (!isGranted) {
+      // Existence-hiding: unknown and ungranted are indistinguishable.
+      this.auditHost("secret_get", { result: "deny" });
+      fail("permission_denied", "secret is not available for this run", { subcode: "secret_not_granted" });
+    }
+    if (resolverKnows && !Object.prototype.hasOwnProperty.call(granted, name)) {
+      // With a vault resolver the name is only proven grantable when the
+      // resolver can resolve it; resolution failure stays existence-hiding.
+      const probe = this.config.resolveSecretValue?.(name, "");
+      if (probe === undefined) {
+        this.auditHost("secret_get", { result: "deny" });
+        fail("permission_denied", "secret is not available for this run", { subcode: "secret_not_granted" });
+      }
+    }
+    const handleId = this.idGen();
+    this.validHandles.set(handleId, name);
+    this.auditHost("secret_get", { result: "allow" });
+    // R-14: handles only, never values. Substitution happens host-side.
+    return { handle_id: handleId, labels: ["secret"] };
+  }
+
+  private resolveSecretValue(handleId: string): string | undefined {
+    const name = this.validHandles.get(handleId);
+    if (name === undefined) return undefined;
+    if (this.config.resolveSecretValue !== undefined) {
+      return this.config.resolveSecretValue(name, handleId);
+    }
+    return this.config.secrets?.granted?.[name];
+  }
+
+  private grantedSecretValues(): string[] {
+    return Object.values(this.config.secrets?.granted ?? {}).filter((v) => v.length > 0);
+  }
+
+  private redactSecretValues(value: unknown): unknown {
+    const secrets = this.grantedSecretValues();
+    if (secrets.length === 0) return value;
+    const walk = (v: unknown): unknown => {
+      if (typeof v === "string") {
+        let out = v;
+        for (const secret of secrets) out = out.split(secret).join("[redacted]");
+        return out;
+      }
+      if (Array.isArray(v)) return v.map(walk);
+      if (isRecord(v)) {
+        const out: Record<string, unknown> = {};
+        for (const [k, val] of Object.entries(v)) out[k] = walk(val);
+        return out;
+      }
+      return v;
+    };
+    return walk(value);
+  }
+
+  /**
+   * Validate $secret_ref slots (declared credential slots only, GT-15) and
+   * substitute resolved values server-side. The substituted args go only to
+   * the ToolGateway port; neither handles' values nor substituted args are
+   * written to history or returned to the agent.
+   */
+  private substituteSecretRefs(toolId: string, args: unknown): unknown {
+    const tool = this.config.tools?.[toolId] ?? {};
+    const slots = tool.credentialSlots ?? [];
+    const refs: Array<{ slot: string; handle: string }> = [];
+    const collect = (value: unknown, topKey: string): void => {
+      if (Array.isArray(value)) {
+        for (const item of value) collect(item, topKey);
+      } else if (isRecord(value)) {
+        if (typeof value["$secret_ref"] === "string") {
+          refs.push({ slot: topKey, handle: value["$secret_ref"] });
+          return;
+        }
+        for (const [k, v] of Object.entries(value)) collect(v, topKey === "" ? k : topKey);
+      }
+    };
+    collect(args, "");
+    for (const ref of refs) {
+      if (!slots.includes(ref.slot)) {
+        this.auditHost("taint_violation", { method: "tool.call", tool_id: toolId, reason: "secret_ref_outside_slot" });
+        fail("taint_violation", "secret references are only allowed in declared credential slots", {
+          subcode: "secret_ref_outside_slot",
+        });
+      }
+      if (!this.validHandles.has(ref.handle)) {
+        fail("permission_denied", "secret handle is not valid for this run", { subcode: "secret_handle_unknown" });
+      }
+    }
+    if (refs.length === 0) return args;
+    const replace = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(replace);
+      if (isRecord(value)) {
+        if (typeof value["$secret_ref"] === "string" && Object.keys(value).length === 1) {
+          const resolved = this.resolveSecretValue(value["$secret_ref"]);
+          if (resolved === undefined) {
+            fail("permission_denied", "secret handle is not valid for this run", {
+              subcode: "secret_handle_unknown",
+            });
+          }
+          return resolved;
+        }
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(value)) out[k] = replace(v);
+        return out;
+      }
+      return value;
+    };
+    return replace(deepClone(args));
+  }
+
+  // ---------------------------------------------------------------- kernel/budget helpers
+
+  private async evaluateKernel(req: Parameters<KernelPolicy["evaluate"]>[0]): Promise<KernelDecision> {
+    try {
+      return await this.kernelPolicy.evaluate(req);
+    } catch {
+      this.auditHost("kernel_evaluation_failed");
+      return {
+        outcome: "deny",
+        code: "policy_unavailable",
+        reasons: ["kernel evaluation failed; denying by default"],
+      };
+    }
+  }
+
+  private assertKernelAllows(decision: KernelDecision, method: string): void {
+    if (decision.outcome === "allow") return;
+    if (decision.outcome === "needs_approval") {
+      this.auditHost("permission_denied", { method, code: "permission_denied", subcode: "approval_required" });
+      fail("permission_denied", "kernel requires human approval for this effect", {
+        subcode: "approval_required",
+        details: { kernel_code: decision.code },
+      });
+    }
+    this.auditHost("permission_denied", { method, code: "permission_denied", subcode: "kernel_denied" });
+    fail("permission_denied", decision.reasons.join(" ") || "kernel denied this effect", {
+      subcode: "kernel_denied",
+      details: { kernel_code: decision.code },
+    });
+  }
+
+  private availableMinor(): number {
+    return this.budget.total_minor - this.budget.reserved_minor - this.budget.spent_minor;
+  }
+
+  private settleReservationInternal(reservationId: string, amount: number): void {
+    const idx = this.budget.reservations.findIndex((r) => r.reservation_id === reservationId);
+    if (idx < 0) fail("not_found", "unknown reservation_id");
+    const rec = this.budget.reservations[idx] as BudgetReservation;
+    if (amount > rec.amount_minor) {
+      fail("budget_exceeded", "reservation amount is insufficient for this spend", { subcode: "budget_exceeded" });
+    }
+    rec.amount_minor -= amount;
+    this.budget.reserved_minor -= amount;
+    this.budget.spent_minor += amount;
+    if (rec.amount_minor <= 0) this.budget.reservations.splice(idx, 1);
+  }
+
+  private chargeCost(costMinor: number, params: Record<string, unknown>): void {
+    if (costMinor <= 0) return;
+    const resId = typeof params["reservation_id"] === "string" ? params["reservation_id"] : undefined;
+    if (resId !== undefined) {
+      this.settleReservationInternal(resId, costMinor);
+      return;
+    }
+    const candidate = [...this.budget.reservations].reverse().find((r) => r.amount_minor >= costMinor);
+    if (candidate !== undefined) {
+      this.settleReservationInternal(candidate.reservation_id, costMinor);
+      return;
+    }
+    if (costMinor > this.availableMinor()) {
+      fail("budget_exceeded", "spend exceeds available budget", { subcode: "budget_exceeded" });
+    }
+    this.budget.spent_minor += costMinor;
+  }
+
+  /** Pre-flight budget check against a known configured cost (before any effect). */
+  private assertAffordable(configuredCost: number, params: Record<string, unknown>): void {
+    if (configuredCost <= 0) return;
+    const resId = typeof params["reservation_id"] === "string" ? params["reservation_id"] : undefined;
+    if (resId !== undefined) {
+      const rec = this.budget.reservations.find((r) => r.reservation_id === resId);
+      if (rec === undefined) fail("not_found", "unknown reservation_id");
+      if (configuredCost > rec.amount_minor) {
+        fail("budget_exceeded", "reservation amount is insufficient for this spend", {
+          subcode: "budget_exceeded",
+        });
+      }
+      return;
+    }
+    const covering = this.budget.reservations.some((r) => r.amount_minor >= configuredCost);
+    if (!covering && configuredCost > this.availableMinor()) {
+      fail("budget_exceeded", "spend exceeds available budget", { subcode: "budget_exceeded" });
+    }
+  }
+
+  // ------------------------------------------------------------------ dispatch
+
+  private async dispatch(method: string, params: Record<string, unknown>, msg: ArpMessage, labels: string[]): Promise<Record<string, unknown>> {
+    const stepPath = typeof msg.meta.step_path === "string" ? msg.meta.step_path : "";
+    switch (method) {
+      case "history.read": {
+        const after = typeof params["after_event_seq"] === "number" ? params["after_event_seq"] : -1;
+        const limit = typeof params["limit"] === "number" ? Math.min(params["limit"] as number, 1000) : 100;
+        const filterPath = typeof params["step_path"] === "string" ? params["step_path"] : undefined;
+        // Filtering is applied before paging (store reads are unfiltered).
+        const wide = await this.depsHistory.read(this.runKey, after, Number.MAX_SAFE_INTEGER);
+        let events = wide.events;
+        if (filterPath !== undefined) events = events.filter((e) => e.step_path === filterPath);
+        const page = events.slice(0, limit);
+        const last = page[page.length - 1];
+        return {
+          events: deepClone(page),
+          ...(last !== undefined ? { next_after_event_seq: last.event_id } : {}),
+          has_more: events.length > page.length,
+          history_event_count: wide.historyEventCount,
+        };
+      }
+      case "history.append": {
+        const events = Array.isArray(params["events"]) ? params["events"] : [];
+        if (events.length === 0) fail("invalid_argument", "history.append requires at least one event");
+        // R-1 allowlist: agents may only append command.scheduled commits.
+        for (const ev of events) {
+          const kind = asRecord(ev)["kind"];
+          if (kind !== "command.scheduled") {
+            this.auditHost("history_forgery", { attempted_kind: typeof kind === "string" ? kind : "?" });
+            fail("permission_denied", "agents may only append command.scheduled history events", {
+              subcode: "history_forgery",
+            });
+          }
+        }
+        const drafts = events.map((ev) => {
+          const rec = asRecord(ev);
+          const evPath = typeof rec["step_path"] === "string" ? rec["step_path"] : stepPath;
+          const payload = rec["payload"] ?? null;
+          return {
+            kind: "command.scheduled",
+            step_path: evPath,
+            payload,
+            command_fingerprint: this.fingerprintFor("history.append", evPath, payload),
+            labels: [...labels],
+          };
+        });
+        const lastSeq = await this.ensureLastSeq();
+        let result: Awaited<ReturnType<HistoryStore["append"]>>;
+        try {
+          result = await this.depsHistory.append(this.runKey, drafts, {
+            expectedLastSeq: lastSeq,
+            chainId: this.chainId,
+            segmentSeq: this.segmentSeq,
+            nowIso: this.clock.nowIso(),
+          });
+        } catch (err) {
+          if (err instanceof Error && err.name === "HistoryConflictError") {
+            fail("conflict", "history append conflicted with a concurrent append", { subcode: "history_conflict" });
+          }
+          throw err;
+        }
+        this.lastSeqCache = result.lastSeq;
+        return { event_seqs: [...result.seqs] };
+      }
+      case "step.begin": {
+        const name = typeof params["name"] === "string" ? params["name"] : "";
+        if (name === "") fail("invalid_argument", "step.begin requires name");
+        const parent = typeof params["parent_step_path"] === "string" ? params["parent_step_path"] : stepPath;
+        const counterKey = `${parent} ${name}`;
+        const counter = this.stepCounters.get(counterKey) ?? 0;
+        this.stepCounters.set(counterKey, counter + 1);
+        const childPath = parent === "" ? `${name}#${counter}` : `${parent}/${name}#${counter}`;
+        const stepId = typeof params["step_id"] === "string" ? params["step_id"] : this.idGen();
+        this.steps.set(stepId, { step_id: stepId, step_path: childPath });
+        await this.appendHistory("step.begin.completed", childPath, { name }, labels, this.fingerprintFor(method, stepPath, params));
+        return { step_id: stepId, step_path: childPath };
+      }
+      case "step.update": {
+        const stepId = typeof params["step_id"] === "string" ? params["step_id"] : "";
+        if (!this.steps.has(stepId)) fail("not_found", "unknown step_id");
+        return {};
+      }
+      case "step.end": {
+        const stepId = typeof params["step_id"] === "string" ? params["step_id"] : "";
+        const outcome = typeof params["outcome"] === "string" ? params["outcome"] : "";
+        const rec = this.steps.get(stepId);
+        if (rec === undefined) fail("not_found", "unknown step_id");
+        if (rec.outcome !== undefined && rec.outcome !== outcome) {
+          fail("conflict", "step already ended with a different outcome", { subcode: "step_already_ended" });
+        }
+        rec.outcome = outcome;
+        await this.appendHistory("step.end.completed", rec.step_path, { outcome }, labels, this.fingerprintFor(method, stepPath, params));
+        return {};
+      }
+      case "tool.call":
+        return this.dispatchToolCall(params, msg, labels);
+      case "tool.cancel":
+        // In-flight cancellation tracking is not part of the M2 skeleton.
+        return { cancelled: false };
+      case "model.generate":
+        return this.dispatchModelGenerate(params, msg, labels);
+      case "approval.request": {
+        const prompt = typeof params["prompt"] === "string" ? params["prompt"] : "";
+        if (prompt === "") fail("invalid_argument", "approval.request requires prompt");
+        const approvalId = typeof params["approval_id"] === "string" ? params["approval_id"] : this.idGen();
+        const waitId = typeof params["wait_id"] === "string" ? params["wait_id"] : this.idGen();
+        const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
+        this.approvals.set(approvalId, {
+          status: "pending",
+          scopes: Array.isArray(params["scopes"]) ? (params["scopes"] as string[]) : [],
+          wait_id: waitId,
+        });
+        this.registerWait(waitId, "approval", stepPath, groupId, { approval_id: approvalId });
+        await this.appendHistory("approval.request.completed", stepPath, { approval_id: approvalId }, labels, this.fingerprintFor(method, stepPath, params));
+        return { approval_id: approvalId, status: "pending", wait_id: waitId };
+      }
+      case "input.request": {
+        const inputId = typeof params["input_id"] === "string" ? params["input_id"] : this.idGen();
+        const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
+        this.inputs.set(inputId, { status: "pending", wait_id: inputId });
+        this.registerWait(inputId, "input", stepPath, groupId, { input_id: inputId });
+        await this.appendHistory("input.request.completed", stepPath, { input_id: inputId }, labels, this.fingerprintFor(method, stepPath, params));
+        return { input_id: inputId, status: "pending" };
+      }
+      case "timer.start": {
+        const delay = params["delay_ms"];
+        if (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0) {
+          fail("invalid_argument", "timer.start requires integer delay_ms >= 0 (R-18: delay_ms is authoritative; wake_at is advisory only)");
+        }
+        const timerId = typeof params["timer_id"] === "string" ? params["timer_id"] : this.idGen();
+        const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
+        const scheduledForMs = this.clock.nowMs() + (delay as number);
+        const rec: TimerRec = {
+          timer_id: timerId,
+          scheduledForMs,
+          ...(groupId !== undefined ? { group_id: groupId } : {}),
+          wait_id: timerId,
+          status: "pending",
+          step_path: stepPath,
+          creationSeq: (this.timerCreationSeq += 1),
+        };
+        this.timers.set(timerId, rec);
+        this.registerWait(timerId, "timer", stepPath, groupId, { timer_id: timerId });
+        const scheduledFor = new Date(scheduledForMs).toISOString();
+        await this.appendHistory(
+          "timer.start.completed",
+          stepPath,
+          { timer_id: timerId, delay_ms: delay, scheduled_for: scheduledFor },
+          labels,
+          this.fingerprintFor(method, stepPath, params),
+        );
+        return { timer_id: timerId, wake_at: scheduledFor, scheduled_for: scheduledFor };
+      }
+      case "timer.cancel": {
+        const timerId = typeof params["timer_id"] === "string" ? params["timer_id"] : "";
+        const rec = this.timers.get(timerId);
+        if (rec === undefined || rec.status !== "pending") return { cancelled: false };
+        rec.status = "cancelled";
+        const w = this.waits.get(rec.wait_id);
+        if (w !== undefined) w.status = "cancelled";
+        await this.appendHistory("timer.cancel.completed", stepPath, { timer_id: timerId }, labels, this.fingerprintFor(method, stepPath, params));
+        return { cancelled: true };
+      }
+      case "signal.wait": {
+        const signalName = typeof params["signal_name"] === "string" ? params["signal_name"] : "";
+        if (signalName === "") fail("invalid_argument", "signal.wait requires signal_name");
+        const waitId = typeof params["wait_id"] === "string" ? params["wait_id"] : this.idGen();
+        const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
+        const idx = this.bufferedSignals.findIndex((s) => s.signal_name === signalName);
+        if (idx >= 0) {
+          const buffered = this.bufferedSignals[idx] as (typeof this.bufferedSignals)[number];
+          this.bufferedSignals.splice(idx, 1);
+          const rec = this.registerWait(waitId, "signal", stepPath, groupId, { signal_name: signalName });
+          rec.status = "resolved";
+          await this.appendHistory(
+            "signal.delivered.completed",
+            stepPath,
+            { signal_id: buffered.signal_id, signal_name: signalName, buffered_consumed: true },
+            labels,
+            this.fingerprintFor(method, stepPath, params),
+          );
+          return { wait_id: waitId, status: "resolved", signal_id: buffered.signal_id, payload: deepClone(buffered.payload) };
+        }
+        this.registerWait(waitId, "signal", stepPath, groupId, { signal_name: signalName });
+        await this.appendHistory("signal.wait.completed", stepPath, { wait_id: waitId, signal_name: signalName }, labels, this.fingerprintFor(method, stepPath, params));
+        return { wait_id: waitId, status: "pending" };
+      }
+      case "signal.send":
+        return this.routeSignalSend(params, labels);
+      case "run.spawn_child":
+        return this.dispatchSpawnChild(params, labels, stepPath);
+      case "run.await": {
+        const childId = typeof params["child_run_id"] === "string" ? params["child_run_id"] : "";
+        const rec = this.children.get(childId);
+        if (rec === undefined) fail("not_found", "unknown child run for this parent");
+        if (rec.status !== "running") {
+          const out: Record<string, unknown> = { child_run_id: childId, status: rec.status };
+          if (rec.output !== undefined) out["outcome"] = deepClone(rec.output);
+          return out;
+        }
+        const waitId = typeof params["wait_id"] === "string" ? params["wait_id"] : this.idGen();
+        const groupId = typeof params["group_id"] === "string" ? params["group_id"] : undefined;
+        this.registerWait(waitId, "run.await", stepPath, groupId, { child_run_id: childId });
+        await this.appendHistory("run.await.completed", stepPath, { child_run_id: childId, wait_id: waitId }, labels, this.fingerprintFor(method, stepPath, params));
+        return { child_run_id: childId, status: "pending", wait_id: waitId };
+      }
+      case "budget.query":
+        return { budget_snapshot: this.budgetSnapshot() };
+      case "budget.reserve": {
+        const amount = params["amount_minor"];
+        if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 1) {
+          fail("invalid_argument", "budget.reserve requires positive integer amount_minor");
+        }
+        if (typeof params["currency"] === "string" && params["currency"] !== this.currency) {
+          fail("invalid_argument", "budget currency mismatch", { subcode: "currency_mismatch" });
+        }
+        if ((amount as number) > this.availableMinor()) {
+          fail("budget_exceeded", "reservation exceeds available budget", { subcode: "budget_exceeded" });
+        }
+        const reservationId = this.idGen();
+        const purpose = typeof params["purpose"] === "string" ? params["purpose"] : undefined;
+        this.budget.reservations.push({
+          reservation_id: reservationId,
+          amount_minor: amount as number,
+          currency: this.currency,
+          ...(purpose !== undefined ? { purpose } : {}),
+        });
+        this.budget.reserved_minor += amount as number;
+        await this.appendHistory("budget.reserve.completed", stepPath, { reservation_id: reservationId, amount_minor: amount }, labels, this.fingerprintFor(method, stepPath, params));
+        return { reservation_id: reservationId, budget_snapshot: this.budgetSnapshot() };
+      }
+      case "budget.release": {
+        const resId = typeof params["reservation_id"] === "string" ? params["reservation_id"] : "";
+        const idx = this.budget.reservations.findIndex((r) => r.reservation_id === resId);
+        if (idx < 0) fail("not_found", "unknown reservation_id");
+        const rec = this.budget.reservations[idx] as BudgetReservation;
+        let amount = rec.amount_minor;
+        if (params["amount_minor"] !== undefined) {
+          const wanted = params["amount_minor"];
+          if (typeof wanted !== "number" || !Number.isInteger(wanted) || wanted < 1) {
+            fail("invalid_argument", "budget.release amount_minor must be a positive integer");
+          }
+          amount = Math.min(wanted as number, rec.amount_minor);
+        }
+        rec.amount_minor -= amount;
+        this.budget.reserved_minor -= amount;
+        if (rec.amount_minor <= 0) this.budget.reservations.splice(idx, 1);
+        await this.appendHistory("budget.release.completed", stepPath, { reservation_id: resId, amount_minor: amount }, labels, this.fingerprintFor(method, stepPath, params));
+        return { budget_snapshot: this.budgetSnapshot() };
+      }
+      case "budget.split": {
+        const amount = params["amount_minor"];
+        const recipient =
+          typeof params["recipient"] === "string"
+            ? params["recipient"]
+            : typeof params["child_run_id"] === "string"
+              ? params["child_run_id"]
+              : "";
+        if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 1 || recipient === "") {
+          fail("invalid_argument", "budget.split requires amount_minor and exactly one recipient/child_run_id");
+        }
+        if ((amount as number) > this.availableMinor()) {
+          fail("budget_exceeded", "split exceeds available budget", { subcode: "budget_exceeded" });
+        }
+        const transferId = this.idGen();
+        this.budget.reservations.push({
+          reservation_id: transferId,
+          amount_minor: amount as number,
+          currency: this.currency,
+          purpose: `split:${recipient}`,
+        });
+        this.budget.reserved_minor += amount as number;
+        this.splits.set(recipient, (this.splits.get(recipient) ?? 0) + (amount as number));
+        await this.appendHistory("budget.split.completed", stepPath, { transfer_id: transferId, amount_minor: amount }, labels, this.fingerprintFor(method, stepPath, params));
+        const out: Record<string, unknown> = { transfer_id: transferId, budget_snapshot: this.budgetSnapshot() };
+        if (typeof params["child_run_id"] === "string") {
+          out["child_budget_snapshot"] = { currency: this.currency, total_minor: amount, reserved_minor: 0, spent_minor: 0, reservations: [] };
+        }
+        return out;
+      }
+      case "wait.cancel": {
+        const waitId = typeof params["wait_id"] === "string" ? params["wait_id"] : "";
+        const rec = this.waits.get(waitId);
+        if (rec === undefined || rec.status !== "pending") return { cancelled: false };
+        this.cancelWaitInternal(rec, false);
+        await this.appendHistory("wait.cancel.completed", stepPath, { wait_id: waitId }, labels, this.fingerprintFor(method, stepPath, params));
+        return { cancelled: true };
+      }
+      case "child.cancel": {
+        const childId = typeof params["child_run_id"] === "string" ? params["child_run_id"] : "";
+        const rec = this.children.get(childId);
+        if (rec === undefined) fail("not_found", "child run not found for this parent");
+        if (rec.status !== "running") return { cancelled: false };
+        await this.completeChildInternal(childId, "cancelled", undefined, makeErrorBody("cancelled", "child cancelled by parent"));
+        await this.appendHistory("child.cancel.completed", stepPath, { child_run_id: childId }, labels, this.fingerprintFor(method, stepPath, params));
+        return { cancelled: true };
+      }
+      case "saga.register": {
+        const name = typeof params["name"] === "string" ? params["name"] : "";
+        const sp = typeof params["step_path"] === "string" ? params["step_path"] : stepPath;
+        if (name === "") fail("invalid_argument", "saga.register requires name and step_path");
+        const registrationId = this.idGen();
+        this.sagas.set(registrationId, { name, step_path: sp });
+        await this.appendHistory("saga.register.completed", stepPath, { registration_id: registrationId, name }, labels, this.fingerprintFor(method, stepPath, params));
+        return { registration_id: registrationId };
+      }
+      case "patch.marker": {
+        const patchId = typeof params["patch_id"] === "string" ? params["patch_id"] : "";
+        if (patchId === "") fail("invalid_argument", "patch.marker requires patch_id");
+        this.patchedMarkers.push(patchId);
+        await this.appendHistory("patch.marker.completed", stepPath, { patch_id: patchId }, labels, this.fingerprintFor(method, stepPath, params));
+        return { patch_id: patchId };
+      }
+      case "run.complete": {
+        assertTransition(this._runState, "completing");
+        this._runState = "completing";
+        await this.appendHistory(
+          "run.completed",
+          stepPath,
+          { output_summary: typeof params["output_summary"] === "string" ? params["output_summary"] : null },
+          labels,
+          this.fingerprintFor(method, stepPath, params),
+        );
+        assertTransition("completing", "completed");
+        this._runState = "completed";
+        this.terminated = true;
+        this.sagaIncomplete = false;
+        this.auditHost("run_complete");
+        return {};
+      }
+      case "run.fail": {
+        const code = typeof params["code"] === "string" ? params["code"] : "";
+        if (!RUN_FAIL_CODES.includes(code)) {
+          fail("invalid_argument", `run.fail code ${code} is outside the closed set; host records internal`);
+        }
+        const message = typeof params["message"] === "string" ? params["message"] : "";
+        if (message === "") fail("invalid_argument", "run.fail requires message");
+        assertTransition(this._runState, "failed");
+        await this.appendHistory("run.failed", stepPath, { code, message }, labels, this.fingerprintFor(method, stepPath, params));
+        this._runState = "failed";
+        this.terminated = true;
+        if (code === "cancelled") this.sagaIncomplete = false;
+        this.auditHost("run_fail", { code });
+        return {};
+      }
+      case "run.continue_as_new":
+        return this.dispatchContinueAsNew(params, labels, stepPath);
+      default:
+        fail("unsupported", `method not implemented in the M2 runtime-host skeleton: ${method}`, {
+          subcode: "not_in_m2_skeleton",
+        });
+    }
+  }
+
+  // ------------------------------------------------------------------ tools/models
+
+  private deriveRisk(scope: string, params: Record<string, unknown>): KernelRisk {
+    const claimed = params["risk"];
+    if (claimed === "low" || claimed === "medium" || claimed === "high") return claimed;
+    if (scope.endsWith(".send") || scope.endsWith(".run") || scope.endsWith(".act")) return "high";
+    if (scope.endsWith(".read")) return "low";
+    return "medium";
+  }
+
+  private async dispatchToolCall(params: Record<string, unknown>, msg: ArpMessage, labels: string[]): Promise<Record<string, unknown>> {
+    const toolId = typeof params["tool_id"] === "string" ? params["tool_id"] : "";
+    if (toolId === "") fail("invalid_argument", "tool.call requires tool_id");
+    if (params["stream"] === true) {
+      fail("unsupported", "streaming tool.call is not implemented in the M2 skeleton", { subcode: "not_in_m2_skeleton" });
+    }
+    const stepPath = typeof msg.meta.step_path === "string" ? msg.meta.step_path : "";
+    // Slot validation + server-side substitution before any effect.
+    const substitutedArgs = this.substituteSecretRefs(toolId, params["args"] ?? null);
+    const toolConfig = this.config.tools?.[toolId] ?? {};
+    this.assertAffordable(toolConfig.costMinor ?? 0, params);
+    const scope = typeof params["scope"] === "string" ? params["scope"] : `tools:${toolId}`;
+    const decision = await this.evaluateKernel({
+      tenant: { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId },
+      runId: this.runId,
+      attempt: this.attempt,
+      stepPath,
+      scope,
+      resourcePattern: typeof params["resource_pattern"] === "string" ? params["resource_pattern"] : toolId,
+      risk: this.deriveRisk(scope, params),
+      untrustedText: JSON.stringify(params["args"] ?? null).slice(0, 4000),
+      toolId,
+    });
+    this.assertKernelAllows(decision, "tool.call");
+    let gatewayResult: Awaited<ReturnType<ToolGateway["call"]>>;
+    try {
+      gatewayResult = await this.toolGateway.call({
+        tenant: { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId },
+        runId: this.runId,
+        attempt: this.attempt,
+        stepPath,
+        toolId,
+        args: substitutedArgs,
+        idempotencyKey: typeof msg.meta.idempotency_key === "string" ? msg.meta.idempotency_key : null,
+        ...(typeof params["reservation_id"] === "string" ? { reservationId: params["reservation_id"] } : {}),
+        scope,
+        resourcePattern: typeof params["resource_pattern"] === "string" ? params["resource_pattern"] : toolId,
+        risk: this.deriveRisk(scope, params),
+        labels: [...labels],
+      });
+    } catch (err) {
+      if (err instanceof ToolGatewayError) {
+        fail(err.code, err.message, {
+          retryable: err.retryable,
+          ...(err.subcode !== undefined ? { subcode: err.subcode } : {}),
+          ...(err.details !== undefined ? { details: err.details } : {}),
+        });
+      }
+      fail("unavailable", "tool gateway failed", { retryable: true, subcode: "tool_gateway_failed" });
+    }
+    const actualCost = gatewayResult.costMinor ?? toolConfig.costMinor ?? 0;
+    try {
+      this.chargeCost(actualCost, params);
+    } catch (err) {
+      // Effect already happened; record the failure honestly, never hide it.
+      await this.appendHistory("tool.call.failed", stepPath, { tool_id: toolId }, labels, this.fingerprintFor("tool.call", stepPath, params)).catch(() => undefined);
+      throw err;
+    }
+    this.auditHost("tool_call", { tool_id: toolId });
+    // R-1: completion + dedupe terminality land before the ack is returned.
+    await this.appendHistory("tool.call.completed", stepPath, { tool_id: toolId }, labels, this.fingerprintFor("tool.call", stepPath, params));
+    return {
+      result: this.redactSecretValues(deepClone(gatewayResult.result)),
+      labels: [...(gatewayResult.labels ?? labels)],
+    };
+  }
+
+  private async dispatchModelGenerate(params: Record<string, unknown>, msg: ArpMessage, labels: string[]): Promise<Record<string, unknown>> {
+    if (params["stream"] === true) {
+      fail("unsupported", "streaming model.generate is not implemented in the M2 skeleton", { subcode: "not_in_m2_skeleton" });
+    }
+    const hasPrompt = typeof params["prompt"] === "string" && params["prompt"] !== "";
+    const hasMessages = Array.isArray(params["messages"]) && (params["messages"] as unknown[]).length > 0;
+    if (!hasPrompt && !hasMessages) {
+      fail("invalid_argument", "model.generate requires messages or prompt");
+    }
+    const stepPath = typeof msg.meta.step_path === "string" ? msg.meta.step_path : "";
+    const modelAlias = typeof params["model"] === "string" ? params["model"] : "model";
+    const decision = await this.evaluateKernel({
+      tenant: { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId },
+      runId: this.runId,
+      attempt: this.attempt,
+      stepPath,
+      scope: "model.generate",
+      resourcePattern: modelAlias,
+      risk: this.deriveRisk("model.generate", params),
+      untrustedText: JSON.stringify(params["messages"] ?? params["prompt"] ?? null).slice(0, 4000),
+    });
+    this.assertKernelAllows(decision, "model.generate");
+    let generated: Awaited<ReturnType<ModelGateway["generate"]>>;
+    try {
+      generated = await this.modelGateway.generate({
+        tenant: { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId },
+        runId: this.runId,
+        attempt: this.attempt,
+        stepPath,
+        ...(typeof params["model"] === "string" ? { model: params["model"] } : {}),
+        ...(params["messages"] !== undefined ? { messages: deepClone(params["messages"]) } : {}),
+        ...(typeof params["prompt"] === "string" ? { prompt: params["prompt"] } : {}),
+        ...(typeof params["max_output_tokens"] === "number" ? { maxOutputTokens: params["max_output_tokens"] } : {}),
+        idempotencyKey: typeof msg.meta.idempotency_key === "string" ? msg.meta.idempotency_key : null,
+        ...(typeof params["reservation_id"] === "string" ? { reservationId: params["reservation_id"] } : {}),
+        labels: [...labels],
+      });
+    } catch (err) {
+      if (err instanceof ModelGatewayError) {
+        fail(err.code, err.message, {
+          retryable: err.retryable,
+          ...(err.subcode !== undefined ? { subcode: err.subcode } : {}),
+        });
+      }
+      fail("model_failed", "model gateway failed", { retryable: true, subcode: "model_gateway_failed" });
+    }
+    const cost = generated.costMinor ?? 0;
+    try {
+      this.chargeCost(cost, params);
+    } catch (err) {
+      await this.appendHistory("model.generate.failed", stepPath, {}, labels, this.fingerprintFor("model.generate", stepPath, params)).catch(() => undefined);
+      throw err;
+    }
+    this.auditHost("model_call", { method: "model.generate" });
+    await this.appendHistory("model.generate.completed", stepPath, {}, labels, this.fingerprintFor("model.generate", stepPath, params));
+    const result: Record<string, unknown> = {
+      content: this.redactSecretValues(generated.content),
+      finish_reason: "stop",
+    };
+    if (generated.usage !== undefined) result["usage"] = deepClone(generated.usage);
+    if (generated.modelRef !== undefined) result["model_ref"] = generated.modelRef;
+    if (generated.providerKind !== undefined) result["provider_kind"] = generated.providerKind;
+    return result;
+  }
+
+  // ------------------------------------------------------------------ waits/races/timers
+
+  private registerWait(
+    waitId: string,
+    kind: string,
+    stepPath: string,
+    groupId: string | undefined,
+    extra: { approval_id?: string; input_id?: string; signal_name?: string; child_run_id?: string; timer_id?: string },
+  ): WaitRec {
+    const rec: WaitRec = {
+      wait_id: waitId,
+      kind,
+      status: "pending",
+      step_path: stepPath,
+      ...(groupId !== undefined ? { group_id: groupId } : {}),
+      ...extra,
+    };
+    this.waits.set(waitId, rec);
+    return rec;
+  }
+
+  private cancelWaitInternal(rec: WaitRec, notifyAgent: boolean): ArpMessage[] {
+    if (rec.status !== "pending") return [];
+    rec.status = "cancelled";
+    if (rec.kind === "timer" && rec.timer_id !== undefined) {
+      const t = this.timers.get(rec.timer_id);
+      if (t !== undefined && t.status === "pending") t.status = "cancelled";
+    }
+    if (rec.kind === "approval" && rec.approval_id !== undefined) {
+      const a = this.approvals.get(rec.approval_id);
+      if (a !== undefined && a.status === "pending") a.status = "cancelled";
+    }
+    if (rec.kind === "input" && rec.input_id !== undefined) {
+      const i = this.inputs.get(rec.input_id);
+      if (i !== undefined && i.status === "pending") i.status = "cancelled";
+    }
+    if (!notifyAgent) return [];
+    const params: Record<string, unknown> = { wait_id: rec.wait_id };
+    if (rec.group_id !== undefined) params["group_id"] = rec.group_id;
+    return [this.buildNotification("wait.cancelled", params, { step_path: rec.step_path })];
+  }
+
+  private async resolveWaitWithRaceLosers(winner: WaitRec): Promise<ArpMessage[]> {
+    const out: ArpMessage[] = [];
+    if (winner.group_id !== undefined) {
+      for (const other of this.waits.values()) {
+        if (other !== winner && other.group_id === winner.group_id && other.status === "pending") {
+          out.push(...this.cancelWaitInternal(other, true));
+          await this.appendHistory(
+            "wait.cancel.completed",
+            other.step_path,
+            { wait_id: other.wait_id, group_id: winner.group_id, race_loser: true },
+            [],
+            this.fingerprintFor("wait.cancel", other.step_path, { wait_id: other.wait_id }),
+          );
+        }
+      }
+    }
+    return out;
+  }
+
+  async resolveApproval(approvalId: string | null, decision: "approved" | "denied" | "expired", reason?: string): Promise<ArpMessage[]> {
+    const id = approvalId ?? [...this.approvals.entries()].find(([, v]) => v.status === "pending")?.[0];
+    if (id === undefined) fail("not_found", "no pending approval");
+    const rec = this.approvals.get(id) as { status: string; wait_id: string };
+    if (rec.status !== "pending") {
+      fail("conflict", "approval already resolved", { subcode: "approval_mismatch" });
+    }
+    rec.status = decision;
+    (rec as { decision?: string }).decision = decision;
+    const wait = this.waits.get(rec.wait_id);
+    await this.appendHistory("approval.resolved.completed", wait?.step_path ?? "", { approval_id: id, decision }, []);
+    const params: Record<string, unknown> = { approval_id: id, decision };
+    if (reason !== undefined) params["reason"] = reason;
+    const out: ArpMessage[] = [this.buildNotification("approval.resolved", params, { step_path: wait?.step_path ?? "" })];
+    if (wait !== undefined && wait.status === "pending") {
+      wait.status = "resolved";
+      out.push(...(await this.resolveWaitWithRaceLosers(wait)));
+    }
+    return out;
+  }
+
+  async provideInput(inputId: string | null, value: unknown, inputLabels: string[] = []): Promise<ArpMessage[]> {
+    const id = inputId ?? [...this.inputs.entries()].find(([, v]) => v.status === "pending")?.[0];
+    if (id === undefined) fail("not_found", "no pending input request");
+    const rec = this.inputs.get(id) as { status: string; wait_id: string };
+    if (rec.status !== "pending") fail("conflict", "input already provided");
+    rec.status = "provided";
+    const wait = this.waits.get(rec.wait_id);
+    await this.appendHistory("input.provided.completed", wait?.step_path ?? "", { input_id: id }, []);
+    const out: ArpMessage[] = [
+      this.buildNotification(
+        "input.provided",
+        { input_id: id, value: deepClone(value), labels: [...inputLabels] },
+        { step_path: wait?.step_path ?? "" },
+      ),
+    ];
+    if (wait !== undefined && wait.status === "pending") {
+      wait.status = "resolved";
+      out.push(...(await this.resolveWaitWithRaceLosers(wait)));
+    }
+    return out;
+  }
+
+  async deliverSignal(args: { signal_name: string; payload: unknown; sender_run_id?: string; signal_id?: string; labels?: string[] }): Promise<ArpMessage[]> {
+    const signalId = args.signal_id ?? this.idGen();
+    const sigLabels = args.labels ?? [];
+    const wait = [...this.waits.values()].find((w) => w.kind === "signal" && w.status === "pending" && w.signal_name === args.signal_name);
+    if (wait === undefined) {
+      this.bufferedSignals.push({ signal_id: signalId, signal_name: args.signal_name, payload: deepClone(args.payload), labels: [...sigLabels] });
+      await this.appendHistory("signal.delivered.completed", "", { signal_id: signalId, signal_name: args.signal_name, buffered: true }, []);
+      return [];
+    }
+    wait.status = "resolved";
+    await this.appendHistory("signal.delivered.completed", wait.step_path, { signal_id: signalId, signal_name: args.signal_name }, []);
+    const params: Record<string, unknown> = { signal_id: signalId, signal_name: args.signal_name, payload: deepClone(args.payload), labels: [...sigLabels] };
+    if (args.sender_run_id !== undefined) params["sender_run_id"] = args.sender_run_id;
+    const out: ArpMessage[] = [this.buildNotification("signal.deliver", params, { step_path: wait.step_path, labels: sigLabels })];
+    out.push(...(await this.resolveWaitWithRaceLosers(wait)));
+    return out;
+  }
+
+  private async routeSignalSend(params: Record<string, unknown>, labels: string[]): Promise<Record<string, unknown>> {
+    const signalName = typeof params["signal_name"] === "string" ? params["signal_name"] : "";
+    if (signalName === "") fail("invalid_argument", "signal.send requires signal_name and target");
+    const target = asRecord(params["target"]);
+    const payload = params["payload"] ?? null;
+    const kind = typeof target["kind"] === "string" ? target["kind"] : "";
+    if (kind === "child") {
+      const childId = typeof target["run_id"] === "string" ? target["run_id"] : "";
+      const rec = this.children.get(childId);
+      if (rec === undefined) fail("not_found", "signal target child not found");
+      rec.inbox.push(deepClone(payload));
+      return { delivered: 1, queued: 0 };
+    }
+    if (kind === "parent") {
+      fail("not_found", "signal target parent not found in single-run skeleton");
+    }
+    const before = this.bufferedSignals.length;
+    const msgs = await this.deliverSignal({ signal_name: signalName, payload, labels });
+    const delivered = msgs.length > 0 ? 1 : 0;
+    const queued = this.bufferedSignals.length > before ? 1 : 0;
+    this.outboundQueue.push(...msgs);
+    return { delivered, queued };
+  }
+
+  /** Fire due timers against the injected clock (real scheduler is M3). */
+  async tick(): Promise<ArpMessage[]> {
+    const now = this.clock.nowMs();
+    const due = [...this.timers.values()]
+      .filter((t) => t.status === "pending" && t.scheduledForMs <= now)
+      .sort((a, b) => a.scheduledForMs - b.scheduledForMs || a.creationSeq - b.creationSeq);
+    const out: ArpMessage[] = [];
+    for (const t of due) {
+      t.status = "fired";
+      const wait = this.waits.get(t.wait_id);
+      if (wait !== undefined && wait.status === "pending") wait.status = "resolved";
+      await this.appendHistory("timer.fired.completed", t.step_path, { timer_id: t.timer_id }, []);
+      out.push(
+        this.buildNotification(
+          "timer.fired",
+          { timer_id: t.timer_id, fired_at: this.clock.nowIso(), wake_at: new Date(t.scheduledForMs).toISOString() },
+          { step_path: t.step_path },
+        ),
+      );
+      if (wait !== undefined) out.push(...(await this.resolveWaitWithRaceLosers(wait)));
+    }
+    return out;
+  }
+
+  async advanceTime(ms: number): Promise<ArpMessage[]> {
+    this.clock.advance(ms);
+    return this.tick();
+  }
+
+  // ------------------------------------------------------------------ children/budget escrow
+
+  private escrowForChild(childRunId: string, capMinor: number): string {
+    if (capMinor < 0 || !Number.isInteger(capMinor)) fail("invalid_argument", "budget_cap_minor must be a non-negative integer");
+    if (capMinor > this.availableMinor()) {
+      fail("budget_exceeded", "child budget cap exceeds available parent budget", { subcode: "budget_exceeded" });
+    }
+    const reservationId = this.idGen();
+    if (capMinor > 0) {
+      this.budget.reservations.push({
+        reservation_id: reservationId,
+        amount_minor: capMinor,
+        currency: this.currency,
+        purpose: `child_escrow:${childRunId}`,
+      });
+      this.budget.reserved_minor += capMinor;
+    }
+    return reservationId;
+  }
+
+  private settleChildDischarge(rec: ChildRecord): void {
+    if (rec.escrow_reservation_id === null) return;
+    const idx = this.budget.reservations.findIndex((r) => r.reservation_id === rec.escrow_reservation_id);
+    if (idx >= 0) {
+      const escrow = this.budget.reservations[idx] as BudgetReservation;
+      this.budget.reserved_minor -= escrow.amount_minor;
+      this.budget.spent_minor += rec.budget_snapshot.spent_minor;
+      this.budget.reservations.splice(idx, 1);
+    }
+    rec.escrow_reservation_id = null;
+  }
+
+  private async dispatchSpawnChild(params: Record<string, unknown>, labels: string[], stepPath: string): Promise<Record<string, unknown>> {
+    const cap = typeof params["budget_cap_minor"] === "number" ? params["budget_cap_minor"] : 0;
+    const childRunId = this.idGen();
+    const reservationId = this.escrowForChild(childRunId, cap);
+    const rec: ChildRecord = {
+      child_run_id: childRunId,
+      parent_run_id: this.runId,
+      root_run_id: this.config.rootRunId ?? this.runId,
+      status: "running",
+      input: deepClone(params["input"] ?? null),
+      budget_snapshot: { currency: this.currency, total_minor: cap, reserved_minor: 0, spent_minor: 0, reservations: [] },
+      escrow_reservation_id: cap > 0 ? reservationId : null,
+      inbox: [],
+    };
+    this.children.set(childRunId, rec);
+    await this.appendHistory("run.spawn_child.completed", stepPath, { child_run_id: childRunId, budget_cap_minor: cap }, labels, this.fingerprintFor("run.spawn_child", stepPath, params));
+    this.auditHost("run_spawn_child", { child_run_id: childRunId });
+    return { child_run_id: childRunId };
+  }
+
+  private async completeChildInternal(childRunId: string, outcome: string, output: unknown, error?: ArpErrorBody): Promise<ArpMessage[]> {
+    const rec = this.children.get(childRunId);
+    if (rec === undefined) fail("not_found", "child run not found");
+    if (rec.status !== "running") return [];
+    rec.status = outcome as ChildRecord["status"];
+    if (output !== undefined) rec.output = deepClone(output);
+    if (error !== undefined) rec.error = deepClone(error);
+    this.settleChildDischarge(rec);
+    await this.appendHistory("child.completed.completed", "", { child_run_id: childRunId, outcome }, []);
+    const params: Record<string, unknown> = { child_run_id: childRunId, outcome };
+    if (output !== undefined) params["output"] = deepClone(output);
+    if (error !== undefined) params["error"] = deepClone(error);
+    const out: ArpMessage[] = [this.buildNotification("child.completed", params)];
+    for (const w of [...this.waits.values()]) {
+      if (w.kind === "run.await" && w.child_run_id === childRunId && w.status === "pending") {
+        w.status = "resolved";
+        out.push(...(await this.resolveWaitWithRaceLosers(w)));
+      }
+    }
+    return out;
+  }
+
+  async completeChild(childRunId: string | null, outcome: "completed" | "failed" | "cancelled", output?: unknown, error?: ArpErrorBody): Promise<ArpMessage[]> {
+    const id = childRunId ?? [...this.children.keys()].find((k) => this.children.get(k)?.status === "running");
+    if (id === undefined) fail("not_found", "no running child run");
+    return this.completeChildInternal(id, outcome, output, error);
+  }
+
+  private async dispatchContinueAsNew(params: Record<string, unknown>, labels: string[], stepPath: string): Promise<Record<string, unknown>> {
+    if (!("state" in params)) fail("invalid_argument", "run.continue_as_new requires state");
+    const carry = asRecord(params["carry"]);
+    if (typeof carry["memory"] !== "boolean" || typeof carry["budget"] !== "boolean") {
+      fail("invalid_argument", "run.continue_as_new requires carry {memory:boolean, budget:boolean}");
+    }
+    await this.appendHistory("run.continued_as_new", stepPath, { segment_seq: this.segmentSeq }, labels, this.fingerprintFor("run.continue_as_new", stepPath, params));
+    const oldRunId = this.runId;
+    const newRunId = this.idGen();
+    const nextSegmentSeq = this.segmentSeq + 1;
+    await this.depsHistory.createSegment(
+      { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId, runId: newRunId },
+      { chainId: this.chainId, segmentSeq: nextSegmentSeq, predecessorRunId: oldRunId, createdAt: this.clock.nowIso() },
+    );
+    this.dedupe.aliasRun(oldRunId, newRunId);
+    this.predecessorRunId = oldRunId;
+    this.segmentSeq = nextSegmentSeq;
+    this.successorRunId = newRunId;
+    this.runId = newRunId;
+    this.attempt = 1;
+    this.lastSeqCache = null;
+    assertTransition("running", "continued_as_new");
+    this._runState = "continued_as_new";
+    this.terminated = true;
+    if (carry["budget"] === false) {
+      this.budget = { currency: this.currency, total_minor: this.initialBudgetTotal, reserved_minor: 0, spent_minor: 0, reservations: [] };
+    }
+    // Memory carry is a no-op in M2: memory.* is not implemented (unsupported).
+    this.sessionState = "awaiting_successor";
+    this.auditHost("run_continue_as_new", { new_run_id: newRunId });
+    return { new_run_id: newRunId };
+  }
+}
+
+
+
+
+

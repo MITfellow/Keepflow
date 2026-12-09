@@ -42,7 +42,7 @@ yet; claiming otherwise would violate the evidence rule.
 | Req | Implementation | Test | Evidence | Status |
 |---|---|---|---|---|
 | S-001…S-008 (A. ARP core) | `packages/arp-spec/schemas/*`, `src/simulator/*` | `packages/arp-spec/test/*` (94 tests) | `docs/evidence/sdk-m1.md` | implemented (M1; `verified` at M2 conformance vs real SDK/host) |
-| S-009…S-015 (B. Streaming) | — (M1/M2) | — | — | planned |
+| S-009…S-015 (B. Streaming) | \packages/sdk-ts/src/{transport,client}.ts\, \packages/sdk-py\ framing/credits, runtime-host stream accounting | framing/credit tests TS+Py | \docs/evidence/sdk-m2.md\ | implemented (producer streaming minimal; full M3) |
 | S-016…S-023 (C. Durable execution) | — (M3) | — | — | planned |
 | S-024…S-030 (D. Steps/sagas) | — (M3) | — | — | planned |
 | S-031…S-038 (E. Time/waits/HITL) | — (M3/M4) | — | — | planned |
@@ -55,7 +55,7 @@ yet; claiming otherwise would violate the evidence rule.
 | S-082…S-088 (L. Agent UI) | — (M4) | — | — | planned |
 | S-089…S-096 (M. Security) | — (M5) | — | — | planned |
 | S-097…S-103 (N. Tool server) | — (M5) | — | — | planned |
-| S-104…S-111 (O. SDK surface) | — (M2) | — | — | planned |
+| S-104…S-111 (O. SDK surface) | \packages/sdk-ts\, \packages/sdk-py\, \packages/sdk-go\ | sdk-ts 23, py 41, go vet/test | \docs/evidence/sdk-m2.md\ | implemented |
 | S-112…S-118 (P. Testing/eval) | — (M2/M3) | — | — | planned |
 | S-119…S-125 (Q. Emulator/CLI) | — (M6/M7) | — | — | planned |
 | S-126…S-131 (R. Studio IR) | — (M6) | — | — | planned |

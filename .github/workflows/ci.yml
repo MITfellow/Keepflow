@@ -63,6 +63,34 @@ jobs:
           pnpm --filter @agentstore/codegen check:ts
           pnpm --filter @agentstore/codegen check:py
           pnpm --filter @agentstore/codegen check:go
+      - name: Runtime host typecheck + tests
+        run: |
+          pnpm --filter @agentstore/runtime-host typecheck
+          pnpm --filter @agentstore/runtime-host test
+      - name: TS agent SDK typecheck + tests
+        run: |
+          pnpm --filter @agentstore/agent typecheck
+          pnpm --filter @agentstore/agent test
+      - name: Generated Go vet + build (toolchain pinned by go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/arp-spec/src/generated-go/go.mod
+      - name: Generated Go vet + build
+        working-directory: packages/arp-spec/src/generated-go
+        run: |
+          go vet ./...
+          go build ./...
+      - name: Go proof client vet + test
+        working-directory: packages/sdk-go
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Python SDK unit tests (stdlib, 3.11 pin)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Python SDK unit tests
+        run: python -m unittest discover -s packages/sdk-py/tests
   apps:
     runs-on: ubuntu-latest
     steps:

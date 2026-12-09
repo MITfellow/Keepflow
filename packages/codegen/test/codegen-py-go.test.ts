@@ -59,7 +59,10 @@ function readText(dir: string, name: string): string {
 }
 
 function sortedDirNames(dir: string): string[] {
-  return readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // Ignore __pycache__ (created whenever Python imports generated modules).
+  return readdirSync(dir)
+    .filter((name) => name !== "__pycache__")
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function countChar(text: string, ch: string): number {

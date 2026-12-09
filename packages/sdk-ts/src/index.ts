@@ -1,0 +1,10 @@
+/**
+ * @agentstore/agent — TypeScript agent SDK (M2).
+ * Layer 0 transport/client + Layer 1 minimal agent surface (05 App.C).
+ */
+export * from "./errors.js";
+export * from "./transport.js";
+export * from "./client.js";
+export * from "./zod-schema.js";
+export * from "./context.js";
+export * from "./agent.js";

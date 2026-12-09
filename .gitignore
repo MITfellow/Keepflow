@@ -29,3 +29,5 @@ apps/docs/out/
 .stryker-tmp/
 
 storybook-static/
+
+__pycache__/
