@@ -58,6 +58,8 @@ export async function createSession(
   reply.setCookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
+    // Secure in production (https); local http dev stays usable.
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: SESSION_TTL_MS / 1000,
   });

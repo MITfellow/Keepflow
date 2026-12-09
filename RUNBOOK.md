@@ -1,6 +1,6 @@
 # RUNBOOK — operating AgentStore
 
-Status: **pre-M0** — commands marked "planned" do not exist yet; they land with M0 and this file is updated then (nothing here is claimed working unless it says Verified).
+Status: **M13 hardening complete (2026-12-09).** Commands below are Verified against the current tree unless marked otherwise. Full verification: `pnpm verify` (web lint/typecheck/tests/build + API typecheck/lint/tests + marketing/docs lint/typecheck).
 
 ## 0. Machine facts (Verified 2026-12-08)
 
@@ -62,11 +62,32 @@ All actions write audit events as actor `admin-cli`. No network listener by defa
 | Playwright screenshot looks wrong | stale-frame quirk (see §0) | verify file hash/dimensions; re-read or re-capture in a separate call |
 | Disk below ~5 GB before a milestone | deps/browsers/evidence growth | remove `node_modules` caches of inactive repos, Playwright browser cache, report actual numbers before proceeding |
 
-## 5. Backup and restore (drill scheduled M13)
+## 5. Backup and restore (Verified M13 drill)
 
-- Database backup/restore procedure: to be written at M0 with the actual tooling (`pg_dump`/`pg_restore` against WSL Postgres) and rehearsed at M13 — **not yet written, not yet tested** (honest placeholder; do not trust as working).
+Database: PostgreSQL 18 in WSL2 Ubuntu (`agentstore` DB).
 
-## 6. Emergency stops (planned)
+```bash
+# Drill (dump → restore to scratch DB → compare counts → drop scratch):
+wsl -d Ubuntu -u root -- bash /mnt/c/Users/DELL/Desktop/AgentStore/scripts/backup-restore-drill.sh
+# → prints one JSON line; countsMatch:true required
+# Evidence: docs/evidence/m13-backup-drill.json
+```
 
-- Kill switch (product feature, R-081): workspace setting stops all runs ≤5s — lands M5.
-- Process stops: api/web/worker are foreground `pnpm dev` processes; Ctrl+C each. Sandbox processes are owned by `sandbox-agent` (M7) with a documented `sandbox-agent stop-all`.
+Manual backup / restore:
+
+```bash
+# Backup (custom format):
+pg_dump -h 127.0.0.1 -U agentstore -d agentstore -Fc -f /tmp/agentstore-backup.dump
+
+# Restore into an EXISTING empty database (destructive — confirm target first):
+pg_restore -h 127.0.0.1 -U agentstore -d <target-db> --clean --if-exists /tmp/agentstore-backup.dump
+```
+
+Migrations are reversible via Drizzle (`pnpm --filter @agentstore/api db:migrate` applies forward; down files are generated alongside but applying backwards is manual — rehearse on a copy first).
+
+## 6. Emergency stops (Verified)
+
+- **Workspace kill switch (product):** `PATCH /v1/workspaces/{id}/kill-switch` `{enabled:true}` (owner/admin) — every subsequent policy evaluation denies immediately (kernel checks it first). Measured effect: next evaluation, well under the 5s bound (timing-tested in kernel suite).
+- **Process stops:** API/web dev servers are `pnpm dev` processes — stop the listening PID (`Get-NetTCPConnection -LocalPort 8080|3100`). WSL Postgres: `wsl -d Ubuntu -u root -- service postgresql stop` (keeps data; restart with `start`).
+- **Revoking access:** `DELETE /v1/workspaces/{id}/grants/{grantId}` per grant, or remove an installation (revokes all its grants) `DELETE /v1/workspaces/{id}/installations/{installationId}`.
+- **Compromised credentials:** rotating `VAULT_MASTER_KEY` requires re-wrapping envelopes (`rotateEnvelope` in gateway/vault.ts) per connection; rotating `PAYMENT_WEBHOOK_SECRET` invalidates old signatures.

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { SearchParamsSchema, SearchResultSchema } from "@agentstore/contracts";
 import { getDb } from "../db/client.js";
-import { autocomplete, searchAgents, searchAll, searchFacets } from "../search/service.js";
+import { autocomplete, searchAll, searchFacets } from "../search/service.js";
 import { errorResponses, jsonSchema } from "../openapi.js";
 
 /**
@@ -95,16 +95,4 @@ export function registerSearchRoutes(app: FastifyInstance, databaseUrl: string |
     },
   );
 
-  // Internal helper for tests/clients: ranked agents only (no sections).
-  app.get(
-    "/v1/search/agents",
-    { schema: { hide: true } },
-    async (req, reply) => {
-      const db = getDb(databaseUrl);
-      if (!db) return err(reply, 503, "not_configured", "Database is not configured.");
-      const query = SearchParamsSchema.safeParse(req.query);
-      if (!query.success) return err(reply, 400, "validation_error", "Check the search parameters.");
-      return reply.send(await searchAgents(db, query.data));
-    },
-  );
 }

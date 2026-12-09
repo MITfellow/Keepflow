@@ -1,0 +1,15 @@
+{
+  "note": "Local loopback load probe against the dev API with the seeded 10-agent catalog (scripts/load-test.mjs). Production capacity requires staging measurement; a 4h soak uses the same script with a long duration.",
+  "base": "http://127.0.0.1:8080",
+  "seconds": 20,
+  "concurrency": 10,
+  "requests": 13647,
+  "errors": 0,
+  "errorRate": 0,
+  "meanMs": 14.6,
+  "p50Ms": 12.5,
+  "p95Ms": 33.0,
+  "p99Ms": 52.4,
+  "rps": 682.35,
+  "at": "2026-12-09"
+}

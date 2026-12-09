@@ -245,7 +245,7 @@ export const api = {
   install: (body: { agentSlug: string; approvalMode?: string; spendCapMinor?: number }) =>
     request(`/v1/installations`, z.object({ id: z.string(), agentSlug: z.string(), agentName: z.string(), version: z.string(), state: z.enum(["active", "paused"]) }), { method: "POST", body: JSON.stringify(body) }),
   patchInstallation: (id: string, body: Record<string, unknown>) =>
-    request(`/v1/installations/${id}`, z.record(z.unknown()), { method: "PATCH", body: JSON.stringify(body) }),
+    request(`/v1/installations/${id}`, z.record(z.string(), z.unknown()), { method: "PATCH", body: JSON.stringify(body) }),
   removeInstallation: async (id: string) => {
     await fetch(urlFor(`/v1/installations/${id}`), { method: "DELETE", credentials: "same-origin" });
   },
@@ -260,7 +260,7 @@ export const api = {
   approvals: () =>
     request(`/v1/approvals`, z.array(z.object({
       id: z.string(), runId: z.string(), agentSlug: z.string(), title: z.string(),
-      preview: z.string(), details: z.record(z.string()), risk: z.enum(["low", "medium", "high"]),
+      preview: z.string(), details: z.record(z.string(), z.string()), risk: z.enum(["low", "medium", "high"]),
       expiresAt: z.string(), state: z.enum(["pending", "approved", "edited", "denied", "expired"]),
     }))),
   decideApproval: (id: string, decision: "approved" | "edited" | "denied") =>
@@ -269,7 +269,7 @@ export const api = {
   startRun: (body: { agentSlug: string; task: string }) =>
     request(`/v1/runs`, z.object({ runId: z.string(), scenario: z.string() }), { method: "POST", body: JSON.stringify(body) }),
   runScript: (runId: string) =>
-    request(`/v1/runs/${runId}/script`, z.object({ events: z.array(z.object({ delayMs: z.number(), event: z.record(z.unknown()) })) })),
+    request(`/v1/runs/${runId}/script`, z.object({ events: z.array(z.object({ delayMs: z.number(), event: z.record(z.string(), z.unknown()) })) })),
   startTrial: (slug: string, task: string) =>
     request(`/v1/agents/${slug}/trials`, z.object({ runId: z.string(), trialsLeft: z.number() }), { method: "POST", body: JSON.stringify({ task }) }),
   ledger: () => request(`/v1/billing/ledger`, LedgerPage),
@@ -289,12 +289,12 @@ export const api = {
   report: (slug: string, body: { reason: string; details: string; versionId?: string }) =>
     request(`/v1/agents/${slug}/reports`, z.object({ reportId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify(body) }),
   sampleRun: (slug: string) =>
-    request(`/v1/agents/${slug}/sample-run`, z.object({ events: z.array(z.object({ delayMs: z.number(), event: z.record(z.unknown()) })) })),
+    request(`/v1/agents/${slug}/sample-run`, z.object({ events: z.array(z.object({ delayMs: z.number(), event: z.record(z.string(), z.unknown()) })) })),
   subscriptions: () => request(`/v1/billing/subscriptions`, z.array(SubscriptionSchema)),
   subscribe: (planId: string) =>
     request(`/v1/billing/subscriptions`, SubscriptionSchema, { method: "POST", body: JSON.stringify({ planId }) }),
   cancelSubscription: (id: string) =>
-    request(`/v1/billing/subscriptions/${id}`, z.record(z.unknown()), { method: "DELETE" }),
+    request(`/v1/billing/subscriptions/${id}`, z.record(z.string(), z.unknown()), { method: "DELETE" }),
   login: (body: { email: string; password: string }) =>
     request(`/v1/auth/login`, z.object({ userId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify(body) }),
   signup: (body: { email: string; password: string; name?: string }) =>

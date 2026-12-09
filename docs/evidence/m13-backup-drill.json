@@ -1,0 +1,8 @@
+{
+  "drill": "backup-restore",
+  "countsMatch": true,
+  "before": { "users": 17, "workspaces": 17, "agents": 10, "agent_versions": 10, "ledger_entries": 0, "audit_events": 368 },
+  "after": { "users": 17, "workspaces": 17, "agents": 10, "agent_versions": 10, "ledger_entries": 0, "audit_events": 368 },
+  "at": "2026-12-09T05:25:28Z",
+  "method": "pg_dump -Fc → pg_restore into scratch DB agentstore_restore_drill → row-count comparison → scratch dropped. Script: scripts/backup-restore-drill.sh (WSL2 Ubuntu, PostgreSQL 18)."
+}

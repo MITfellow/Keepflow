@@ -21,7 +21,7 @@ import { errorResponses, jsonSchema } from "../openapi.js";
 
 const ExecuteSchema = z.object({
   action: z.string().min(1).max(120),
-  params: z.record(z.unknown()).optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
   scope: z.string().max(120).optional(),
   resourcePattern: z.string().max(200).optional(),
   risk: z.enum(["low", "medium", "high"]).optional(),

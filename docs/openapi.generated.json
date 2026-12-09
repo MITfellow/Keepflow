@@ -19,7 +19,8 @@
                 "type": "object",
                 "properties": {
                   "email": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "password": {
                     "type": "string",
@@ -261,7 +262,8 @@
                 "type": "object",
                 "properties": {
                   "email": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "password": {
                     "type": "string",
@@ -2278,20 +2280,22 @@
                 "type": "object",
                 "properties": {
                   "userId": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "role": {
+                    "default": "member",
                     "type": "string",
                     "enum": [
                       "owner",
                       "admin",
                       "member"
-                    ],
-                    "default": "member"
+                    ]
                   }
                 },
                 "required": [
-                  "userId"
+                  "userId",
+                  "role"
                 ],
                 "additionalProperties": false
               }
@@ -2524,19 +2528,21 @@
                 "type": "object",
                 "properties": {
                   "email": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "role": {
+                    "default": "member",
                     "type": "string",
                     "enum": [
                       "admin",
                       "member"
-                    ],
-                    "default": "member"
+                    ]
                   }
                 },
                 "required": [
-                  "email"
+                  "email",
+                  "role"
                 ],
                 "additionalProperties": false
               }
@@ -3316,7 +3322,8 @@
           {
             "schema": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "in": "query",
             "name": "maxCostMinor",
@@ -3325,7 +3332,8 @@
           {
             "schema": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "in": "query",
             "name": "maxTaskSeconds",
@@ -3405,13 +3413,14 @@
                                 ]
                               },
                               "amountMinor": {
+                                "nullable": true,
                                 "type": "integer",
                                 "minimum": 0,
-                                "nullable": true
+                                "maximum": 9007199254740991
                               },
                               "currency": {
-                                "type": "string",
-                                "nullable": true
+                                "nullable": true,
+                                "type": "string"
                               },
                               "displayText": {
                                 "type": "string"
@@ -3422,9 +3431,10 @@
                                 "maximum": 10
                               },
                               "maxCostPerRunMinor": {
+                                "nullable": true,
                                 "type": "integer",
                                 "minimum": 0,
-                                "nullable": true
+                                "maximum": 9007199254740991
                               }
                             },
                             "required": [
@@ -3434,20 +3444,22 @@
                             "additionalProperties": false
                           },
                           "rating": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "ratingCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "successRate": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "successSample": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "capabilityTier": {
                             "type": "string",
@@ -3463,12 +3475,14 @@
                             "maximum": 5
                           },
                           "avgTaskSeconds": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "costPerTaskMinor": {
+                            "nullable": true,
                             "type": "integer",
-                            "nullable": true
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           },
                           "languages": {
                             "type": "array",
@@ -3543,15 +3557,16 @@
                       }
                     },
                     "nextCursor": {
-                      "type": "string",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "string"
                     },
                     "hasMore": {
                       "type": "boolean"
                     },
                     "total": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -3828,13 +3843,14 @@
                           ]
                         },
                         "amountMinor": {
+                          "nullable": true,
                           "type": "integer",
                           "minimum": 0,
-                          "nullable": true
+                          "maximum": 9007199254740991
                         },
                         "currency": {
-                          "type": "string",
-                          "nullable": true
+                          "nullable": true,
+                          "type": "string"
                         },
                         "displayText": {
                           "type": "string"
@@ -3845,9 +3861,10 @@
                           "maximum": 10
                         },
                         "maxCostPerRunMinor": {
+                          "nullable": true,
                           "type": "integer",
                           "minimum": 0,
-                          "nullable": true
+                          "maximum": 9007199254740991
                         }
                       },
                       "required": [
@@ -3857,20 +3874,22 @@
                       "additionalProperties": false
                     },
                     "rating": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "ratingCount": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "successRate": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "successSample": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "capabilityTier": {
                       "type": "string",
@@ -3886,12 +3905,14 @@
                       "maximum": 5
                     },
                     "avgTaskSeconds": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "costPerTaskMinor": {
+                      "nullable": true,
                       "type": "integer",
-                      "nullable": true
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
                     },
                     "languages": {
                       "type": "array",
@@ -4033,12 +4054,14 @@
                     },
                     "runsCompleted": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "chartPosition": {
+                      "nullable": true,
                       "type": "integer",
                       "exclusiveMinimum": 0,
-                      "nullable": true
+                      "maximum": 9007199254740991
                     },
                     "versions": {
                       "type": "array",
@@ -4107,13 +4130,14 @@
                       "type": "string"
                     },
                     "sourceUrl": {
-                      "type": "string",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "string"
                     },
                     "trialRunsLeft": {
+                      "nullable": true,
                       "type": "integer",
                       "minimum": 0,
-                      "nullable": true
+                      "maximum": 9007199254740991
                     },
                     "suspended": {
                       "type": "boolean"
@@ -4128,8 +4152,8 @@
                           }
                         },
                         "video": {
-                          "type": "string",
-                          "nullable": true
+                          "nullable": true,
+                          "type": "string"
                         }
                       },
                       "additionalProperties": false
@@ -4452,13 +4476,14 @@
                           ]
                         },
                         "amountMinor": {
+                          "nullable": true,
                           "type": "integer",
                           "minimum": 0,
-                          "nullable": true
+                          "maximum": 9007199254740991
                         },
                         "currency": {
-                          "type": "string",
-                          "nullable": true
+                          "nullable": true,
+                          "type": "string"
                         },
                         "displayText": {
                           "type": "string"
@@ -4469,9 +4494,10 @@
                           "maximum": 10
                         },
                         "maxCostPerRunMinor": {
+                          "nullable": true,
                           "type": "integer",
                           "minimum": 0,
-                          "nullable": true
+                          "maximum": 9007199254740991
                         }
                       },
                       "required": [
@@ -4481,20 +4507,22 @@
                       "additionalProperties": false
                     },
                     "rating": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "ratingCount": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "successRate": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "successSample": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "capabilityTier": {
                       "type": "string",
@@ -4510,12 +4538,14 @@
                       "maximum": 5
                     },
                     "avgTaskSeconds": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "costPerTaskMinor": {
+                      "nullable": true,
                       "type": "integer",
-                      "nullable": true
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
                     },
                     "languages": {
                       "type": "array",
@@ -4657,12 +4687,14 @@
                     },
                     "runsCompleted": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "chartPosition": {
+                      "nullable": true,
                       "type": "integer",
                       "exclusiveMinimum": 0,
-                      "nullable": true
+                      "maximum": 9007199254740991
                     },
                     "versions": {
                       "type": "array",
@@ -4731,13 +4763,14 @@
                       "type": "string"
                     },
                     "sourceUrl": {
-                      "type": "string",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "string"
                     },
                     "trialRunsLeft": {
+                      "nullable": true,
                       "type": "integer",
                       "minimum": 0,
-                      "nullable": true
+                      "maximum": 9007199254740991
                     },
                     "suspended": {
                       "type": "boolean"
@@ -4752,8 +4785,8 @@
                           }
                         },
                         "video": {
-                          "type": "string",
-                          "nullable": true
+                          "nullable": true,
+                          "type": "string"
                         }
                       },
                       "additionalProperties": false
@@ -5029,19 +5062,21 @@
                     },
                     "agentCount": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "avgRating": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "totalRuns": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "trustScore": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "agents": {
                       "type": "array",
@@ -5108,13 +5143,14 @@
                                 ]
                               },
                               "amountMinor": {
+                                "nullable": true,
                                 "type": "integer",
                                 "minimum": 0,
-                                "nullable": true
+                                "maximum": 9007199254740991
                               },
                               "currency": {
-                                "type": "string",
-                                "nullable": true
+                                "nullable": true,
+                                "type": "string"
                               },
                               "displayText": {
                                 "type": "string"
@@ -5125,9 +5161,10 @@
                                 "maximum": 10
                               },
                               "maxCostPerRunMinor": {
+                                "nullable": true,
                                 "type": "integer",
                                 "minimum": 0,
-                                "nullable": true
+                                "maximum": 9007199254740991
                               }
                             },
                             "required": [
@@ -5137,20 +5174,22 @@
                             "additionalProperties": false
                           },
                           "rating": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "ratingCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "successRate": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "successSample": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "capabilityTier": {
                             "type": "string",
@@ -5166,12 +5205,14 @@
                             "maximum": 5
                           },
                           "avgTaskSeconds": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "costPerTaskMinor": {
+                            "nullable": true,
                             "type": "integer",
-                            "nullable": true
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           },
                           "languages": {
                             "type": "array",
@@ -5761,7 +5802,8 @@
           {
             "schema": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "in": "query",
             "name": "maxCostMinor",
@@ -5770,7 +5812,8 @@
           {
             "schema": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "in": "query",
             "name": "maxTaskSeconds",
@@ -5793,8 +5836,8 @@
           },
           {
             "schema": {
-              "type": "string",
-              "nullable": true
+              "nullable": true,
+              "type": "string"
             },
             "in": "query",
             "name": "cursor",
@@ -5884,13 +5927,14 @@
                                 ]
                               },
                               "amountMinor": {
+                                "nullable": true,
                                 "type": "integer",
                                 "minimum": 0,
-                                "nullable": true
+                                "maximum": 9007199254740991
                               },
                               "currency": {
-                                "type": "string",
-                                "nullable": true
+                                "nullable": true,
+                                "type": "string"
                               },
                               "displayText": {
                                 "type": "string"
@@ -5901,9 +5945,10 @@
                                 "maximum": 10
                               },
                               "maxCostPerRunMinor": {
+                                "nullable": true,
                                 "type": "integer",
                                 "minimum": 0,
-                                "nullable": true
+                                "maximum": 9007199254740991
                               }
                             },
                             "required": [
@@ -5913,20 +5958,22 @@
                             "additionalProperties": false
                           },
                           "rating": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "ratingCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "successRate": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "successSample": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "capabilityTier": {
                             "type": "string",
@@ -5942,12 +5989,14 @@
                             "maximum": 5
                           },
                           "avgTaskSeconds": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "costPerTaskMinor": {
+                            "nullable": true,
                             "type": "integer",
-                            "nullable": true
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           },
                           "languages": {
                             "type": "array",
@@ -6083,15 +6132,17 @@
                           },
                           "costPerRunMinor": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "rating": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "ratingCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "waitlist": {
                             "type": "boolean"
@@ -6151,17 +6202,18 @@
                           },
                           "usedByCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "connectionState": {
+                            "nullable": true,
                             "type": "string",
                             "enum": [
                               "disconnected",
                               "connected",
                               "expired",
                               "revoked"
-                            ],
-                            "nullable": true
+                            ]
                           },
                           "setupSteps": {
                             "type": "array",
@@ -6210,19 +6262,21 @@
                           },
                           "agentCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "avgRating": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "totalRuns": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "trustScore": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           }
                         },
                         "required": [
@@ -6236,7 +6290,8 @@
                     },
                     "total": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -6818,7 +6873,8 @@
           {
             "schema": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "in": "query",
             "name": "maxCostMinor",
@@ -6827,7 +6883,8 @@
           {
             "schema": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "in": "query",
             "name": "maxTaskSeconds",
@@ -6850,8 +6907,8 @@
           },
           {
             "schema": {
-              "type": "string",
-              "nullable": true
+              "nullable": true,
+              "type": "string"
             },
             "in": "query",
             "name": "cursor",
@@ -7160,7 +7217,8 @@
                 "type": "object",
                 "properties": {
                   "installationId": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "agentSlug": {
                     "type": "string",
@@ -7177,22 +7235,24 @@
                     "maxLength": 200
                   },
                   "risk": {
+                    "default": "medium",
                     "type": "string",
                     "enum": [
                       "low",
                       "medium",
                       "high"
-                    ],
-                    "default": "medium"
+                    ]
                   },
                   "frozen": {
-                    "type": "boolean",
-                    "default": false
+                    "default": false,
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "scope",
-                  "resourcePattern"
+                  "resourcePattern",
+                  "risk",
+                  "frozen"
                 ],
                 "additionalProperties": false
               }
@@ -7930,12 +7990,14 @@
                   },
                   "costMinor": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "spendCapMinor": {
+                    "nullable": true,
                     "type": "integer",
                     "minimum": 0,
-                    "nullable": true
+                    "maximum": 9007199254740991
                   },
                   "untrustedText": {
                     "type": "string",
@@ -8447,29 +8509,32 @@
                     "maxLength": 2000
                   },
                   "details": {
+                    "default": {},
                     "type": "object",
-                    "additionalProperties": {},
-                    "default": {}
+                    "additionalProperties": {}
                   },
                   "risk": {
+                    "default": "medium",
                     "type": "string",
                     "enum": [
                       "low",
                       "medium",
                       "high"
-                    ],
-                    "default": "medium"
+                    ]
                   },
                   "ttlMinutes": {
+                    "default": 30,
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 1440,
-                    "default": 30
+                    "maximum": 1440
                   }
                 },
                 "required": [
                   "title",
-                  "preview"
+                  "preview",
+                  "details",
+                  "risk",
+                  "ttlMinutes"
                 ],
                 "additionalProperties": false
               }
@@ -9294,17 +9359,18 @@
                           },
                           "usedByCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "connectionState": {
+                            "nullable": true,
                             "type": "string",
                             "enum": [
                               "disconnected",
                               "connected",
                               "expired",
                               "revoked"
-                            ],
-                            "nullable": true
+                            ]
                           },
                           "setupSteps": {
                             "type": "array",
@@ -9580,17 +9646,18 @@
                     },
                     "usedByCount": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "connectionState": {
+                      "nullable": true,
                       "type": "string",
                       "enum": [
                         "disconnected",
                         "connected",
                         "expired",
                         "revoked"
-                      ],
-                      "nullable": true
+                      ]
                     },
                     "setupSteps": {
                       "type": "array",
@@ -10304,17 +10371,18 @@
                           },
                           "usedByCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "connectionState": {
+                            "nullable": true,
                             "type": "string",
                             "enum": [
                               "disconnected",
                               "connected",
                               "expired",
                               "revoked"
-                            ],
-                            "nullable": true
+                            ]
                           },
                           "setupSteps": {
                             "type": "array",
@@ -11148,13 +11216,15 @@
                             "type": "string"
                           },
                           "durationMs": {
+                            "nullable": true,
                             "type": "integer",
                             "minimum": 0,
-                            "nullable": true
+                            "maximum": 9007199254740991
                           },
                           "costMinor": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           }
                         },
                         "required": [
@@ -12762,7 +12832,9 @@
                 "type": "object",
                 "properties": {
                   "amountMinor": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
                   },
                   "currency": {
                     "type": "string",
@@ -14888,9 +14960,10 @@
                     ]
                   },
                   "spendCapMinor": {
+                    "nullable": true,
                     "type": "integer",
                     "minimum": 0,
-                    "nullable": true
+                    "maximum": 9007199254740991
                   },
                   "customInstructions": {
                     "type": "string",
@@ -15471,9 +15544,10 @@
                     ]
                   },
                   "spendCapMinor": {
+                    "nullable": true,
                     "type": "integer",
                     "minimum": 0,
-                    "nullable": true
+                    "maximum": 9007199254740991
                   },
                   "customInstructions": {
                     "type": "string",
@@ -16248,7 +16322,8 @@
                 "type": "object",
                 "properties": {
                   "installationId": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
@@ -16751,7 +16826,8 @@
                 "type": "object",
                 "properties": {
                   "installationId": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "task": {
                     "type": "string",
@@ -18061,10 +18137,12 @@
                 "type": "object",
                 "properties": {
                   "email": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "workspaceId": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
@@ -18324,9 +18402,10 @@
                     ]
                   },
                   "spendCapMinor": {
+                    "nullable": true,
                     "type": "integer",
                     "minimum": 0,
-                    "nullable": true
+                    "maximum": 9007199254740991
                   },
                   "customInstructions": {
                     "type": "string",
@@ -18373,9 +18452,10 @@
                     ]
                   },
                   "spendCapMinor": {
+                    "nullable": true,
                     "type": "integer",
                     "minimum": 0,
-                    "nullable": true
+                    "maximum": 9007199254740991
                   },
                   "customInstructions": {
                     "type": "string",
@@ -18559,7 +18639,8 @@
                           },
                           "helpfulCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "votedHelpful": {
                             "type": "boolean"
@@ -18568,8 +18649,8 @@
                             "type": "string"
                           },
                           "publisherResponse": {
-                            "type": "string",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -18810,12 +18891,12 @@
                     "maxLength": 4000
                   },
                   "tags": {
+                    "maxItems": 10,
                     "type": "array",
                     "items": {
                       "type": "string",
                       "maxLength": 40
-                    },
-                    "maxItems": 10
+                    }
                   }
                 },
                 "required": [
@@ -18881,7 +18962,8 @@
                     },
                     "helpfulCount": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "votedHelpful": {
                       "type": "boolean"
@@ -18890,8 +18972,8 @@
                       "type": "string"
                     },
                     "publisherResponse": {
-                      "type": "string",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -20057,7 +20139,8 @@
                 "type": "object",
                 "properties": {
                   "workspaceId": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "suiteName": {
                     "type": "string",
@@ -20388,13 +20471,14 @@
                                 ]
                               },
                               "amountMinor": {
+                                "nullable": true,
                                 "type": "integer",
                                 "minimum": 0,
-                                "nullable": true
+                                "maximum": 9007199254740991
                               },
                               "currency": {
-                                "type": "string",
-                                "nullable": true
+                                "nullable": true,
+                                "type": "string"
                               },
                               "displayText": {
                                 "type": "string"
@@ -20405,9 +20489,10 @@
                                 "maximum": 10
                               },
                               "maxCostPerRunMinor": {
+                                "nullable": true,
                                 "type": "integer",
                                 "minimum": 0,
-                                "nullable": true
+                                "maximum": 9007199254740991
                               }
                             },
                             "required": [
@@ -20417,20 +20502,22 @@
                             "additionalProperties": false
                           },
                           "rating": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "ratingCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "successRate": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "successSample": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "capabilityTier": {
                             "type": "string",
@@ -20446,12 +20533,14 @@
                             "maximum": 5
                           },
                           "avgTaskSeconds": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "costPerTaskMinor": {
+                            "nullable": true,
                             "type": "integer",
-                            "nullable": true
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           },
                           "languages": {
                             "type": "array",
@@ -20791,15 +20880,17 @@
                           },
                           "costPerRunMinor": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "rating": {
-                            "type": "number",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "number"
                           },
                           "ratingCount": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "waitlist": {
                             "type": "boolean"
@@ -21092,15 +21183,17 @@
                     },
                     "costPerRunMinor": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "rating": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "ratingCount": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "waitlist": {
                       "type": "boolean"
@@ -21382,15 +21475,17 @@
                     },
                     "costPerRunMinor": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "rating": {
-                      "type": "number",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "number"
                     },
                     "ratingCount": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "waitlist": {
                       "type": "boolean"
@@ -21688,15 +21783,17 @@
                         },
                         "costPerRunMinor": {
                           "type": "integer",
-                          "minimum": 0
+                          "minimum": 0,
+                          "maximum": 9007199254740991
                         },
                         "rating": {
-                          "type": "number",
-                          "nullable": true
+                          "nullable": true,
+                          "type": "number"
                         },
                         "ratingCount": {
                           "type": "integer",
-                          "minimum": 0
+                          "minimum": 0,
+                          "maximum": 9007199254740991
                         },
                         "waitlist": {
                           "type": "boolean"
@@ -22824,15 +22921,16 @@
                       }
                     },
                     "nextCursor": {
-                      "type": "string",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "string"
                     },
                     "hasMore": {
                       "type": "boolean"
                     },
                     "total": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -23099,8 +23197,8 @@
                             "type": "boolean"
                           },
                           "runId": {
-                            "type": "string",
-                            "nullable": true
+                            "nullable": true,
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -23114,15 +23212,16 @@
                       }
                     },
                     "nextCursor": {
-                      "type": "string",
-                      "nullable": true
+                      "nullable": true,
+                      "type": "string"
                     },
                     "hasMore": {
                       "type": "boolean"
                     },
                     "total": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [

@@ -4,6 +4,7 @@ import cors from "@fastify/cors";
 import swagger from "@fastify/swagger";
 import { z } from "zod";
 import { pingDb } from "./db/client.js";
+import { registerRateLimit } from "./rateLimit.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerSearchRoutes } from "./routes/search.js";
@@ -79,7 +80,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
 }
 
 export function buildApp(config: ApiConfig): FastifyInstance {
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, bodyLimit: 1_048_576 });
+  registerRateLimit(app);
   // Capture raw JSON bodies (webhook HMAC verification needs exact bytes);
   // parsed value handed to handlers is unchanged.
   app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {

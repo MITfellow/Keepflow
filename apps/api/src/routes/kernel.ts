@@ -45,7 +45,7 @@ const KillSwitchSchema = z.object({ enabled: z.boolean() });
 const CreateApprovalSchema = z.object({
   title: z.string().min(1).max(200),
   preview: z.string().min(1).max(2000),
-  details: z.record(z.unknown()).default({}),
+  details: z.record(z.string(), z.unknown()).default({}),
   risk: z.enum(["low", "medium", "high"]).default("medium"),
   ttlMinutes: z.number().int().min(1).max(1440).default(30),
 });

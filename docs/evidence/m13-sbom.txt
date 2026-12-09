@@ -1,0 +1,120 @@
+﻿Legend: production dependency, optional only, dev only
+
+@agentstore/api@0.1.0 C:\Users\DELL\Desktop\AgentStore\apps\api (PRIVATE)
+
+dependencies:
+@agentstore/contracts link:../../packages/contracts
+@fastify/cookie 11.1.5
+@fastify/cors 11.4.3
+@fastify/swagger 9.9.6
+drizzle-orm 0.45.4
+fastify 5.12.8
+pg 8.23.1
+zod 4.6.7
+
+devDependencies:
+@stryker-mutator/core 10.1.1
+@stryker-mutator/vitest-runner 10.1.1
+@types/node 22.20.5
+@types/pg 8.23.1
+@typescript-eslint/eslint-plugin 8.75.0
+@typescript-eslint/parser 8.75.0
+drizzle-kit 0.31.11
+eslint 9.39.5
+fast-check 4.11.0
+tsx 4.23.15
+typescript 5.9.3
+vitest 3.2.7
+
+@agentstore/docs@0.1.0 C:\Users\DELL\Desktop\AgentStore\apps\docs (PRIVATE)
+
+dependencies:
+next 15.5.29
+react 19.3.1
+react-dom 19.3.1
+
+devDependencies:
+@types/node 22.20.5
+@types/react 19.3.0
+@types/react-dom 19.3.0
+@typescript-eslint/eslint-plugin 8.75.0
+@typescript-eslint/parser 8.75.0
+eslint 9.39.5
+typescript 5.9.3
+
+@agentstore/marketing@0.1.0 C:\Users\DELL\Desktop\AgentStore\apps\marketing (PRIVATE)
+
+dependencies:
+next 15.5.29
+phosphor-react 1.4.1
+react 19.3.1
+react-dom 19.3.1
+
+devDependencies:
+@types/node 22.20.5
+@types/react 19.3.0
+@types/react-dom 19.3.0
+@typescript-eslint/eslint-plugin 8.75.0
+@typescript-eslint/parser 8.75.0
+eslint 9.39.5
+typescript 5.9.3
+
+@agentstore/web@0.1.0 C:\Users\DELL\Desktop\AgentStore\apps\web (PRIVATE)
+
+dependencies:
+@agentstore/contracts link:../../packages/contracts
+@fontsource-variable/inter 5.3.1
+@radix-ui/react-dialog 1.3.1
+@radix-ui/react-dropdown-menu 2.2.4
+@radix-ui/react-label 2.1.20
+@radix-ui/react-popover 1.3.1
+@radix-ui/react-slider 1.6.4
+@radix-ui/react-slot 1.5.0
+@radix-ui/react-switch 1.4.4
+@radix-ui/react-tabs 1.2.1
+@radix-ui/react-tooltip 1.4.4
+@tanstack/react-query 5.107.1
+clsx 2.1.1
+cmdk 1.1.1
+framer-motion 12.43.0
+msw 3.0.10
+next 15.5.29
+next-intl 4.16.4
+phosphor-react 1.4.1
+react 19.3.1
+react-dom 19.3.1
+vaul 1.1.2
+zod 4.6.7
+zustand 5.1.0
+
+devDependencies:
+@axe-core/playwright 4.14.1
+@eslint/eslintrc 3.3.7
+@eslint/js 10.0.1
+@playwright/test 1.65.2
+@storybook/addon-a11y 11.0.3
+@storybook/addon-links 11.0.3
+@storybook/nextjs 11.0.3
+@storybook/react 11.0.3
+@tailwindcss/postcss 4.3.5
+@testing-library/react 16.3.3
+@types/node 22.20.5
+@types/react 19.3.0
+@types/react-dom 19.3.0
+eslint 9.39.5
+eslint-config-next 15.5.29
+jsdom 26.1.0
+lighthouse 13.7.0
+prettier 3.10.2
+storybook 11.0.3
+tailwindcss 4.3.5
+typescript 5.9.3
+vitest 3.2.7
+
+@agentstore/contracts@0.1.0 C:\Users\DELL\Desktop\AgentStore\packages\contracts (PRIVATE)
+
+dependencies:
+zod 4.6.7
+
+devDependencies:
+typescript 5.9.3
