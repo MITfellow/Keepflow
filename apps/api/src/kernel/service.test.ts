@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { inArray } from "drizzle-orm";
 import { buildApp, configFromEnv } from "../index.js";
 import { closeDb, getDb } from "../db/client.js";
-import { approvals, auditEvents, grants, runs, sessions, users, workspaces, workspaceMembers } from "../db/schema.js";
+import { approvals, auditEvents, grants, notifications, runs, sessions, users, workspaces, workspaceMembers } from "../db/schema.js";
 
 /**
  * Kernel flows against the real database (M5): grants CRUD, live policy
@@ -33,6 +33,7 @@ describeDb("kernel (live DB)", () => {
       if (wsIds.length) {
         const runRows = await db.select({ id: runs.id }).from(runs).where(inArray(runs.workspaceId, wsIds));
         if (runRows.length) {
+          await db.delete(notifications).where(inArray(notifications.runId, runRows.map((r) => r.id)));
           await db.delete(approvals).where(inArray(approvals.runId, runRows.map((r) => r.id)));
           await db.delete(runs).where(inArray(runs.id, runRows.map((r) => r.id)));
         }

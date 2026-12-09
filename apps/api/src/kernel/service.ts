@@ -3,6 +3,7 @@ import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
 import { approvals, grants, runs, workspaces } from "../db/schema.js";
 import { scanForInjection } from "./injection.js";
+import { notifyWorkspaceMembers } from "../workspace/service.js";
 import {
   decide,
   type ApprovalMode,
@@ -235,6 +236,12 @@ export async function createApproval(
     inputSummary: { runId: input.runId, risk: row.risk },
     result: "ok",
   });
+  await notifyWorkspaceMembers(db, {
+    workspaceId: input.workspaceId,
+    title: "Approval requested",
+    body: input.preview,
+    runId: input.runId,
+  });
   return row;
 }
 
@@ -305,5 +312,13 @@ export async function decideApproval(
     inputSummary: { runId: approval.runId },
     result: "ok",
   });
+  if (runRows[0]?.workspaceId) {
+    await notifyWorkspaceMembers(db, {
+      workspaceId: runRows[0].workspaceId,
+      title: `Approval ${input.decision}`,
+      body: approval.preview,
+      runId: approval.runId,
+    });
+  }
   return { status: "decided", state: input.decision, idempotent: false };
 }

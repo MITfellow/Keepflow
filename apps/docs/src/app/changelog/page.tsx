@@ -8,6 +8,11 @@ export const metadata: Metadata = {
 const ENTRIES = [
   {
     date: "2026-12-09",
+    title: "M12 workspace completeness + privacy",
+    body: "Audit log reads and JSON export per workspace; per-member notifications (approval requested/decided are delivered to all members); workspace settings (owner/admin, audited); full data export bundle; run-history deletion; and account deletion requiring explicit confirmation — all FK-ordered and tested end-to-end, including that a deleted account can no longer sign in. Offline banner journey added to e2e; en-only localization completeness is now a unit test (owner decision D-F6).",
+  },
+  {
+    date: "2026-12-09",
     title: "M11 teams (DAG runtime)",
     body: "Team definitions are validated DAGs — cycles, self-loops, fan-out >3, depth >5, unknown members, and negative budgets are impossible to store (property-tested). Installing a team pins every member and returns one combined permission review. Execution runs nodes in topo order with per-node traces and a shared budget that stops overruns; an approval pause inside a node pauses the team and resumes cleanly. Three first-party teams seeded: Morning Brief, Money Check, Trip Studio.",
   },

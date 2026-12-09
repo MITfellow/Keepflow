@@ -24,6 +24,17 @@ test("browse Discover and open an agent", async ({ page }) => {
   await expect(page.getByText("Permissions and data")).toBeVisible({ timeout: 15_000 });
 });
 
+test("offline banner appears when the connection drops (M12)", async ({ page, context }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Discover" })).toBeVisible();
+  await context.setOffline(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(page.getByText("You are offline. Reading still works; actions wait.")).toBeVisible({ timeout: 10_000 });
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByText("You are offline. Reading still works; actions wait.")).toBeHidden({ timeout: 10_000 });
+});
+
 test("try an agent in the sandbox until output streams", async ({ page }) => {
   await page.goto("/agents/harbor-calendar");
   const input = page.getByLabel("Describe a task to try");

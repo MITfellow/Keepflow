@@ -14,6 +14,7 @@ import { registerBillingRoutes } from "./routes/billing.js";
 import { registerInstallationRoutes } from "./routes/installations.js";
 import { registerReviewRoutes } from "./routes/reviews.js";
 import { registerTeamRoutes } from "./routes/teams.js";
+import { registerWorkspaceExtraRoutes } from "./routes/workspaceExtras.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
 
@@ -142,6 +143,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
       baseUrl: config.modelBaseUrl,
       model: config.modelName,
     });
+    registerWorkspaceExtraRoutes(instance, config.databaseUrl);
 
     instance.get(
       "/healthz",

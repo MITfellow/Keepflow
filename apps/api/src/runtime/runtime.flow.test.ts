@@ -3,7 +3,7 @@ import { inArray } from "drizzle-orm";
 import { buildApp, configFromEnv } from "../index.js";
 import { closeDb, getDb } from "../db/client.js";
 import { runSeed } from "../db/seed.js";
-import { approvals, auditEvents, grants, runs, runEvents, sessions, toolConnections, users, workspaces, workspaceMembers } from "../db/schema.js";
+import { approvals, auditEvents, grants, notifications, runs, runEvents, sessions, toolConnections, users, workspaces, workspaceMembers } from "../db/schema.js";
 import { createRun, executeRun } from "./service.js";
 import type { ModelProvider } from "./provider.js";
 
@@ -40,6 +40,7 @@ describeDb("runtime (live DB)", () => {
         const runRows = await db.select({ id: runs.id }).from(runs).where(inArray(runs.workspaceId, wsIds));
         if (runRows.length) {
           const ids = runRows.map((r) => r.id);
+          await db.delete(notifications).where(inArray(notifications.runId, ids));
           await db.delete(approvals).where(inArray(approvals.runId, ids));
           await db.delete(runEvents).where(inArray(runEvents.runId, ids));
           await db.delete(runs).where(inArray(runs.id, ids));

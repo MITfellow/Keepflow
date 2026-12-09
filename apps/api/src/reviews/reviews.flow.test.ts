@@ -10,6 +10,7 @@ import {
   reviews,
   reviewVotes,
   runs,
+  notifications,
   runEvents,
   sessions,
   toolConnections,
@@ -59,6 +60,7 @@ describeDb("reviews + evals (live DB)", () => {
         const runRows = await db.select({ id: runs.id }).from(runs).where(inArray(runs.workspaceId, wsIds));
         if (runRows.length) {
           const ids = runRows.map((r) => r.id);
+          await db.delete(notifications).where(inArray(notifications.runId, ids));
           await db.delete(approvals).where(inArray(approvals.runId, ids));
           await db.delete(runEvents).where(inArray(runEvents.runId, ids));
           await db.delete(runs).where(inArray(runs.id, ids));

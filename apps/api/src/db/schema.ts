@@ -464,3 +464,19 @@ export const teams = pgTable("teams", {
   costPerRunMinor: bigint("cost_per_run_minor", { mode: "number" }).notNull().default(0),
   ...timestamps,
 });
+
+/** Notifications (M12): per-member rows created by platform events. */
+export const notifications = pgTable("notifications", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  runId: uuid("run_id").references(() => runs.id),
+  readAt: timestamp("read_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

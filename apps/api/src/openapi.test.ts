@@ -100,6 +100,17 @@ describe("openapi generation", () => {
       "/v1/workspaces/{id}/teams/{slug}/runs",
       "/v1/workspaces/{id}/team-runs/{runId}",
       "/v1/workspaces/{id}/team-runs/{runId}/resume",
+      "/v1/workspaces/{id}/audit",
+      "/v1/workspaces/{id}/audit/export",
+      "/v1/workspaces/{id}/notifications",
+      "/v1/workspaces/{id}/notifications/read-all",
+      "/v1/workspaces/{id}/settings",
+      "/v1/audit",
+      "/v1/notifications",
+      "/v1/notifications/read",
+      "/v1/me/export",
+      "/v1/me/run-history",
+      "/v1/me",
     ]) {
       expect(spec.paths, path).toHaveProperty(path);
     }

@@ -98,6 +98,14 @@ const ROWS: Row[] = [
   { method: "POST", path: "/v1/workspaces/{id}/teams/{slug}/runs", auth: "Member", desc: "Execute in topo order with a shared budget; per-node traces. Pauses when a node needs approval." },
   { method: "GET", path: "/v1/workspaces/{id}/team-runs/{runId}", auth: "Member", desc: "Team run state + node traces." },
   { method: "POST", path: "/v1/workspaces/{id}/team-runs/{runId}/resume", auth: "Member", desc: "Resume after the paused node's approval decision." },
+  { method: "GET", path: "/v1/workspaces/{id}/audit", auth: "Member", desc: "Hash-chained audit log for the workspace (newest first)." },
+  { method: "GET", path: "/v1/workspaces/{id}/audit/export", auth: "Member", desc: "Audit log as a JSON download." },
+  { method: "GET", path: "/v1/workspaces/{id}/notifications", auth: "Member", desc: "Your notifications in this workspace." },
+  { method: "POST", path: "/v1/workspaces/{id}/notifications/read-all", auth: "Member", desc: "Mark all your notifications read." },
+  { method: "PATCH", path: "/v1/workspaces/{id}/settings", auth: "Owner/Admin", desc: "Workspace name, country/region, default approval mode. Audited." },
+  { method: "GET", path: "/v1/me/export", auth: "Session", desc: "Full data export bundle (JSON download): profile, workspaces, installations, ledger, reviews." },
+  { method: "DELETE", path: "/v1/me/run-history", auth: "Session", desc: "Delete run history across workspaces you own." },
+  { method: "DELETE", path: "/v1/me", auth: "Session", desc: "Delete your account and owned workspace data. Requires { confirm: true }." },
 ];
 
 export default function ApiPage() {
