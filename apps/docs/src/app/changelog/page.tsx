@@ -8,6 +8,11 @@ export const metadata: Metadata = {
 const ENTRIES = [
   {
     date: "2026-12-09",
+    title: "M7 model gateway + runtime",
+    body: "Run lifecycle (queued→starting→running⇄waiting_approval→terminal) with append-only contract-typed events and SSE replay. Model provider abstraction: deterministic fake when no key is configured (reported as such), real OpenAI-compatible HTTP adapter when MODEL_API_KEY/MODEL_BASE_URL are set. Reference agents 1/2/5 run end-to-end: tool steps are kernel-policy-gated, high-risk steps pause for approval and resume after decision, denial fails safely, provider chaos fails cleanly. Stop is immediate and measured.",
+  },
+  {
+    date: "2026-12-09",
     title: "M6 tool gateway + vault",
     body: "12 first-party tools registered; workspace connections store credentials only as AES-256-GCM vault envelopes (DB-dump test proves zero plaintext, rotation re-wraps keys). Every execute is kernel-policy-checked, SSRF-egress-guarded (https-only, private/metadata addresses blocked), secret-redacted, and audited. Stand-in provider executes deterministically until real providers land per-tool in M9.",
   },

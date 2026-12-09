@@ -27,11 +27,13 @@ export const approvalModeEnum = pgEnum("approval_mode", [
 ]);
 export const runStatusEnum = pgEnum("run_status", [
   "queued",
+  "starting",
   "running",
   "waiting_approval",
   "completed",
   "failed",
   "stopped",
+  "expired",
 ]);
 export const subscriptionStateEnum = pgEnum("subscription_state", [
   "active",
@@ -132,6 +134,18 @@ export const installations = pgTable("installations", {
   ...timestamps,
 });
 
+/** Append-only run event log (M7): seq-ordered, contract-typed payloads. */
+export const runEvents = pgTable("run_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  runId: uuid("run_id")
+    .notNull()
+    .references(() => runs.id),
+  seq: integer("seq").notNull(),
+  type: text("type").notNull(),
+  payload: jsonb("payload").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const runs = pgTable("runs", {
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id")
@@ -143,6 +157,9 @@ export const runs = pgTable("runs", {
   status: runStatusEnum("status").notNull().default("queued"),
   costMinor: bigint("cost_minor", { mode: "number" }).notNull().default(0),
   idempotencyKey: text("idempotency_key"),
+  input: jsonb("input"),
+  output: jsonb("output"),
+  checkpoint: jsonb("checkpoint"),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
   ...timestamps,

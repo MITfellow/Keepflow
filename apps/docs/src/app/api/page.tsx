@@ -52,6 +52,13 @@ const ROWS: Row[] = [
   { method: "GET", path: "/v1/workspaces/{id}/tools", auth: "Member", desc: "Registry with this workspace's connection states." },
   { method: "DELETE", path: "/v1/workspaces/{id}/tools/{toolSlug}/connect", auth: "Member", desc: "Revoke: ciphertext wiped, state revoked. 204." },
   { method: "POST", path: "/v1/workspaces/{id}/tools/{toolSlug}/execute", auth: "Member", desc: "Policy-checked execution. allow→executed (stand-in, secret-redacted result), needs_approval→approval created, deny→outcome deny. URL params pass the SSRF egress guard (403 ssrf_blocked)." },
+  { method: "POST", path: "/v1/workspaces/{id}/runs", auth: "Member", desc: "Create + execute a run (idempotent via idempotencyKey). Synchronous v1 execution; lifecycle queued→starting→running⇄waiting_approval→completed|failed|stopped." },
+  { method: "GET", path: "/v1/runs", auth: "Member", desc: "List runs for ?workspaceId= (optional ?status=)." },
+  { method: "GET", path: "/v1/runs/{id}", auth: "Member", desc: "Run detail incl. cost and output (provider kind reported honestly)." },
+  { method: "GET", path: "/v1/runs/{id}/events", auth: "Member", desc: "Append-only run events (contract-typed)." },
+  { method: "GET", path: "/v1/runs/{id}/events/stream", auth: "Member", desc: "SSE replay of run events (text/event-stream)." },
+  { method: "POST", path: "/v1/runs/{id}/resume", auth: "Member", desc: "Resume after approval: approved→runs the approved step and completes; denied/expired→failed (default deny)." },
+  { method: "POST", path: "/v1/runs/{id}/stop", auth: "Member", desc: "Stop a non-terminal run immediately (stopLatencyMs in response)." },
 ];
 
 export default function ApiPage() {

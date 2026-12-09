@@ -9,6 +9,7 @@ import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerKernelRoutes } from "./routes/kernel.js";
 import { registerGatewayRoutes } from "./routes/gateway.js";
+import { registerRunRoutes } from "./routes/runs.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
 
@@ -41,6 +42,9 @@ export interface ApiConfig {
   databaseConfigured: boolean;
   databaseUrl?: string;
   modelProviderConfigured: boolean;
+  modelApiKey?: string;
+  modelBaseUrl?: string;
+  modelName?: string;
   paymentsConfigured: boolean;
   smtpConfigured: boolean;
   corsOrigins: string[];
@@ -60,6 +64,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
     databaseConfigured: pick("DATABASE_URL"),
     databaseUrl: env.DATABASE_URL?.trim() || undefined,
     modelProviderConfigured: pick("MODEL_API_KEY"),
+    modelApiKey: env.MODEL_API_KEY?.trim() || undefined,
+    modelBaseUrl: env.MODEL_BASE_URL?.trim() || undefined,
+    modelName: env.MODEL_NAME?.trim() || undefined,
     paymentsConfigured: pick("PAYMENT_PROVIDER_KEY"),
     smtpConfigured: pick("SMTP_URL"),
     corsOrigins: parsed.length > 0 ? parsed : defaults,
@@ -95,6 +102,11 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerSearchRoutes(instance, config.databaseUrl);
     registerKernelRoutes(instance, config.databaseUrl);
     registerGatewayRoutes(instance, config.databaseUrl);
+    registerRunRoutes(instance, config.databaseUrl, {
+      apiKey: config.modelApiKey,
+      baseUrl: config.modelBaseUrl,
+      model: config.modelName,
+    });
 
     instance.get(
       "/healthz",

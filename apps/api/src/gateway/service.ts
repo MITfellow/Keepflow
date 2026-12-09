@@ -169,6 +169,13 @@ export interface ExecuteInput {
   risk?: "low" | "medium" | "high";
   alwaysRequiresApproval?: boolean;
   untrustedText?: string;
+  /** Internal only (never settable via API): a human already approved
+   *  this exact call, so policy evaluation is satisfied. Egress and
+   *  connection checks still run. Used by run resume (M7). */
+  preApproved?: boolean;
+  /** When set, approvals are recorded against this existing run
+   *  instead of creating a synthetic tool run (runtime executor). */
+  approvalRunId?: string;
 }
 
 export type ExecuteResult =
@@ -205,18 +212,19 @@ export async function executeTool(db: Db, input: ExecuteInput): Promise<ExecuteR
   const resourcePattern = input.resourcePattern ?? tool.slug;
   const risk = input.risk ?? (scope.endsWith(".send") || scope === "code.run" ? "high" : "medium");
 
-  const decision = await evaluateForWorkspace(db, input.workspaceId, {
-    scope,
-    resourcePattern,
-    risk,
-    alwaysRequiresApproval: input.alwaysRequiresApproval,
-    untrustedText: input.untrustedText,
-  });
-  if (!decision) {
-    return { outcome: "deny", code: "workspace_not_found", reasons: ["Workspace not found."] };
-  }
+  if (!input.preApproved) {
+    const decision = await evaluateForWorkspace(db, input.workspaceId, {
+      scope,
+      resourcePattern,
+      risk,
+      alwaysRequiresApproval: input.alwaysRequiresApproval,
+      untrustedText: input.untrustedText,
+    });
+    if (!decision) {
+      return { outcome: "deny", code: "workspace_not_found", reasons: ["Workspace not found."] };
+    }
 
-  if (decision.outcome === "deny") {
+    if (decision.outcome === "deny") {
     await recordAudit(db, {
       workspaceId: input.workspaceId,
       actor: input.actor,
@@ -228,19 +236,23 @@ export async function executeTool(db: Db, input: ExecuteInput): Promise<ExecuteR
     return { outcome: "deny", code: decision.code, reasons: decision.reasons };
   }
 
-  if (decision.outcome === "needs_approval") {
-    const [run] = await db
-      .insert(runs)
-      .values({
+    if (decision.outcome === "needs_approval") {
+      let approvalRunId = input.approvalRunId;
+      if (!approvalRunId) {
+        const [run] = await db
+          .insert(runs)
+          .values({
+            workspaceId: input.workspaceId,
+            task: `tool:${tool.slug}:${input.action}`,
+            status: "waiting_approval",
+          })
+          .returning({ id: runs.id });
+        if (!run) throw new Error("run insert failed");
+        approvalRunId = run.id;
+      }
+      const approval = await createApproval(db, {
         workspaceId: input.workspaceId,
-        task: `tool:${tool.slug}:${input.action}`,
-        status: "waiting_approval",
-      })
-      .returning({ id: runs.id });
-    if (!run) throw new Error("run insert failed");
-    const approval = await createApproval(db, {
-      workspaceId: input.workspaceId,
-      runId: run.id,
+        runId: approvalRunId,
       actor: input.actor,
       title: `Approve: ${tool.name} ${input.action}`,
       preview: redactSecrets(`${tool.name} wants to run "${input.action}" (${scope} on ${resourcePattern}).`),
@@ -249,9 +261,11 @@ export async function executeTool(db: Db, input: ExecuteInput): Promise<ExecuteR
     });
     if (!approval) throw new Error("approval insert failed");
     return { outcome: "needs_approval", code: decision.code, approvalId: approval.id };
+    }
   }
 
-  // Allowed: decrypt internally (never returned), stand-in execution.
+  // Allowed (or pre-approved by a human decision): decrypt internally
+  // (never returned), stand-in execution.
   const token = decryptSecret(conn.vaultCiphertext);
   const fingerprint = createHash("sha256").update(token).digest("hex").slice(0, 8);
   const echo: Record<string, unknown> = {};
