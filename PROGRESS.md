@@ -2,6 +2,15 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-10 — Portal D3 complete (CP3): releases pipeline, outbox, signed uploads, SSE
+
+- **Pipeline:** migration 0020 (outbox/upload sessions+parts/org signing keys, lax RLS) + release orchestrator as the only portal catalog write path — validate → scan → verify org Ed25519 public key → atomic store `submitted` + 4 outbox events + audit in one transaction; duplicates no-op 200, conflicts 409, tamper rejected pre-store.
+- **Uploads:** chunked resumable sessions (512 MiB transport, 50 MiB assembly, 5-active/org quota, per-part SHA-256) feeding the existing ZIP scanner; **Outbox relay** drains idempotently every 2 s.
+- **UI:** `/releases` — signing-key registration (public only), chunked upload with resume, signed completion, live `StatusTimeline` SSE.
+- **Verified:** flow test 6/6 + catalog regression 51/51 + coordinator live smoke (signed ZIP → stored → SSE `validated→scanned→signed→stored`) + root `pnpm verify` **exit 0**. Evidence: `docs/evidence/portal-d3.md`.
+- **Limits recorded:** orphan-upload sweeper deferred; KMS signing is a seam (publisher keys only); releases stop at `submitted` until D6 review.
+- Next: D4 Studio/playground (declarative authoring, scope linter, dry-run playground on real runtime, packaging through D3 orchestrator).
+
 ## 2026-12-10 — Portal D2 complete (backend-verified; preview visual-identity exit deferred honestly)
 
 - **Backend:** migration 0019 (`publishers.organization_id`, `listing_preview_tokens`, lax RLS; down/up cycle-verified) + `/dev/v1` draft-agent API (wizard create, org-scoped reads, autosave `baseContentHash` conflict semantics, preview tokens ≤15 min hashed at rest + public resolve, role gates owner/admin/developer-write). Flow test 4/4 live-DB (draft isolation, conflict/no-op/422, preview+revoke, cross-org 404, readonly 403).

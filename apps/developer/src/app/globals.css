@@ -1063,6 +1063,128 @@ a:hover {
   }
 }
 
+/* ---- D3 releases: signing keys, upload, timeline (token-only) ---- */
+.release-key-list {
+  list-style: none;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.release-key-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  min-height: var(--row-height);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.release-key-row:first-child {
+  border-top: 0;
+}
+
+.release-key-main {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.release-key-label {
+  font-weight: 600;
+}
+
+.release-key-meta {
+  color: var(--text-2);
+  font-size: 14px;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.release-hash {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.release-inline-confirm {
+  margin-top: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  max-width: 62ch;
+}
+
+.release-inline-confirm p {
+  margin: 0 0 var(--space-3);
+}
+
+.release-actions-row {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: var(--space-4);
+}
+
+.release-file-field label {
+  display: block;
+  font-weight: 600;
+  font-size: var(--density-body-size);
+  margin-bottom: var(--space-2);
+}
+
+.release-file-input {
+  display: block;
+  min-height: 44px;
+  width: 100%;
+  max-width: 62ch;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--density-body-size);
+}
+
+.release-row-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent-text);
+  font-family: var(--font);
+  font-size: var(--density-body-size);
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.release-row-button:hover {
+  text-decoration: underline;
+}
+
+.release-event-payload {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: var(--space-2) 0 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

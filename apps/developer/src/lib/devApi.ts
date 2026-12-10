@@ -110,7 +110,7 @@ export function newIdempotencyKey(): string {
   return crypto.randomUUID();
 }
 
-function apiBaseUrl(): string {
+export function apiBaseUrl(): string {
   const raw =
     process.env.NEXT_PUBLIC_DEV_API_BASE_URL ?? "http://127.0.0.1:8080";
   return raw.replace(/\/+$/, "");
@@ -186,6 +186,105 @@ export async function devApiRequest<T>(
       title: "Organization service not connected yet",
       detail:
         "The organization service could not be reached. Nothing was saved.",
+      isUnavailable: true,
+    });
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onCallerAbort);
+  }
+
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text.length > 0) {
+    try {
+      parsed = JSON.parse(text) as unknown;
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    const problem = parseProblem(parsed);
+    throw new DevApiError({
+      status: response.status,
+      code: problem.code ?? `http_${response.status}`,
+      title: problem.title ?? "Request failed",
+      detail: problem.detail,
+      fields: problem.fields ?? [],
+    });
+  }
+
+  return parsed as T;
+}
+
+export interface DevApiRawRequestOptions {
+  method?: "PUT" | "POST";
+  /** Raw bytes (upload part). Sent as-is, never JSON-stringified. */
+  body: Blob | ArrayBuffer | Uint8Array;
+  contentType: string;
+  /** Stable key reused across retries of one logical upload part. */
+  idempotencyKey?: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * Raw-body sibling of devApiRequest for upload parts (D3): same base URL,
+ * timeout, credentials and problem mapping, but the body is sent verbatim
+ * with the caller's content type instead of JSON.
+ */
+export async function devApiRawRequest<T>(
+  path: string,
+  options: DevApiRawRequestOptions,
+): Promise<T> {
+  const method = options.method ?? "PUT";
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, TIMEOUT_MS);
+  const onCallerAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      controller.abort();
+    } else {
+      options.signal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}${path}`, {
+      method,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": options.contentType,
+        "Idempotency-Key": options.idempotencyKey ?? newIdempotencyKey(),
+      },
+      credentials: "include",
+      signal: controller.signal,
+      body: options.body as BodyInit,
+    });
+  } catch (error) {
+    if (timedOut) {
+      throw new DevApiError({
+        status: 0,
+        code: "timeout",
+        title: "Request timed out",
+        detail:
+          "The request took too long and was stopped. Check your connection and try again.",
+        isUnavailable: true,
+      });
+    }
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    throw new DevApiError({
+      status: 0,
+      code: "network_unreachable",
+      title: "Upload service not connected yet",
+      detail:
+        "The upload service could not be reached. Nothing was saved for this part.",
       isUnavailable: true,
     });
   } finally {
@@ -609,4 +708,184 @@ export async function fetchListingPreview(
     }
     return { kind: "unavailable", message: problemMessage(error) };
   }
+}
+
+/* ---- D3 signing keys, chunked uploads, releases (fixed backend contract) ---- */
+
+export interface SigningKeyItem {
+  id: string;
+  label: string;
+  keyId?: string;
+  fingerprint?: string;
+  createdAt?: string;
+  revokedAt?: string | null;
+}
+
+export interface SigningKeyCreated {
+  id: string;
+  label: string;
+  keyId: string;
+  fingerprint: string;
+  createdAt: string;
+}
+
+export interface SigningEnvelope {
+  keyId: string;
+  alg: "ed25519";
+  sig: string;
+}
+
+export interface ReleaseItem {
+  id: string;
+  slug: string;
+  version: string;
+  state: string;
+  contentHash: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ReleaseSubmitResult {
+  releaseId: string;
+  /** Alias some shapes may carry instead of releaseId. */
+  id?: string;
+  slug: string;
+  version: string;
+  state: string;
+  contentHash: string;
+  status?: string;
+}
+
+export interface UploadPartInfo {
+  partNumber: number;
+  sha256?: string;
+  size?: number;
+}
+
+/**
+ * One upload session shape covering create (id/partSize/partCount/expiresAt)
+ * and stat (status/parts/expiresAt). `parts` elements may be part objects
+ * or bare part numbers depending on the backend response; callers normalize.
+ */
+export interface UploadSession {
+  id?: string;
+  status?: string;
+  partSize?: number;
+  partCount?: number;
+  parts?: Array<UploadPartInfo | number>;
+  expiresAt?: string;
+}
+
+export interface UploadPartResult {
+  partNumber: number;
+  sha256: string;
+  size: number;
+}
+
+export async function listSigningKeys(
+  orgId: string,
+): Promise<{ items: SigningKeyItem[] }> {
+  return devApiRequest<{ items: SigningKeyItem[] }>(
+    `/dev/v1/organizations/${seg(orgId)}/signing-keys`,
+  );
+}
+
+export async function registerSigningKey(
+  orgId: string,
+  label: string,
+  publicKeyPem: string,
+): Promise<SigningKeyCreated> {
+  return devApiRequest<SigningKeyCreated>(
+    `/dev/v1/organizations/${seg(orgId)}/signing-keys`,
+    { method: "POST", body: { label, publicKeyPem } },
+  );
+}
+
+export async function revokeSigningKey(
+  orgId: string,
+  id: string,
+): Promise<{ revoked: true }> {
+  return devApiRequest<{ revoked: true }>(
+    `/dev/v1/organizations/${seg(orgId)}/signing-keys/${seg(id)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function createUploadSession(
+  orgId: string,
+  filename: string,
+  totalSize: number,
+  partSize?: number,
+): Promise<UploadSession> {
+  return devApiRequest<UploadSession>(
+    `/dev/v1/organizations/${seg(orgId)}/uploads`,
+    {
+      method: "POST",
+      body: partSize ? { filename, totalSize, partSize } : { filename, totalSize },
+    },
+  );
+}
+
+export async function putUploadPart(
+  orgId: string,
+  uploadId: string,
+  partNumber: number,
+  chunk: Blob | ArrayBuffer | Uint8Array,
+): Promise<UploadPartResult> {
+  return devApiRawRequest<UploadPartResult>(
+    `/dev/v1/organizations/${seg(orgId)}/uploads/${seg(uploadId)}/parts/${seg(String(partNumber))}`,
+    {
+      method: "PUT",
+      body: chunk,
+      contentType: "application/octet-stream",
+      // Stable per part so a retry of the same part is the same logical write.
+      idempotencyKey: `upload-${uploadId}-part-${partNumber}`,
+    },
+  );
+}
+
+export async function getUploadSession(
+  orgId: string,
+  uploadId: string,
+): Promise<UploadSession> {
+  return devApiRequest<UploadSession>(
+    `/dev/v1/organizations/${seg(orgId)}/uploads/${seg(uploadId)}`,
+  );
+}
+
+export async function completeUpload(
+  orgId: string,
+  uploadId: string,
+  envelope: SigningEnvelope,
+  idempotencyKey?: string,
+): Promise<ReleaseSubmitResult> {
+  return devApiRequest<ReleaseSubmitResult>(
+    `/dev/v1/organizations/${seg(orgId)}/uploads/${seg(uploadId)}/complete`,
+    { method: "POST", body: { envelope }, idempotencyKey },
+  );
+}
+
+export async function submitReleaseManifest(
+  orgId: string,
+  manifest: AgentManifest,
+  envelope: SigningEnvelope,
+  idempotencyKey?: string,
+): Promise<ReleaseSubmitResult> {
+  return devApiRequest<ReleaseSubmitResult>(
+    `/dev/v1/organizations/${seg(orgId)}/releases`,
+    { method: "POST", body: { manifest, envelope }, idempotencyKey },
+  );
+}
+
+export async function listReleases(
+  orgId: string,
+): Promise<{ items: ReleaseItem[] }> {
+  return devApiRequest<{ items: ReleaseItem[] }>(
+    `/dev/v1/organizations/${seg(orgId)}/releases`,
+  );
+}
+
+/** SSE stream URL for one release's status events (session cookie auth). */
+export function releaseEventsUrl(orgId: string, releaseId: string): string {
+  return `${apiBaseUrl()}/dev/v1/organizations/${seg(orgId)}/releases/${seg(releaseId)}/events`;
 }

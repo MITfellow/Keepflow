@@ -568,113 +568,108 @@ paths:
       responses:
         "201": { description: Created }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/uploads:
+  /dev/v1/organizations/{orgId}/uploads:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
     post:
       tags: [listings]
-      summary: Initiate resumable multipart upload (transport up to 512 MiB)
+      summary: Create resumable upload session (D3, implemented)
       description: |
-        Server validates size/content-type, returns presigned part URLs.
-        Client uploads parts directly to object storage, then completes.
-        Workers type-sniff, scan (isolated), and re-check size/SHA-256.
-        Per-kind size caps enforced at initiation (oversize = 413):
-        package <= 50 MiB compressed (the resumable upload transport itself
-        accepts up to 512 MiB), assets per 03-data-model.md listing_assets
-        caps for their kind, fixtures <= 10 MiB.
-      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [kind, sizeBytes, sha256, contentType]
-              properties:
-                kind: { type: string, enum: [package, asset, fixture] }
-                listingId: { type: ["string", "null"] }
-                sizeBytes: { type: integer, maximum: 536870912, description: "Resumable-upload transport ceiling 512 MiB; per-kind caps are tighter: package <= 50 MiB compressed, assets per 03 listing_assets caps, fixtures <= 10 MiB." }
-                sha256: { type: string }
-                contentType: { type: string }
-      responses:
-        "201": { description: Session created, content: { application/json: { schema: { type: object, properties: { uploadId: { type: string }, partSize: { type: integer }, parts: { type: array, items: { type: object, properties: { partNumber: { type: integer }, url: { type: string }, expiresAt: { type: string, format: date-time } } } } } } } } }
-        "413": { description: Too large, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
-        default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/uploads/{uploadId}:
-    parameters:
-      - { name: uploadId, in: path, required: true, schema: { type: string } }
-    get:
-      tags: [listings]
-      summary: Get upload session (resume bitmap)
-      responses:
-        "200": { description: OK }
-        default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/uploads/{uploadId}:complete:
-    parameters:
-      - { name: uploadId, in: path, required: true, schema: { type: string } }
-    post:
-      tags: [listings]
-      summary: Complete upload (assemble, verify SHA-256, enqueue scan)
-      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, properties: { parts: { type: array, items: { type: object, properties: { partNumber: { type: integer }, etag: { type: string } } } } } }
-      responses:
-        "200": { description: Accepted for scanning }
-        default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/uploads/{uploadId}:parts:
-    parameters:
-      - { $ref: "#/components/parameters/OrgId" }
-      - { $ref: "#/components/parameters/ListingId" }
-      - { $ref: "#/components/parameters/ReleaseId" }
-      - { name: uploadId, in: path, required: true, schema: { type: string } }
-    post:
-      tags: [releases]
-      summary: Refresh presigned part URLs for a resumable upload (04-dev-api section 3)
-      description: |
-        Re-issues signed part URLs (15-min expiry) for missing parts of an
-        existing upload session scoped to this release. Same operation as
-        the top-level uploads resume in 04 section 3, nested under the
-        owning org/listing/release for cross-tenant 404 isolation.
+        Chunked-session protocol: create session, PUT parts, then complete.
+        Transport cap 512 MiB; assembly is capped by the archive limits
+        (<=50 MiB compressed) at completion. Max 5 active sessions per org.
       x-required-scopes: [agents:write]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
-            schema: { type: object, properties: { partNumbers: { type: array, items: { type: integer } } } }
+            schema: { type: object, required: [filename, totalSize], properties: { filename: { type: string }, totalSize: { type: integer }, partSize: { type: integer } } }
       responses:
-        "200": { description: Refreshed parts, content: { application/json: { schema: { type: object, properties: { uploadId: { type: string }, partSize: { type: integer }, parts: { type: array, items: { type: object, properties: { partNumber: { type: integer }, url: { type: string }, expiresAt: { type: string, format: date-time } } } } } } } } }
+        "201": { description: Created, content: { application/json: { schema: { type: object, properties: { id: { type: string }, partSize: { type: integer }, expiresAt: { type: string } } } } } }
+        "429": { $ref: "#/components/responses/Problem" }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases:
-    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
+  /dev/v1/organizations/{orgId}/uploads/{uploadId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: uploadId, in: path, required: true, schema: { type: string } } ]
     get:
-      tags: [releases]
-      summary: List releases
-      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Sort" } ]
+      tags: [listings]
+      summary: Get upload session and received parts (D3, implemented)
+      x-required-scopes: [agents:read]
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Release" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
         default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/uploads/{uploadId}/parts/{partNumber}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: uploadId, in: path, required: true, schema: { type: string } }, { name: partNumber, in: path, required: true, schema: { type: integer } } ]
+    put:
+      tags: [listings]
+      summary: Upload one part (raw bytes; idempotent overwrite; D3, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { partNumber: { type: integer }, sha256: { type: string }, size: { type: integer } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/uploads/{uploadId}/complete:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: uploadId, in: path, required: true, schema: { type: string } } ]
     post:
-      tags: [releases]
-      summary: Create draft release (semver must be strictly greater — invariant I2)
+      tags: [listings]
+      summary: Assemble parts and submit as a signed release (D3, implemented)
+      description: |
+        Assembles parts in order, scans the ZIP, verifies the Ed25519
+        envelope against an organization signing key, stores the release
+        (state submitted) and emits outbox events atomically. Duplicate
+        (agent, version, content hash) is a no-op 200.
+      x-required-scopes: [agents:write, releases:submit]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [semver, manifest, changelog]
-              properties:
-                semver: { type: string }
-                manifest: { type: object }
-                changelog: { type: string }
+            schema: { type: object, required: [envelope], properties: { envelope: { type: object, properties: { keyId: { type: string }, alg: { type: string, enum: [ed25519] }, sig: { type: string } } } } }
       responses:
-        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Release" } } } }
+        "201": { description: Stored, content: { application/json: { schema: { type: object } } } }
+        "200": { description: Unchanged (duplicate), content: { application/json: { schema: { type: object } } } }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Validation" }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}:
+  /dev/v1/organizations/{orgId}/releases:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [releases]
+      summary: List organization releases (D3, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [releases]
+      summary: Submit a release from an inline manifest or upload session (D3, implemented)
+      x-required-scopes: [agents:write, releases:submit]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { manifest: { type: object }, uploadId: { type: string }, envelope: { type: object } } }
+      responses:
+        "201": { description: Stored }
+        "200": { description: Unchanged (duplicate) }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/events:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: releaseId, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [releases]
+      summary: Release status stream (SSE; replays then live until stored; D3, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: Event stream (text/event-stream) }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/releases/{releaseId}:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     get:
       tags: [releases]
@@ -682,7 +677,7 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Release" } } } }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/checks:
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/checks:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     get:
       tags: [releases]
@@ -691,7 +686,7 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ReleaseCheck" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/submit:
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/submit:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     post:
       tags: [releases]
@@ -702,28 +697,7 @@ paths:
         "200": { description: Submitted }
         "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/events:
-    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
-    get:
-      tags: [releases]
-      summary: Release event stream (SSE; Last-Event-ID resume)
-      description: |
-        Content type text/event-stream. Event ids monotonic per release.
-        Heartbeat comment every 15s. Events: check, state, review, rollout, error.
-        Cross-tenant release id returns 404, never an empty stream.
-      parameters:
-        - name: Last-Event-ID
-          in: header
-          required: false
-          schema: { type: string }
-      responses:
-        "200":
-          description: Event stream
-          content:
-            text/event-stream:
-              schema: { type: string }
-        default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/rollout:
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/rollout:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     post:
       tags: [releases]
@@ -741,7 +715,7 @@ paths:
       responses:
         "201": { description: Rollout planned }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/rollout:pause:
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/rollout:pause:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     post:
       tags: [releases]
@@ -750,7 +724,7 @@ paths:
       responses:
         "200": { description: Paused }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/rollout:resume:
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/rollout:resume:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     post:
       tags: [releases]
@@ -759,7 +733,7 @@ paths:
       responses:
         "200": { description: Resumed }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/rollout:rollback:
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/rollout:rollback:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     post:
       tags: [releases]
@@ -1076,7 +1050,7 @@ paths:
       responses:
         "201": { description: Created }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/tests:
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/tests:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     get:
       tags: [releases]
@@ -1101,7 +1075,7 @@ paths:
       responses:
         "201": { description: Test run queued, content: { application/json: { schema: { $ref: "#/components/schemas/TestRun" } } } }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/releases/{releaseId}/evals:
+  /dev/v1/organizations/{orgId}/releases/{releaseId}/evals:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
     get:
       tags: [releases]

@@ -6,6 +6,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -775,5 +776,108 @@ export const listingPreviewTokens = pgTable(
   (table) => [
     index("listing_preview_tokens_org_idx").on(table.organizationId),
     index("listing_preview_tokens_agent_idx").on(table.agentId),
+  ],
+);
+
+/**
+ * Transactional outbox (D3, migration 0020): release lifecycle events
+ * written in the same transaction as the state change they describe.
+ * `published_at` is set by the relay once delivered; the per-row
+ * update guards on `published_at IS NULL`, so draining twice never
+ * moves a stamp. Payloads carry safe summaries only (no secrets).
+ */
+export const outboxEvents = pgTable(
+  "outbox_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    aggregateType: text("aggregate_type").notNull(),
+    aggregateId: uuid("aggregate_id").notNull(),
+    eventType: text("event_type").notNull(),
+    payload: jsonb("payload").notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("outbox_events_published_created_idx").on(table.publishedAt, table.createdAt),
+    index("outbox_events_aggregate_created_idx").on(
+      table.aggregateType,
+      table.aggregateId,
+      table.createdAt,
+      table.id,
+    ),
+  ],
+);
+
+/**
+ * Multipart upload sessions (D3, migration 0020): one row per
+ * in-flight ZIP upload. Part bytes live on disk under
+ * UPLOAD_DIR/<session id>/; only hashes/sizes are rows here.
+ * FKs are restrictive on the org/user side.
+ */
+export const uploadSessions = pgTable(
+  "upload_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    filename: text("filename").notNull(),
+    totalSize: bigint("total_size", { mode: "number" }).notNull(),
+    partSize: integer("part_size").notNull(),
+    status: text("status").notNull().default("open"), // open | completed
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("upload_sessions_org_status_expires_idx").on(
+      table.organizationId,
+      table.status,
+      table.expiresAt,
+    ),
+  ],
+);
+
+/** Uploaded parts (D3, migration 0020): composite PK, cascade with session. */
+export const uploadParts = pgTable(
+  "upload_parts",
+  {
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => uploadSessions.id, { onDelete: "cascade" }),
+    partNumber: integer("part_number").notNull(),
+    sha256: text("sha256").notNull(),
+    size: bigint("size", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.partNumber] })],
+);
+
+/**
+ * Per-organization release signing keys (D3, migration 0020): public
+ * Ed25519 keys trusted to sign manifests for this org. `keyId` is the
+ * first 16 hex chars of SHA-256(publicKeyPem); revoked keys never
+ * verify again. FKs are restrictive.
+ */
+export const orgSigningKeys = pgTable(
+  "org_signing_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    label: text("label").notNull(),
+    keyId: text("key_id").notNull(),
+    publicKeyPem: text("public_key_pem").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("org_signing_keys_org_key_unique").on(table.organizationId, table.keyId),
+    index("org_signing_keys_org_idx").on(table.organizationId),
   ],
 );

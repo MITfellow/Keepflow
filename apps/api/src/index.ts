@@ -3,7 +3,7 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import swagger from "@fastify/swagger";
 import { z } from "zod";
-import { pingDb } from "./db/client.js";
+import { getDb, pingDb } from "./db/client.js";
 import { registerRateLimit } from "./rateLimit.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCatalogRoutes } from "./routes/catalog.js";
@@ -19,6 +19,8 @@ import { registerWorkspaceExtraRoutes } from "./routes/workspaceExtras.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { registerDevOrgRoutes } from "./routes/devOrgs.js";
 import { registerDevAgentRoutes } from "./routes/devAgents.js";
+import { registerDevReleasesRoutes } from "./routes/devReleases.js";
+import { startOutboxRelay } from "./catalog/outbox.js";
 import { registerDevTokenRoutes } from "./routes/devTokens.js";
 import { registerDevOidcRoutes } from "./routes/devOidc.js";
 import { oidcConfigFromEnv, type OidcConfig } from "./auth/oidc.js";
@@ -175,7 +177,26 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerWorkspaceExtraRoutes(instance, config.databaseUrl);
     registerDevOrgRoutes(instance, config.databaseUrl);
     registerDevAgentRoutes(instance, config.databaseUrl);
+    registerDevReleasesRoutes(instance, config.databaseUrl);
     registerDevTokenRoutes(instance, config.databaseUrl);
+    // Outbox relay (D3): drains release events every 2s. Started only
+    // with a database configured; failures to start are logged, never
+    // fatal — the relay is unref'd and stopped on app close.
+    if (config.databaseUrl) {
+      try {
+        const relayDb = getDb(config.databaseUrl);
+        if (relayDb) {
+          const relay = startOutboxRelay(relayDb);
+          instance.addHook("onClose", async () => {
+            relay.stop();
+          });
+        }
+      } catch (err) {
+        console.error(
+          JSON.stringify({ msg: "outbox relay start failed", error: String(err).slice(0, 200) }),
+        );
+      }
+    }
     // SSO/OIDC (D1b): registered unconditionally so an unconfigured
     // deployment answers honest 503 not_configured (never a fake login).
     registerDevOidcRoutes(instance, { config: config.sso, databaseUrl: config.databaseUrl });
