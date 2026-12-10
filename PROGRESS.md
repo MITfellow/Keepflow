@@ -2,6 +2,17 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-10 — Portal D13 complete: hardening + release candidate (portal track done, D0–D13)
+
+- **Rate limits:** org-keyed portal buckets (upload 20/min, publish 10/min, eval 6/min) + per-IP token-spray bucket (30/min) on the DB-backed store; abuse suite (spraying, upload bomb, eval bomb, forged/replayed reviewer assertions) green.
+- **Consolidation:** 19 feature-local tables folded into `db/schema.ts`; drizzle journal completed to 0031 (fresh `db:migrate` now applies everything).
+- **Load/chaos:** short-run probe 9,795 req/25 s 0 errors p95 38 ms (`docs/evidence/d13-load.json`); chaos suite (relay exactly-once across restart, sweeper, scheduled publish, webhook kill-mid-delivery) 5/5.
+- **A11y/docs:** code-level audit (contrast computed, D1/D5 fixed with 44px hit areas; D2–D4 + manual passes recorded open), 97-code generated error catalog, RUNBOOK §7 portal operations.
+- **Fresh clone:** clone → frozen install → fresh DB migrations 0000–0031 clean → seed → verify; found + fixed runtime-host fresh-DB gap (global setup applies 0001–0004 under advisory lock; 140/140 on brand-new DB, coordinator-reproduced). Evidence `docs/evidence/d13-fresh-clone.json`.
+- **Outbox→webhook consumer** wired (dedupe on `outboxEventId`); stamp-before-consume tradeoff documented.
+- **Launch ready (owner actions only):** Render blueprint now includes `agentstore-api` + `agentstore-developer`; `keepflow.in` → `agentstore-app` per owner direction (subdomains later). `pnpm audit --prod` clean. Final report: `docs/audit-report-portal.md`.
+- **Portal track D0–D13 complete.** Remaining anywhere: owner Render/provider actions (LAUNCH.md §B/§C), physical hardware-key pass, D2–D4 a11y tokens, schema CHECK-in-drizzle cosmetic, G14 deadline clock completion — all recorded, none hidden.
+
 ## 2026-12-10 — Batch D9 + D11 + D12 integrated (parallel build-out, coordinator-wired)
 
 - **D9 Finance:** statements (immutable finalize, idempotent generate), test-mode payouts (KYB-gated, holds, failure injection), disputes with labelled test reversals, reconciliation, honest KYB `not_configured`; finance UI (hub/earnings/payouts/tax). Migrations 0028+0031.

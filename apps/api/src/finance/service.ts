@@ -1,27 +1,21 @@
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
-import {
-  bigint,
-  boolean,
-  index,
-  jsonb,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-  uuid,
-} from "drizzle-orm/pg-core";
 import { recordAudit } from "../audit.js";
 import { ListingError, type ListingField } from "../catalog/devListings.js";
 import type { Db } from "../db/client.js";
 import {
   agents,
+  financeDisputes,
+  financeHolds,
   ledgerEntries,
   organizations,
+  payouts,
+  publisherStatements,
   publishers,
   runs,
-  users,
 } from "../db/schema.js";
+
+export { financeDisputes, financeHolds, payouts, publisherStatements };
 import { getMembership } from "../orgs/service.js";
 
 /**
@@ -29,12 +23,10 @@ import { getMembership } from "../orgs/service.js";
  * from completed production runs, monthly statements, test-mode
  * payouts, KYB gating, fraud holds, and reconciliation on /dev/v1.
  *
- * Tables are defined LOCALLY in this file (migration 0028) instead of
- * src/db/schema.ts: another agent owns schema.ts/index.ts right now,
- * so the coordinator folds these pgTable definitions into schema.ts
- * when wiring routes (the SQL migration already matches exactly).
- * The Db type is drizzle over the central schema; these local tables
- * query fine through it (same pattern as pricing/pricing.ts, D8).
+ * Tables live in src/db/schema.ts (folded in D13 from the former
+ * local definitions here; migrations 0028/0031) and are re-exported
+ * above so existing callers importing them from this module keep
+ * working.
  *
  * Tenancy: every entry point resolves org membership first
  * (getMembership -> 404 for non-members/cross-org, no existence leak).
@@ -87,79 +79,6 @@ export class FinanceError extends Error {
     this.fields = fields;
   }
 }
-
-/* ------------------------------ tables ------------------------------ */
-
-export const publisherStatements = pgTable(
-  "publisher_statements",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    period: text("period").notNull(), // YYYY-MM
-    currency: text("currency").notNull().default("USD"),
-    grossMinor: bigint("gross_minor", { mode: "number" }).notNull(),
-    feeMinor: bigint("fee_minor", { mode: "number" }).notNull(),
-    netMinor: bigint("net_minor", { mode: "number" }).notNull(),
-    status: text("status").notNull().default("draft"), // draft | finalized
-    document: jsonb("document").notNull().default({}),
-    generatedBy: uuid("generated_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    finalizedAt: timestamp("finalized_at", { withTimezone: true }),
-  },
-  (table) => [
-    unique("publisher_statements_org_period_currency_unique").on(
-      table.organizationId,
-      table.period,
-      table.currency,
-    ),
-  ],
-);
-
-export const payouts = pgTable(
-  "payouts",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    statementId: uuid("statement_id")
-      .notNull()
-      .references(() => publisherStatements.id, { onDelete: "restrict" }),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
-    currency: text("currency").notNull().default("USD"),
-    provider: text("provider").notNull().default("test_mode"),
-    status: text("status").notNull().default("pending"), // pending | paid | failed | held
-    providerRef: text("provider_ref"),
-    failureReason: text("failure_reason"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    paidAt: timestamp("paid_at", { withTimezone: true }),
-  },
-  (table) => [
-    unique("payouts_statement_unique").on(table.statementId),
-    index("payouts_organization_idx").on(table.organizationId),
-  ],
-);
-
-export const financeHolds = pgTable(
-  "finance_holds",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
-    reason: text("reason").notNull(),
-    active: boolean("active").notNull().default(true),
-    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    releasedAt: timestamp("released_at", { withTimezone: true }),
-  },
-  (table) => [
-    index("finance_holds_organization_active_idx").on(table.organizationId, table.active),
-  ],
-);
 
 export type PublisherStatementRow = typeof publisherStatements.$inferSelect;
 export type PayoutRow = typeof payouts.$inferSelect;
@@ -1103,37 +1022,9 @@ export const reconcile = reconcileFinance;
 
 /* --------------------------- disputes (D9 completion) --------------------------- */
 
-/**
- * Local table (migration 0031), same pattern as the 0028 tables
- * above: defined here instead of schema.ts, mirroring the SQL
- * exactly. statement_id / payout_id are nullable links; kinds and
- * statuses are CHECK-constrained in SQL and validated here.
- */
-export const financeDisputes = pgTable(
-  "finance_disputes",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    statementId: uuid("statement_id").references(() => publisherStatements.id, { onDelete: "restrict" }),
-    payoutId: uuid("payout_id").references(() => payouts.id, { onDelete: "restrict" }),
-    kind: text("kind").notNull(), // refund | chargeback | payout_failure
-    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
-    currency: text("currency").notNull().default("USD"),
-    status: text("status").notNull().default("open"), // open | resolved | rejected
-    resolutionNote: text("resolution_note").notNull().default(""),
-    reversalTxId: text("reversal_tx_id"),
-    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
-  },
-  (table) => [
-    index("finance_disputes_organization_idx").on(table.organizationId),
-    index("finance_disputes_organization_status_idx").on(table.organizationId, table.status),
-  ],
-);
-
+/* finance_disputes lives in db/schema.ts (folded in D13; migration
+ * 0031; statement_id / payout_id are nullable links; kinds and
+ * statuses are CHECK-constrained in SQL and validated here). */
 export type FinanceDisputeRow = typeof financeDisputes.$inferSelect;
 
 export const DISPUTE_KINDS = ["refund", "chargeback", "payout_failure"] as const;

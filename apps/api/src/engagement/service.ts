@@ -1,26 +1,31 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
-import {
-  boolean,
-  index,
-  integer,
-  jsonb,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-  uuid,
-} from "drizzle-orm/pg-core";
 import type { Db } from "../db/client.js";
 import {
   agents,
   organizations,
   publishers,
+  reports,
+  reviewResponses,
   reviews,
   runEvents,
+  runShares,
   runs,
-  users,
+  supportMessages,
+  supportThreads,
+  webhookDeliveries,
+  webhookEndpoints,
 } from "../db/schema.js";
+
+export {
+  reports,
+  reviewResponses,
+  runShares,
+  supportMessages,
+  supportThreads,
+  webhookDeliveries,
+  webhookEndpoints,
+};
 import { recordAudit } from "../audit.js";
 import { requireMember } from "../auth.js";
 import { assertMember, assertWriteRole } from "../catalog/devListings.js";
@@ -35,10 +40,9 @@ import { redactSecrets } from "../gateway/redact.js";
 import { decryptSecret, encryptSecret } from "../gateway/vault.js";
 
 /**
- * Engagement service (D11, migration 0029 — tables defined LOCALLY
- * here, not in db/schema.ts, so this workstream never collides with
- * parallel schema edits; the coordinator folds these into schema.ts
- * later, mirroring the D10 analytics pattern).
+ * Engagement service (D11, migration 0029 — tables in db/schema.ts,
+ * folded in D13 from the former local definitions here; re-exported
+ * above so existing callers keep working).
  *
  * Surfaces: consumer agent reports + reviewer triage, publisher
  * responses to consumer reviews, consumer<->publisher support
@@ -58,8 +62,8 @@ import { decryptSecret, encryptSecret } from "../gateway/vault.js";
  *     `secret` exactly once. The server stores only a vault envelope
  *     (gateway/vault.ts encryptSecret, AES-256-GCM under the KEK) of
  *     that secret in webhook_endpoints.secret_hash — the column name
- *     is retained from the build spec; rename to secret_envelope on
- *     the schema fold-in.
+ *     is retained from the build spec and was kept verbatim in the
+ *     D13 schema fold-in (a rename would need its own migration).
  *   - Each delivery POSTs JSON {event_type, data, delivery_id} with
  *     header `X-AgentStore-Signature: sha256=<hex>` where the HMAC
  *     key is the secret string's UTF-8 bytes and the message is the
@@ -89,156 +93,6 @@ export class EngagementError extends Error {
     this.fields = fields;
   }
 }
-
-/* --------------------------- local tables --------------------------- */
-
-export const reports = pgTable(
-  "reports",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    agentId: uuid("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "restrict" }),
-    version: text("version"),
-    reporterUserId: uuid("reporter_user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "restrict" }),
-    reason: text("reason").notNull(),
-    details: text("details").notNull().default(""),
-    status: text("status").notNull().default("open"), // open|triaged|resolved|dismissed
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    index("reports_status_created_idx").on(table.status, table.createdAt),
-    index("reports_agent_created_idx").on(table.agentId, table.createdAt),
-  ],
-);
-
-export const reviewResponses = pgTable(
-  "review_responses",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    reviewId: uuid("review_id")
-      .notNull()
-      .references(() => reviews.id, { onDelete: "restrict" }),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    authorUserId: uuid("author_user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "restrict" }),
-    body: text("body").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("review_responses_review_id_unique").on(table.reviewId),
-    index("review_responses_organization_idx").on(table.organizationId),
-  ],
-);
-
-export const supportThreads = pgTable(
-  "support_threads",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "restrict" }),
-    consumerWorkspaceId: text("consumer_workspace_id").notNull(),
-    subject: text("subject").notNull(),
-    status: text("status").notNull().default("open"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    index("support_threads_organization_created_idx").on(table.organizationId, table.createdAt),
-    index("support_threads_consumer_workspace_idx").on(table.consumerWorkspaceId),
-  ],
-);
-
-export const supportMessages = pgTable(
-  "support_messages",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    threadId: uuid("thread_id")
-      .notNull()
-      .references(() => supportThreads.id, { onDelete: "cascade" }),
-    authorKind: text("author_kind").notNull(), // consumer | publisher
-    authorId: text("author_id").notNull(),
-    body: text("body").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [index("support_messages_thread_created_idx").on(table.threadId, table.createdAt, table.id)],
-);
-
-export const runShares = pgTable(
-  "run_shares",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    runId: uuid("run_id")
-      .notNull()
-      .references(() => runs.id, { onDelete: "cascade" }),
-    workspaceId: text("workspace_id").notNull(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    tokenHash: text("token_hash").notNull().unique(),
-    scope: text("scope").notNull().default("summary"),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    createdBy: uuid("created_by")
-      .notNull()
-      .references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [index("run_shares_run_idx").on(table.runId)],
-);
-
-export const webhookEndpoints = pgTable(
-  "webhook_endpoints",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    url: text("url").notNull(),
-    /** Vault envelope of the signing secret — NOT a hash (see header). */
-    secretHash: text("secret_hash").notNull(),
-    events: jsonb("events").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
-    enabled: boolean("enabled").notNull().default(true),
-    failureCount: integer("failure_count").notNull().default(0),
-    createdBy: uuid("created_by")
-      .notNull()
-      .references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [index("webhook_endpoints_organization_idx").on(table.organizationId)],
-);
-
-export const webhookDeliveries = pgTable(
-  "webhook_deliveries",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    endpointId: uuid("endpoint_id")
-      .notNull()
-      .references(() => webhookEndpoints.id, { onDelete: "cascade" }),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    eventType: text("event_type").notNull(),
-    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
-    status: text("status").notNull().default("pending"), // pending|delivered|failed|dead ('failed' reserved; retries stay 'pending' until dead)
-    attempts: integer("attempts").notNull().default(0),
-    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
-    lastError: text("last_error").notNull().default(""),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
-  },
-  (table) => [
-    index("webhook_deliveries_due_idx").on(table.status, table.nextAttemptAt, table.createdAt),
-    index("webhook_deliveries_endpoint_created_idx").on(table.endpointId, table.createdAt),
-  ],
-);
 
 type ReportRow = typeof reports.$inferSelect;
 type ResponseRow = typeof reviewResponses.$inferSelect;
@@ -1471,12 +1325,14 @@ export function startWebhookWorker(
 
 /**
  * Outbox consumer hook (D11 -> D13 wiring): the outbox relay
- * (catalog/outbox.ts) currently only stamps published_at. When the
- * coordinator extends the relay to consume events, it calls this
- * per drained event (idempotent receivers dedupe on delivery_id;
- * dispatch itself is insert-only, so re-consuming an event enqueues
- * again — consumers must key on the outbox event id and skip events
- * they have already consumed).
+ * (catalog/outbox.ts) stamps published_at and then hands each drained
+ * event to this consumer. Consumption is idempotent on the outbox
+ * event id: deliveries carry `outboxEventId` in their payload, and a
+ * replay that finds an existing delivery for the same outbox event
+ * (same organization) is deduped without enqueueing again. (There is
+ * no unique constraint backing this check, so it dedupes sequential
+ * replays; receivers still dedupe on delivery_id — delivery remains
+ * at-least-once.)
  *
  * Mapped event types are the ones actually emitted today
  * (catalog/releases.ts, catalog/reviewDecisions.ts):
@@ -1495,12 +1351,30 @@ export async function consumeEngagementEvent(
     eventType: string;
     payload?: Record<string, unknown>;
   },
-): Promise<{ enqueued: number; deliveryIds: string[]; ignored: boolean }> {
+): Promise<{ enqueued: number; deliveryIds: string[]; ignored: boolean; deduped: boolean }> {
   if (!(ENGAGEMENT_EVENT_TYPES as readonly string[]).includes(event.eventType)) {
-    return { enqueued: 0, deliveryIds: [], ignored: true };
+    return { enqueued: 0, deliveryIds: [], ignored: true, deduped: false };
+  }
+  if (event.id) {
+    const existing = await db
+      .select({ id: webhookDeliveries.id })
+      .from(webhookDeliveries)
+      .where(
+        and(
+          eq(webhookDeliveries.organizationId, event.organizationId),
+          sql`${webhookDeliveries.payload} ->> 'outboxEventId' = ${event.id}`,
+        ),
+      )
+      .limit(1);
+    if (existing[0]) {
+      return { enqueued: 0, deliveryIds: [], ignored: false, deduped: true };
+    }
   }
   const data: Record<string, unknown> = { ...(event.payload ?? {}) };
-  if (event.id) data.outbox_event_id = event.id;
+  if (event.id) {
+    data.outboxEventId = event.id;
+    data.outbox_event_id = event.id;
+  }
   if (event.aggregateId) data.aggregate_id = event.aggregateId;
   if (event.aggregateType) data.aggregate_type = event.aggregateType;
   const result = await dispatchWebhookEvent(db, {
@@ -1508,5 +1382,5 @@ export async function consumeEngagementEvent(
     eventType: event.eventType,
     payload: data,
   });
-  return { ...result, ignored: false };
+  return { ...result, ignored: false, deduped: false };
 }

@@ -1,11 +1,30 @@
 # Render blueprint for AgentStore (keepflow.in).
 #
 # Create these services from this blueprint in the Render dashboard, then:
-# - attach custom domain keepflow.in      -> keepflow-marketing
-# - attach custom domain docs.keepflow.in -> keepflow-docs
-# - attach custom domain app.keepflow.in  -> agentstore-app
+# - attach custom domain keepflow.in      -> agentstore-app (storefront)
+# - attach custom domain docs.keepflow.in -> keepflow-docs (when ready;
+#   until then docs serve from their onrender URL)
+# The marketing static site (keepflow-marketing) serves from its onrender
+# URL for now; point www.keepflow.in at it via a dashboard redirect if
+# wanted. Subdomains for the developer portal (dev.keepflow.in) come
+# later — the service below is ready to attach one.
 # The previous static service ("keepflow", publish path ".") must be
 # deleted or repointed — its root files no longer exist in this repo.
+#
+# - set agentstore-app env NEXT_PUBLIC_API_BASE_URL to the agentstore-api
+#   service URL BEFORE its first build (NEXT_PUBLIC_* are build-time), and
+#   agentstore-api env CORS_ORIGIN=https://keepflow.in (plus the developer
+#   portal origin when attached).
+# - set agentstore-developer env NEXT_PUBLIC_DEV_API_BASE_URL to the
+#   agentstore-api service URL BEFORE its first build.
+# - set agentstore-api secrets (sync:false below): DATABASE_URL (external
+#   Postgres — migrations 0000-0031 apply via the start command), plus
+#   production-required VAULT_MASTER_KEY (base64 32 bytes) and
+#   PAYMENT_WEBHOOK_SECRET. The start command runs drizzle migrations
+#   (journal covers 0000-0031) before booting the API.
+# Review Console (apps/review) is intentionally NOT in this blueprint:
+# it is internal-only by design (D6 SSO + hardware-key gate) and must
+# never get a public ingress.
 #
 # Analytics: GTM-W465H4F7 / GA4 G-11DHLHNSE7 are preserved via defaults in
 # apps/marketing/src/lib/site.ts and apps/docs/src/lib/site.ts (env
@@ -79,3 +98,40 @@ services:
         value: production
       - key: NODE_VERSION
         value: "22"
+      # Build-time: set to the agentstore-api service URL before first build.
+      - key: NEXT_PUBLIC_API_BASE_URL
+        sync: false
+
+  - type: web
+    name: agentstore-api
+    runtime: node
+    buildCommand: corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile --prod=false && pnpm --filter @agentstore/api build
+    startCommand: corepack enable && pnpm --filter @agentstore/api db:migrate && node apps/api/dist/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: CORS_ORIGIN
+        value: "https://keepflow.in,https://agentstore-developer.onrender.com"
+      # Secrets — set in dashboard (never commit values):
+      - key: DATABASE_URL
+        sync: false
+      - key: VAULT_MASTER_KEY
+        sync: false
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+
+  - type: web
+    name: agentstore-developer
+    runtime: node
+    buildCommand: corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile --prod=false && pnpm --filter @agentstore/developer exec next build
+    startCommand: corepack enable && pnpm --filter @agentstore/developer exec next start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Build-time: set to the agentstore-api service URL before first build.
+      - key: NEXT_PUBLIC_DEV_API_BASE_URL
+        sync: false

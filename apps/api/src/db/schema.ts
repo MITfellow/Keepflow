@@ -1129,3 +1129,440 @@ export const appeals = pgTable(
   },
   (table) => [index("appeals_status_created_idx").on(table.status, table.createdAt)],
 );
+
+/* Portal D8-D12 tables (folded in D13): definitions copied verbatim
+ * from the feature-local pgTable blocks in pricing/pricing.ts (D8,
+ * migration 0024), finance/service.ts (D9, migrations 0028/0031),
+ * analytics/service.ts (D10, migration 0025), engagement/service.ts
+ * (D11, migration 0029), preview/service.ts (D12, migration 0030)
+ * and auth/oidcExchange.ts (D7, migration 0027). Services now import
+ * (and re-export for their existing callers) these central tables. */
+
+export const orgCiTrustedPublishers = pgTable(
+  "org_ci_trusted_publishers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    repo: text("repo").notNull(),
+    ref: text("ref").notNull(),
+    workflow: text("workflow").notNull().default(""),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("org_ci_trusted_publishers_org_repo_ref_workflow_unique").on(
+      table.organizationId,
+      table.repo,
+      table.ref,
+      table.workflow,
+    ),
+    index("org_ci_trusted_publishers_organization_idx").on(table.organizationId),
+  ],
+);
+
+export const pricingPlans = pgTable(
+  "pricing_plans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "restrict" }),
+    name: text("name").notNull(),
+    model: text("model").notNull(),
+    amountMinor: integer("amount_minor"),
+    currency: text("currency"),
+    displayText: text("display_text").notNull(),
+    trialRunCount: integer("trial_run_count").notNull().default(0),
+    maxCostPerRunMinor: integer("max_cost_per_run_minor"),
+    effectiveAt: timestamp("effective_at", { withTimezone: true }).notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("pricing_plans_agent_effective_idx").on(table.agentId, table.effectiveAt),
+    index("pricing_plans_organization_idx").on(table.organizationId),
+  ],
+);
+
+export const promoCodes = pgTable(
+  "promo_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    codeHash: text("code_hash").notNull(),
+    kind: text("kind").notNull(), // percent_off | amount_off_minor
+    value: integer("value").notNull(),
+    maxRedemptions: integer("max_redemptions"),
+    redeemedCount: integer("redeemed_count").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("promo_codes_organization_hash_unique").on(table.organizationId, table.codeHash),
+    index("promo_codes_organization_idx").on(table.organizationId),
+  ],
+);
+
+export const promoRedemptions = pgTable(
+  "promo_redemptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    promoId: uuid("promo_id")
+      .notNull()
+      .references(() => promoCodes.id, { onDelete: "restrict" }),
+    // Consumer workspace id as plain text (see migration 0024 header).
+    workspaceId: text("workspace_id").notNull(),
+    redeemedAt: timestamp("redeemed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("promo_redemptions_promo_workspace_unique").on(table.promoId, table.workspaceId),
+    index("promo_redemptions_promo_idx").on(table.promoId),
+  ],
+);
+
+export const publisherStatements = pgTable(
+  "publisher_statements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    period: text("period").notNull(), // YYYY-MM
+    currency: text("currency").notNull().default("USD"),
+    grossMinor: bigint("gross_minor", { mode: "number" }).notNull(),
+    feeMinor: bigint("fee_minor", { mode: "number" }).notNull(),
+    netMinor: bigint("net_minor", { mode: "number" }).notNull(),
+    status: text("status").notNull().default("draft"), // draft | finalized
+    document: jsonb("document").notNull().default({}),
+    generatedBy: uuid("generated_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    finalizedAt: timestamp("finalized_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("publisher_statements_org_period_currency_unique").on(
+      table.organizationId,
+      table.period,
+      table.currency,
+    ),
+  ],
+);
+
+export const payouts = pgTable(
+  "payouts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    statementId: uuid("statement_id")
+      .notNull()
+      .references(() => publisherStatements.id, { onDelete: "restrict" }),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    currency: text("currency").notNull().default("USD"),
+    provider: text("provider").notNull().default("test_mode"),
+    status: text("status").notNull().default("pending"), // pending | paid | failed | held
+    providerRef: text("provider_ref"),
+    failureReason: text("failure_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("payouts_statement_unique").on(table.statementId),
+    index("payouts_organization_idx").on(table.organizationId),
+  ],
+);
+
+export const financeHolds = pgTable(
+  "finance_holds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    reason: text("reason").notNull(),
+    active: boolean("active").notNull().default(true),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("finance_holds_organization_active_idx").on(table.organizationId, table.active),
+  ],
+);
+
+export const financeDisputes = pgTable(
+  "finance_disputes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    statementId: uuid("statement_id").references(() => publisherStatements.id, { onDelete: "restrict" }),
+    payoutId: uuid("payout_id").references(() => payouts.id, { onDelete: "restrict" }),
+    kind: text("kind").notNull(), // refund | chargeback | payout_failure
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    currency: text("currency").notNull().default("USD"),
+    status: text("status").notNull().default("open"), // open | resolved | rejected
+    resolutionNote: text("resolution_note").notNull().default(""),
+    reversalTxId: text("reversal_tx_id"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("finance_disputes_organization_idx").on(table.organizationId),
+    index("finance_disputes_organization_status_idx").on(table.organizationId, table.status),
+  ],
+);
+
+export const agentMetricRollups = pgTable(
+  "agent_metric_rollups",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "restrict",
+    }),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    agentSlug: text("agent_slug").notNull(),
+    version: text("version"),
+    metric: text("metric").notNull(),
+    valueBp: integer("value_bp").notNull(),
+    sampleSize: integer("sample_size").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    windowEnd: timestamp("window_end", { withTimezone: true }).notNull(),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("agent_metric_rollups_agent_metric_window_unique").on(
+      table.agentId,
+      table.metric,
+      table.windowEnd,
+    ),
+    index("agent_metric_rollups_organization_idx").on(table.organizationId),
+    index("agent_metric_rollups_slug_window_idx").on(table.agentSlug, table.windowEnd),
+  ],
+);
+
+export const reports = pgTable(
+  "reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "restrict" }),
+    version: text("version"),
+    reporterUserId: uuid("reporter_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    reason: text("reason").notNull(),
+    details: text("details").notNull().default(""),
+    status: text("status").notNull().default("open"), // open|triaged|resolved|dismissed
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("reports_status_created_idx").on(table.status, table.createdAt),
+    index("reports_agent_created_idx").on(table.agentId, table.createdAt),
+  ],
+);
+
+export const reviewResponses = pgTable(
+  "review_responses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reviewId: uuid("review_id")
+      .notNull()
+      .references(() => reviews.id, { onDelete: "restrict" }),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    authorUserId: uuid("author_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("review_responses_review_id_unique").on(table.reviewId),
+    index("review_responses_organization_idx").on(table.organizationId),
+  ],
+);
+
+export const supportThreads = pgTable(
+  "support_threads",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "restrict" }),
+    consumerWorkspaceId: text("consumer_workspace_id").notNull(),
+    subject: text("subject").notNull(),
+    status: text("status").notNull().default("open"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("support_threads_organization_created_idx").on(table.organizationId, table.createdAt),
+    index("support_threads_consumer_workspace_idx").on(table.consumerWorkspaceId),
+  ],
+);
+
+export const supportMessages = pgTable(
+  "support_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => supportThreads.id, { onDelete: "cascade" }),
+    authorKind: text("author_kind").notNull(), // consumer | publisher
+    authorId: text("author_id").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("support_messages_thread_created_idx").on(table.threadId, table.createdAt, table.id)],
+);
+
+export const runShares = pgTable(
+  "run_shares",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id").notNull(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    scope: text("scope").notNull().default("summary"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("run_shares_run_idx").on(table.runId)],
+);
+
+export const webhookEndpoints = pgTable(
+  "webhook_endpoints",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    url: text("url").notNull(),
+    /** Vault envelope of the signing secret — NOT a hash (see header). */
+    secretHash: text("secret_hash").notNull(),
+    events: jsonb("events").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    enabled: boolean("enabled").notNull().default(true),
+    failureCount: integer("failure_count").notNull().default(0),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("webhook_endpoints_organization_idx").on(table.organizationId)],
+);
+
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    endpointId: uuid("endpoint_id")
+      .notNull()
+      .references(() => webhookEndpoints.id, { onDelete: "cascade" }),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    eventType: text("event_type").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: text("status").notNull().default("pending"), // pending|delivered|failed|dead ('failed' reserved; retries stay 'pending' until dead)
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    lastError: text("last_error").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("webhook_deliveries_due_idx").on(table.status, table.nextAttemptAt, table.createdAt),
+    index("webhook_deliveries_endpoint_created_idx").on(table.endpointId, table.createdAt),
+  ],
+);
+
+export const previewChannels = pgTable(
+  "preview_channels",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "restrict" }),
+    agentSlug: text("agent_slug").notNull(),
+    version: text("version").notNull(),
+    name: text("name"),
+    status: text("status").notNull().default("open"), // open | closed
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("preview_channels_organization_idx").on(table.organizationId),
+    index("preview_channels_agent_idx").on(table.agentId),
+  ],
+);
+
+export const previewInvites = pgTable(
+  "preview_invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    channelId: uuid("channel_id")
+      .notNull()
+      .references(() => previewChannels.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    /** SHA-256 hex of the bearer token; the token itself is shown once. */
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
+    redeemedBy: uuid("redeemed_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("preview_invites_token_hash_unique").on(table.tokenHash),
+    index("preview_invites_channel_created_idx").on(table.channelId, table.createdAt),
+    index("preview_invites_redeemed_by_idx").on(table.redeemedBy),
+  ],
+);
+
+export const editorialPicks = pgTable(
+  "editorial_picks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "restrict" }),
+    placement: text("placement").notNull().default("featured"),
+    label: text("label").notNull().default("Editorial pick"),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("editorial_picks_agent_id_unique").on(table.agentId),
+    index("editorial_picks_placement_idx").on(table.placement),
+  ],
+);

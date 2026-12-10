@@ -50,9 +50,18 @@ export async function emitOutbox(
   return inserted.map((r) => r.id);
 }
 
+export interface OutboxDrainedEvent {
+  id: string;
+  organizationId: string;
+  eventType: string;
+  aggregateId: string;
+  payload: Record<string, unknown>;
+}
+
 export interface DrainOutboxResult {
   delivered: number;
   ids: string[];
+  events: OutboxDrainedEvent[];
 }
 
 /**
@@ -67,21 +76,40 @@ export async function drainOutbox(
   const limit = opts.limit ?? 100;
   const now = opts.now ?? new Date();
   const pending = await db
-    .select({ id: outboxEvents.id })
+    .select({
+      id: outboxEvents.id,
+      organizationId: outboxEvents.organizationId,
+      eventType: outboxEvents.eventType,
+      aggregateId: outboxEvents.aggregateId,
+      payload: outboxEvents.payload,
+    })
     .from(outboxEvents)
     .where(isNull(outboxEvents.publishedAt))
     .orderBy(asc(outboxEvents.createdAt), asc(outboxEvents.id))
     .limit(limit);
   const ids: string[] = [];
+  const events: OutboxDrainedEvent[] = [];
   for (const row of pending) {
     const updated = await db
       .update(outboxEvents)
       .set({ publishedAt: now })
       .where(and(eq(outboxEvents.id, row.id), isNull(outboxEvents.publishedAt)))
       .returning({ id: outboxEvents.id });
-    if (updated[0]) ids.push(updated[0].id);
+    if (updated[0]) {
+      ids.push(updated[0].id);
+      events.push({
+        id: row.id,
+        organizationId: row.organizationId,
+        eventType: row.eventType,
+        aggregateId: row.aggregateId,
+        payload:
+          row.payload !== null && typeof row.payload === "object" && !Array.isArray(row.payload)
+            ? (row.payload as Record<string, unknown>)
+            : {},
+      });
+    }
   }
-  return { delivered: ids.length, ids };
+  return { delivered: ids.length, ids, events };
 }
 
 export interface OutboxRelayHandle {
@@ -93,13 +121,19 @@ export interface OutboxRelayHandle {
  * keeps a process (or a test run) alive; overlapping ticks are
  * skipped. Errors are logged as one JSON line and never thrown.
  */
-export function startOutboxRelay(db: Db): OutboxRelayHandle {
+export function startOutboxRelay(
+  db: Db,
+  opts: { onDelivered?: (events: OutboxDrainedEvent[]) => void | Promise<void> } = {},
+): OutboxRelayHandle {
   let running = false;
   const tick = async (): Promise<void> => {
     if (running) return;
     running = true;
     try {
-      await drainOutbox(db);
+      const drained = await drainOutbox(db);
+      if (opts.onDelivered && drained.events.length > 0) {
+        await opts.onDelivered(drained.events);
+      }
     } catch (err) {
       console.error(
         JSON.stringify({ msg: "outbox relay error", error: String(err).slice(0, 200) }),

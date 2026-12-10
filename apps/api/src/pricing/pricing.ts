@@ -1,14 +1,5 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import {
-  index,
-  integer,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-  uuid,
-} from "drizzle-orm/pg-core";
 import { recordAudit } from "../audit.js";
 import {
   assertMember,
@@ -16,18 +7,17 @@ import {
   type ListingField,
 } from "../catalog/devListings.js";
 import type { Db } from "../db/client.js";
-import { agents, organizations, publishers, users } from "../db/schema.js";
+import { agents, pricingPlans, promoCodes, promoRedemptions, publishers } from "../db/schema.js";
+
+export { pricingPlans, promoCodes, promoRedemptions };
 
 /**
  * Developer Portal pricing service (D8): immutable per-agent price
  * versions, promo codes, and redemptions on /dev/v1.
  *
- * Tables are defined LOCALLY in this file (migration 0024) instead of
- * src/db/schema.ts: another agent owns schema.ts/index.ts right now,
- * so the coordinator folds these pgTable definitions into schema.ts
- * when wiring routes (the SQL migration already matches exactly).
- * The Db type is drizzle over the central schema; these local tables
- * query fine through it (same pattern as any out-of-schema table).
+ * Tables live in src/db/schema.ts (folded in D13 from the former
+ * local definitions here; migration 0024) and are re-exported below
+ * so existing callers importing them from this module keep working.
  *
  * Tenancy: every entry point resolves org membership first
  * (assertMember -> 404 for non-members/cross-org, no existence leak),
@@ -63,74 +53,6 @@ export class PricingError extends Error {
     this.fields = fields;
   }
 }
-
-/* ------------------------------ tables ------------------------------ */
-
-export const pricingPlans = pgTable(
-  "pricing_plans",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    agentId: uuid("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "restrict" }),
-    name: text("name").notNull(),
-    model: text("model").notNull(),
-    amountMinor: integer("amount_minor"),
-    currency: text("currency"),
-    displayText: text("display_text").notNull(),
-    trialRunCount: integer("trial_run_count").notNull().default(0),
-    maxCostPerRunMinor: integer("max_cost_per_run_minor"),
-    effectiveAt: timestamp("effective_at", { withTimezone: true }).notNull(),
-    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    index("pricing_plans_agent_effective_idx").on(table.agentId, table.effectiveAt),
-    index("pricing_plans_organization_idx").on(table.organizationId),
-  ],
-);
-
-export const promoCodes = pgTable(
-  "promo_codes",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    codeHash: text("code_hash").notNull(),
-    kind: text("kind").notNull(), // percent_off | amount_off_minor
-    value: integer("value").notNull(),
-    maxRedemptions: integer("max_redemptions"),
-    redeemedCount: integer("redeemed_count").notNull().default(0),
-    expiresAt: timestamp("expires_at", { withTimezone: true }),
-    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("promo_codes_organization_hash_unique").on(table.organizationId, table.codeHash),
-    index("promo_codes_organization_idx").on(table.organizationId),
-  ],
-);
-
-export const promoRedemptions = pgTable(
-  "promo_redemptions",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    promoId: uuid("promo_id")
-      .notNull()
-      .references(() => promoCodes.id, { onDelete: "restrict" }),
-    // Consumer workspace id as plain text (see migration 0024 header).
-    workspaceId: text("workspace_id").notNull(),
-    redeemedAt: timestamp("redeemed_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("promo_redemptions_promo_workspace_unique").on(table.promoId, table.workspaceId),
-    index("promo_redemptions_promo_idx").on(table.promoId),
-  ],
-);
 
 export type PricingPlanRow = typeof pricingPlans.$inferSelect;
 export type PromoCodeRow = typeof promoCodes.$inferSelect;

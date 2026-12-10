@@ -21,9 +21,11 @@ export interface ButtonProps
 
 /**
  * Button (Stage 1 extraction of apps/web Button, minus Radix `asChild`).
- * Heights match web: small 28px, medium 36px, large 48px. Portal primary
- * actions must use `size="large"` to meet the 44px target floor
- * (docs/portal/11-ux.md §4). `danger` is the solid destructive variant web
+ * Type/padding match web sizes (small/medium/large), but every size now
+ * carries a 44px min-height/min-width hit-area floor (D13 D1,
+ * docs/evidence/d13-a11y.md) — small/medium render at least 44px tall and
+ * icon-only buttons at least 44px wide; `size="large"` stays 48px for
+ * emphasized primary actions. `danger` is the solid destructive variant web
  * lacks (web only had `destructive-plain`); `tonal` is web's default there
  * and is explicit here — this package defaults to `primary`.
  * `type` defaults to "button" so the component never submits a form

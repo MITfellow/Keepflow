@@ -134,6 +134,97 @@
       "when": 1796816003620,
       "tag": "0018_blue_gamora",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796816063620,
+      "tag": "0019_d2_listings",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796816123620,
+      "tag": "0020_d3_releases",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796816183620,
+      "tag": "0021_d4_studio",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796816243620,
+      "tag": "0022_d5_evals",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796816303620,
+      "tag": "0023_d6_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796816363620,
+      "tag": "0024_d8_pricing",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796816423620,
+      "tag": "0025_d10_analytics",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796816483620,
+      "tag": "0026_security_provenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796816543620,
+      "tag": "0027_d7_oidc",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796816603620,
+      "tag": "0028_d9_finance",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796816663620,
+      "tag": "0029_d11_engagement",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796816723620,
+      "tag": "0030_d12_preview",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796816783620,
+      "tag": "0031_d9_disputes",
+      "breakpoints": true
     }
   ]
 }

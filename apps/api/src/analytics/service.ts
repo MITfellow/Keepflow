@@ -1,21 +1,22 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import { index, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import type { Db } from "../db/client.js";
 import {
+  agentMetricRollups,
   agentVersions,
   agents,
   evalResults,
   installations,
-  organizations,
   publishers,
   runs,
 } from "../db/schema.js";
+
+export { agentMetricRollups };
 import { ListingError, assertMember } from "../catalog/devListings.js";
 
 /**
- * Analytics rollups (D10, migration 0025 — defined LOCALLY here, not in
- * db/schema.ts, so this workstream never collides with parallel schema
- * edits; the coordinator folds this table into schema.ts later).
+ * Analytics rollups (D10, migration 0025 — table in db/schema.ts,
+ * folded in D13 from the former local definition here; re-exported
+ * below so existing callers keep working).
  *
  * Metrics (DB name → published camelCase → value semantics):
  * - runs_total        → runsTotal        → raw count of runs in window
@@ -45,36 +46,6 @@ import { ListingError, assertMember } from "../catalog/devListings.js";
  * a score is a point-in-time property of a version, like
  * latestEvalResults).
  */
-
-export const agentMetricRollups = pgTable(
-  "agent_metric_rollups",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id").references(() => organizations.id, {
-      onDelete: "restrict",
-    }),
-    agentId: uuid("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "cascade" }),
-    agentSlug: text("agent_slug").notNull(),
-    version: text("version"),
-    metric: text("metric").notNull(),
-    valueBp: integer("value_bp").notNull(),
-    sampleSize: integer("sample_size").notNull(),
-    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
-    windowEnd: timestamp("window_end", { withTimezone: true }).notNull(),
-    computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("agent_metric_rollups_agent_metric_window_unique").on(
-      table.agentId,
-      table.metric,
-      table.windowEnd,
-    ),
-    index("agent_metric_rollups_organization_idx").on(table.organizationId),
-    index("agent_metric_rollups_slug_window_idx").on(table.agentSlug, table.windowEnd),
-  ],
-);
 
 export const METRICS = [
   "runs_total",

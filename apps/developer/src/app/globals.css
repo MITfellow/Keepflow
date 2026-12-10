@@ -1876,3 +1876,14 @@ a:hover {
 .engagement-secret-banner {
   border-left: 3px solid var(--warning);
 }
+
+/* ---- D13 a11y (D5): overview checklist display checkbox ---- */
+/* The checklist checkbox is a disabled/read-only display control
+   (apps/developer/src/app/page.tsx: `disabled` + `readOnly`), not an
+   interactive target, so the 44px floor does not apply. 24px meets the
+   WCAG 2.5.8 AA minimum (was 20px); the row stays >=44px via
+   --row-height on .checklist li. Overrides the 20px rule above. */
+.checklist input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+}

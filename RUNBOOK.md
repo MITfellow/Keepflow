@@ -99,3 +99,96 @@ runuser -u postgres -- psql -d agentstore_fresh -c 'CREATE EXTENSION vector;'
 - **Process stops:** API/web dev servers are `pnpm dev` processes — stop the listening PID (`Get-NetTCPConnection -LocalPort 8080|3100`). WSL Postgres: `wsl -d Ubuntu -u root -- service postgresql stop` (keeps data; restart with `start`).
 - **Revoking access:** `DELETE /v1/workspaces/{id}/grants/{grantId}` per grant, or remove an installation (revokes all its grants) `DELETE /v1/workspaces/{id}/installations/{installationId}`.
 - **Compromised credentials:** rotating `VAULT_MASTER_KEY` requires re-wrapping envelopes (`rotateEnvelope` in gateway/vault.ts) per connection; rotating `PAYMENT_WEBHOOK_SECRET` invalidates old signatures.
+
+## 7. Developer Portal operations (D13) (appended 2026-12-10)
+
+Portal surface = `apps/developer` (public Developer Portal), `apps/review`
+(internal-only Review Console), and the `/dev/v1` API in `apps/api`. Honest
+scope note: `render.yaml` defines **no** service for the API or either portal
+app (only marketing/docs/web — see `docs/LAUNCH.md` §B.5), so there is no
+blueprint deploy or Render rollback for the portal yet; the commands below
+are the local/self-host equivalents the owner runs until hosting is decided.
+Error codes for the portal API: `docs/portal/error-catalog.md` (regenerate
+with `node scripts/gen-error-catalog.mjs`).
+
+### Start / stop (per app)
+
+| App | Dev | Production-equivalent start | Port |
+|---|---|---|---|
+| API (`apps/api`) | `pnpm --filter @agentstore/api dev` (root shortcut `pnpm dev:api`) | `pnpm --filter @agentstore/api build` then `pnpm --filter @agentstore/api start` | `8080` (`PORT` env; `HOST` default loopback) |
+| Web storefront (`apps/web`) | `pnpm --filter @agentstore/web dev` (root `pnpm dev`) | `pnpm --filter @agentstore/web build` then `pnpm --filter @agentstore/web start` | `3000` (Next default) — note the API CORS defaults expect the web app on `3100` (`apps/api/src/index.ts` `configFromEnv`); set `CORS_ORIGIN` or run web with `-p 3100` for credentialed local calls |
+| Developer Portal (`apps/developer`) | `pnpm --filter @agentstore/developer dev` | `pnpm --filter @agentstore/developer build` then `pnpm --filter @agentstore/developer exec next start -p 3300` (its bare `start` script defaults to port 3000) | `3300` |
+| Review Console (`apps/review`) | `pnpm --filter @agentstore/review dev` | `pnpm --filter @agentstore/review build` then `pnpm --filter @agentstore/review exec next start -p 3301` (review defines **no** `start` script) | `3301` |
+
+Stop: Ctrl+C in each terminal, or stop the listening PID
+(`Get-NetTCPConnection -LocalPort 3300|3301|8080|3000 -State Listen`).
+`apps/review` must stay internal-only (no public ingress; reviewer SSO +
+hardware-key gate is enforced server-side per `/dev/v1` review call).
+
+### Migrate a fresh database
+
+1. Provision PostgreSQL (+ pgvector/pg_trgm) per §2. On a **fresh** database a
+   superuser must pre-create the extension once (migration `0013` needs it;
+   the app user cannot) — see the pgvector snippet in §5.
+2. Apply migrations with Drizzle (requires `DATABASE_URL`, fails loudly
+   otherwise — `apps/api/src/db/migrate.ts`):
+   `pnpm --filter @agentstore/api db:migrate`
+3. **Journal gap (observed 2026-12-10 — verify before first boot):**
+   `apps/api/drizzle/meta/_journal.json` currently lists only
+   `0000_certain_white_queen` … `0018_blue_gamora`, while SQL files
+   `0019_d2_listings` … `0031_d9_disputes` (with `.down.sql` companions from
+   `0017`) also exist in `apps/api/drizzle/` but are **not journaled**, so the
+   Drizzle migrator does not apply them. After `db:migrate`, verify the portal
+   tables exist (organizations/outbox/rollups from `0019`+); if they are
+   missing, apply the remaining `*.sql` files (excluding `*.down.sql`) in
+   filename order with `psql` as the app owner before starting the API.
+   Reconciling the journal is an open follow-up; it was not done in D13
+   slice D.
+4. Seed only for dev/demo databases: `pnpm --filter @agentstore/api db:seed`
+   (production is refused unless `ALLOW_DEMO_SEED=1` — `docs/LAUNCH.md` §A/D).
+
+### Backup / restore
+
+Full-database drill in §5 (`scripts/backup-restore-drill.sh` → scratch DB →
+count compare; evidence `docs/evidence/m13-backup-drill.json`). The dump
+covers portal tables (same database). Restore only into an **existing empty**
+database after confirming the target name (§5 manual commands).
+
+### Rollback
+
+- **Apps:** Render "previous deploy" redeploy per blueprint service
+  (`docs/LAUNCH.md` §D.5) covers marketing/docs/web **only**. For the API and
+  portal apps, roll back by rebuilding the previous commit and restarting
+  with the commands above.
+- **Database:** a Render redeploy does **not** roll back the database.
+  `db:migrate` is forward-only; `.down.sql` files exist from `0017` but
+  applying them backwards is manual (rehearse on a copy first, §5). Take a
+  `pg_dump` backup (§5) before any production migration — restoring that
+  backup is the database rollback path.
+
+### Background workers (inside the API process)
+
+All four start only when `DATABASE_URL` is configured (`apps/api/src/index.ts`
+buildApp wiring), run on unref'd timers, stop on app close, and log failures
+without failing startup:
+
+| Worker | Interval | Behaviour |
+|---|---|---|
+| Outbox relay | every 2s (`catalog/outbox.ts` `startOutboxRelay`) | Drains the transactional outbox (release/review events) committed atomically with catalog transitions |
+| Scheduled-publish sweep | every 30s (`publishDueScheduled` in `apps/api/src/index.ts`) | Publishes due scheduled submissions |
+| Webhook worker | every 30s default (`startWebhookWorker`, `engagement/service.ts`) | Delivers due publisher webhooks with the service's retry/backoff + auto-disable rules |
+| Upload sweeper | every 10 min (`catalog/uploads.ts` `startUploadSweeper`) | Expires abandoned resumable-upload sessions and orphan parts |
+
+Without `DATABASE_URL` none of them start; the API still serves honest
+`not_configured` / 503 surfaces instead of faking success.
+
+### Environment variables
+
+Canonical inventory: `apps/api/.env.example` (every API var) and
+`apps/web/.env.example` (web `NEXT_PUBLIC_*`), tabulated with notes in
+`docs/LAUNCH.md` §C. Portal-relevant highlights: `DATABASE_URL` (required for
+any real data path), `CORS_ORIGIN` (explicit allowlist; `*` refused),
+`SSO_ISSUER_URL`/`SSO_CLIENT_ID`/`SSO_CLIENT_SECRET`/`SSO_REDIRECT_URI` (all
+four together, else SSO answers 503 `not_configured`), `VAULT_MASTER_KEY`
+and `PAYMENT_WEBHOOK_SECRET` (required in production, fail-loud),
+`MODEL_API_KEY`+`MODEL_BASE_URL`, `SIGNING_KEYS_JSON` (admin CLI only).

@@ -19,5 +19,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],
+    // Applies runtime-host migrations 0001-0004 idempotently when
+    // DATABASE_URL is set (fresh-DB self-sufficiency, D13 fresh clone).
+    setupFiles: ["test/setup.ts"],
   },
 });

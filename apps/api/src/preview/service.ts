@@ -1,27 +1,23 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
-import {
-  index,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-  uuid,
-} from "drizzle-orm/pg-core";
 import { AgentDetailSchema } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
 import {
   agents,
   agentVersions,
+  editorialPicks,
   installations,
-  organizations,
+  previewChannels,
+  previewInvites,
   publishers,
   runs,
   runEvents,
   users,
   workspaceMembers,
 } from "../db/schema.js";
+
+export { editorialPicks, previewChannels, previewInvites };
 import {
   assertMember,
   assertWriteRole,
@@ -38,13 +34,9 @@ import { assertRunTransition } from "../runtime/lifecycle.js";
  * expiring invites, dry-run-recorded preview runs, and platform
  * editorial curation records.
  *
- * Tables are defined LOCALLY in this file (migration 0030) instead
- * of src/db/schema.ts: another agent owned schema.ts/index.ts for
- * this slice, so the coordinator folds these pgTable definitions
- * into schema.ts when wiring the routes (the SQL migration already
- * matches exactly). The Db type is drizzle over the central schema;
- * these local tables query fine through it (same pattern as the
- * D8 pricing service).
+ * Tables live in src/db/schema.ts (folded in D13 from the former
+ * local definitions here; migration 0030) and are re-exported above
+ * so existing callers importing them from this module keep working.
  *
  * Tenancy: every channel/invite entry point resolves org membership
  * first (assertMember -> 404 for non-members/cross-org, no
@@ -88,73 +80,6 @@ export class PreviewError extends Error {
     this.fields = fields;
   }
 }
-
-/* ------------------------------ tables ------------------------------ */
-
-export const previewChannels = pgTable(
-  "preview_channels",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    agentId: uuid("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "restrict" }),
-    agentSlug: text("agent_slug").notNull(),
-    version: text("version").notNull(),
-    name: text("name"),
-    status: text("status").notNull().default("open"), // open | closed
-    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    index("preview_channels_organization_idx").on(table.organizationId),
-    index("preview_channels_agent_idx").on(table.agentId),
-  ],
-);
-
-export const previewInvites = pgTable(
-  "preview_invites",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    channelId: uuid("channel_id")
-      .notNull()
-      .references(() => previewChannels.id, { onDelete: "cascade" }),
-    email: text("email").notNull(),
-    /** SHA-256 hex of the bearer token; the token itself is shown once. */
-    tokenHash: text("token_hash").notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
-    redeemedBy: uuid("redeemed_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("preview_invites_token_hash_unique").on(table.tokenHash),
-    index("preview_invites_channel_created_idx").on(table.channelId, table.createdAt),
-    index("preview_invites_redeemed_by_idx").on(table.redeemedBy),
-  ],
-);
-
-export const editorialPicks = pgTable(
-  "editorial_picks",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    agentId: uuid("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "restrict" }),
-    placement: text("placement").notNull().default("featured"),
-    label: text("label").notNull().default("Editorial pick"),
-    notes: text("notes").notNull().default(""),
-    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("editorial_picks_agent_id_unique").on(table.agentId),
-    index("editorial_picks_placement_idx").on(table.placement),
-  ],
-);
 
 export type PreviewChannelRow = typeof previewChannels.$inferSelect;
 export type PreviewInviteRow = typeof previewInvites.$inferSelect;

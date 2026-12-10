@@ -69,10 +69,12 @@ and the owner instruction recorded in `PROGRESS.md` (2026-12-09
 "Render deploy fixes" entry: set blueprint commands + clear build
 cache):
 
-1. Attach custom domains exactly as the blueprint header states:
-   - `keepflow.in` → `keepflow-marketing`
-   - `docs.keepflow.in` → `keepflow-docs`
-   - `app.keepflow.in` → `agentstore-app`
+1. Attach custom domains exactly as the blueprint header states
+   (owner direction 2026-12-10: root domain serves the storefront;
+   subdomains come later):
+   - `keepflow.in` → `agentstore-app`
+   - `docs.keepflow.in` → `keepflow-docs` (when ready)
+   - `dev.keepflow.in` → `agentstore-developer` (when ready)
 2. The previous static service named `keepflow` (publish path `.`)
    must be deleted or repointed — its root files no longer exist in
    this repo (`render.yaml` header).
@@ -85,14 +87,18 @@ cache):
    - web app: `corepack enable && corepack prepare pnpm@10.20.0 --activate && pnpm install --frozen-lockfile --prod=false && pnpm --filter @agentstore/web exec next build`, start `corepack enable && pnpm --filter @agentstore/web start`
 4. Clear the build cache on the affected services before the launch
    deploy (owner instruction, `PROGRESS.md` 2026-12-09).
-5. **API hosting is not in the blueprint.** `render.yaml` defines only
-   the two static sites and the web app — no API service and no
-   `NEXT_PUBLIC_API_BASE_URL` value. Before pointing the storefront
-   at a real API, the owner must decide where `apps/api` runs
-   (new Render service or elsewhere) and set
-   `NEXT_PUBLIC_API_BASE_URL` (web) + `CORS_ORIGIN` (API) to match.
-   Until then the deployed web app stays in mock mode and is **not**
-   launch-ready as a real storefront.
+5. **API hosting is now in the blueprint** (added D13): service
+   `agentstore-api` (build `pnpm --filter @agentstore/api build`, start
+   runs `db:migrate` then `node apps/api/dist/index.js`; journal covers
+   migrations 0000–0031). Owner still must: create a Postgres database,
+   set `DATABASE_URL` + production secrets on the API service, set
+   `NEXT_PUBLIC_API_BASE_URL` on `agentstore-app` **before its first
+   build** (build-time var), and confirm `CORS_ORIGIN` matches the
+   deployed app origin. Until the API service URL is wired into the web
+   build, the deployed web app stays in mock mode and is **not**
+   launch-ready as a real storefront. Developer Portal (`apps/developer`)
+   and Review Console (`apps/review`) are not in this blueprint yet —
+   add services for them when opening publisher onboarding publicly.
 
 ## C. Provider keys to supply
 

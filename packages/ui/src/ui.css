@@ -45,10 +45,14 @@
   border: 0;
 }
 
-/* ---------- Button (§7.14 sizes: small h-7, medium h-9, large h-12) ---------- */
+/* ---------- Button (§7.14 sizes; D13 D1: 44px min hit-area floor) ---------- */
 
 .ui-btn {
   box-sizing: border-box;
+  /* D13 D1: every size (and icon-only buttons) meets the 44px hit-area
+     floor; type/padding below keep the visual size. */
+  min-width: 44px;
+  min-height: 44px;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -138,15 +142,18 @@
   text-decoration: underline;
 }
 
+/* D13 D1: small/medium keep their type + inline padding but render at
+   least 44px tall (min-height on .ui-btn also applies). In dense tables
+   this grows the row — intended WCAG target-size behaviour. */
 .ui-btn--small {
-  height: 28px;
+  min-height: 44px;
   padding-inline: 12px;
   font-size: 15px;
   line-height: 20px;
 }
 
 .ui-btn--medium {
-  height: 36px;
+  min-height: 44px;
   padding-inline: 16px;
   font-size: 15px;
   line-height: 20px;
@@ -299,6 +306,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  /* D13 D1: row is the hit-area container (>=44px); the box stays 22px. */
+  min-height: 44px;
 }
 
 .ui-checkbox {
@@ -345,6 +354,12 @@
 }
 
 .ui-checkbox__label {
+  /* D13 D1: label carries the >=44px hit area for the 22px box; flex:1
+     makes the whole remaining row width clickable (label htmlFor toggles). */
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-height: 44px;
   font-size: 15px;
   line-height: 20px;
   color: var(--text);
@@ -534,7 +549,13 @@
 }
 
 .ui-toast__action {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  /* D13 D1 */
+  min-height: 44px;
   padding: 6px 2px;
   border: 0;
   background: transparent;
@@ -729,17 +750,30 @@
 }
 
 .ui-table__sort {
-  display: inline-flex;
+  box-sizing: border-box;
+  display: flex;
   align-items: center;
   gap: 4px;
+  /* D13 D1: full header-cell content box is the click target, >=44px tall. */
+  width: 100%;
+  min-height: 44px;
   padding: 2px;
-  margin: -2px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+/* Preserve column alignment now that the sort button fills the cell. */
+.ui-table__align-center .ui-table__sort {
+  justify-content: center;
+}
+
+.ui-table__align-end .ui-table__sort,
+.ui-table__numeric .ui-table__sort {
+  justify-content: flex-end;
 }
 
 .ui-table__sort:focus-visible {

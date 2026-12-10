@@ -7,8 +7,7 @@ import {
 } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
-import { agents, agentVersions, publishers, agentFiles, evalResults, evalRuns } from "../db/schema.js";
-import { pgTable, text, uuid } from "drizzle-orm/pg-core";
+import { agents, agentVersions, publishers, agentFiles, editorialPicks, evalResults, evalRuns } from "../db/schema.js";
 import { contentHashOf } from "./canonical.js";
 import { embedText, manifestSearchText } from "../search/embedding.js";
 import { assertEditable, assertTransition } from "./lifecycle.js";
@@ -23,18 +22,11 @@ import { validatePackage } from "./validate.js";
  */
 
 /**
- * Editorial picks (D12, migration 0030): defined locally here (and
- * canonically in preview/service.ts) because schema.ts is owned by
- * the coordinator for this slice; the coordinator folds both into
- * schema.ts at wiring. Only the public surfacing columns are read
+ * Editorial picks (D12, migration 0030): the table lives in
+ * db/schema.ts (folded in D13; canonical definition formerly in
+ * preview/service.ts). Only the public surfacing columns are read
  * in catalog reads (placement/label — never notes/creator).
  */
-const editorialPicks = pgTable("editorial_picks", {
-  id: uuid("id"),
-  agentId: uuid("agent_id"),
-  placement: text("placement"),
-  label: text("label"),
-});
 
 export class ImportError extends Error {
   constructor(

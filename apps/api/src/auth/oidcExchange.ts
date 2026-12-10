@@ -1,9 +1,10 @@
 import { createHash, createPublicKey, randomBytes, verify as cryptoVerify, type JsonWebKey } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { index, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
-import { apiTokens, organizations, organizationMembers, users } from "../db/schema.js";
+import { apiTokens, orgCiTrustedPublishers, organizationMembers } from "../db/schema.js";
+
+export { orgCiTrustedPublishers };
 import {
   OrgError,
   canEditOrganization,
@@ -41,36 +42,10 @@ import {
  * different audience pass `audience` explicitly at exchange time;
  * the route keeps one configured audience for v1.
  *
- * Coordinator wiring: the schema.ts table registration is a
- * follow-up — this slice defines `orgCiTrustedPublishers` locally
- * (same table name/columns as migration 0027) so no edit to
- * db/schema.ts is needed here. Move/merge the definition into
- * schema.ts when wiring (identical shape), then delete the local one.
+ * The `orgCiTrustedPublishers` table lives in db/schema.ts (folded
+ * in D13 from the former local definition here; migration 0027) and
+ * is re-exported above so existing callers keep working.
  */
-
-export const orgCiTrustedPublishers = pgTable(
-  "org_ci_trusted_publishers",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "restrict" }),
-    repo: text("repo").notNull(),
-    ref: text("ref").notNull(),
-    workflow: text("workflow").notNull().default(""),
-    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("org_ci_trusted_publishers_org_repo_ref_workflow_unique").on(
-      table.organizationId,
-      table.repo,
-      table.ref,
-      table.workflow,
-    ),
-    index("org_ci_trusted_publishers_organization_idx").on(table.organizationId),
-  ],
-);
 
 export type CiTrustedPublisherRow = typeof orgCiTrustedPublishers.$inferSelect;
 

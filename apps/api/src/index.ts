@@ -32,7 +32,7 @@ import { registerDevPricingRoutes } from "./routes/devPricing.js";
 import { registerDevFinanceRoutes } from "./routes/devFinance.js";
 import { registerDevEngagementRoutes } from "./routes/devEngagement.js";
 import { registerDevPreviewRoutes } from "./routes/devPreview.js";
-import { startWebhookWorker } from "./engagement/service.js";
+import { consumeEngagementEvent, startWebhookWorker } from "./engagement/service.js";
 import { registerDevAnalyticsRoutes } from "./routes/devAnalytics.js";
 import { startUploadSweeper } from "./catalog/uploads.js";
 import { publishDueScheduled } from "./catalog/reviewDecisions.js";
@@ -221,7 +221,23 @@ export function buildApp(config: ApiConfig): FastifyInstance {
       try {
         const relayDb = getDb(config.databaseUrl);
         if (relayDb) {
-          const relay = startOutboxRelay(relayDb);
+          const relay = startOutboxRelay(relayDb, {
+            onDelivered: async (events) => {
+              for (const event of events) {
+                try {
+                  await consumeEngagementEvent(relayDb, event);
+                } catch (err) {
+                  console.error(
+                    JSON.stringify({
+                      msg: "outbox consumer failed",
+                      eventId: event.id,
+                      error: String(err).slice(0, 200),
+                    }),
+                  );
+                }
+              }
+            },
+          });
           instance.addHook("onClose", async () => {
             relay.stop();
           });
