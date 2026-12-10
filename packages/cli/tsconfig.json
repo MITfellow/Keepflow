@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types", "../sdk-ts/node_modules/@types", "../../services/runtime-host/node_modules/@types"],
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "baseUrl": ".",
+    "paths": {
+      "@agentstore/agent": ["../sdk-ts/src/index.ts"],
+      "@agentstore/arp-spec": ["../arp-spec/src/index.ts"],
+      "@agentstore/arp-spec/canonical": ["../arp-spec/src/canonical.ts"],
+      "@agentstore/arp-spec/prng": ["../arp-spec/src/prng.ts"],
+      "@agentstore/runtime-host": ["../../services/runtime-host/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+}

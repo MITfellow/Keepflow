@@ -1,0 +1,26 @@
+# agentstore-test (Python test harness, SDK M6). Stdlib-only, mirroring
+# packages/sdk-py: no runtime dependencies. agentstore_agent is imported
+# from the sibling sdk-py source tree in local runs (PYTHONPATH=../sdk-py/src
+# or the sys.path insert in tests), the same development model sdk-py uses.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentstore-test"
+version = "0.1.0"
+description = "Python SDK test harness for AgentStore agents (fake host, virtual clock, crash resilience)"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = { text = "MIT" }
+authors = [{ name = "AgentStore" }]
+keywords = ["agentstore", "testing", "sdk"]
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.mypy]
+python_version = "3.11"
+files = "src/agentstore_test"
+strict = true

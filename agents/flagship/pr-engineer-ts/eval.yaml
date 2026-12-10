@@ -1,0 +1,19 @@
+name: "pr-engineer-ts"
+cases:
+  - name: "approve publishes after one test fix"
+    input: {"task": "fix parser empty input"}
+    approval: "approved"
+    ciMode: "pass-after-fix"
+    expectOutputContains: "published"
+    expectToolCalls: ["pr.create", "ci.test"]
+  - name: "reject compensates draft without publishing"
+    input: {"task": "fix parser empty input"}
+    approval: "denied"
+    ciMode: "pass-after-fix"
+    expectOutputContains: "approval_denied"
+    expectToolCalls: ["pr.cleanup"]
+  - name: "tests never pass blocks approval and publish"
+    input: {"task": "fix parser empty input"}
+    ciMode: "always-fail"
+    expectOutputContains: "tests_failed"
+    expectToolCalls: ["ci.test"]

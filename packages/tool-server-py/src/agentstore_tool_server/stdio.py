@@ -24,6 +24,13 @@ from .server import ToolServer
 
 __all__ = ["serve_stdio", "serve_stdio_async"]
 
+# L-3: cap NDJSON lines (parity with the TS peer's 1 MiB frame bound).
+MAX_LINE_BYTES = 1_048_576
+
+
+def _read_line_capped() -> bytes:
+    return sys.stdin.buffer.readline(MAX_LINE_BYTES + 2)
+
 ToolsArg = Union[Iterable[Any], ToolServer]
 
 _CALL_METHODS = frozenset({"tools/call", "call", "tool.call", "tools_call"})
@@ -55,9 +62,17 @@ async def serve_stdio_async(tools: ToolsArg) -> None:
     loop = asyncio.get_running_loop()
     print("[agentstore-tool-server] serving stdio (NDJSON)", file=sys.stderr, flush=True)
     while True:
-        line: str = await loop.run_in_executor(None, sys.stdin.readline)
-        if not line:
+        raw: bytes = await loop.run_in_executor(None, _read_line_capped)
+        if not raw:
             break
+        if len(raw) > MAX_LINE_BYTES + 1:
+            _write(_error_response("payload_too_large", "request line exceeds 1 MiB limit"))
+            break
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            _write(_error_response("invalid_request", "line is not valid UTF-8"))
+            continue
         text = line.strip()
         if not text:
             continue

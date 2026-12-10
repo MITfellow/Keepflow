@@ -313,7 +313,8 @@ class StubAndLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(methods, ["memory.get", "memory.put", "artifact.put", "secret.get"])
         with self.assertRaises(UnsupportedError):
             await ctx.request_input(key="k")
-        with self.assertRaises(UnsupportedError):
+        # M5: spawn_child is wire-backed; an unpinned ref fails pre-wire.
+        with self.assertRaises(AgentValidationError):
             await ctx.spawn_child("child")
         # checkpoint is legal only in checkpoint mode (App.C).
         with self.assertRaises(PermissionDeniedError):
@@ -388,6 +389,69 @@ class StreamCreditTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await agent_ep.close()
             await host_ep.close()
+
+
+class M5MultiAgentTests(unittest.IsolatedAsyncioTestCase):
+    DIGEST = "a" * 64
+    PIN = {"agent_id": "com.example.child", "agent_version": "1.2.3", "content_digest": DIGEST}
+
+    def _responder(self, method: str, params: dict[str, Any], n: int) -> Any:
+        if method == "run.spawn_child":
+            return {"child_run_id": "child-1", "run_id": "child-1"}
+        if method == "agent.call":
+            return {"output": {"done": True}}
+        if method == "budget.reserve":
+            return {"reservation_id": "res-1", "amount_minor": params.get("amount_minor")}
+        if method == "budget.query":
+            return {"budget_snapshot": {"remaining_minor": 99500, "currency": "USD"}}
+        if method == "budget.release":
+            return {"released": True}
+        if method == "budget.split":
+            return {"ok": True}
+        return {}
+
+    async def test_spawn_child_exact_pin_wire_and_handle(self) -> None:
+        client = FakeClient(self._responder)
+        ctx = make_ctx(client)
+        handle = await ctx.spawn_child(dict(self.PIN), {"task": "x"}, budget_minor=250, scopes=["web.fetch"])
+        self.assertEqual(handle.child_run_id, "child-1")
+        method, params, _kw = client.calls[-1]
+        self.assertEqual(method, "run.spawn_child")
+        self.assertEqual(params["agent_ref"], self.PIN)
+        self.assertEqual(params["agent_id"], "com.example.child")
+        self.assertEqual(params["budget_cap_minor"], 250)
+        self.assertEqual(params["scopes"], ["web.fetch"])
+        self.assertEqual(params["input"], {"task": "x"})
+
+    async def test_spawn_child_unpinned_rejected_pre_wire(self) -> None:
+        client = FakeClient(self._responder)
+        ctx = make_ctx(client)
+        with self.assertRaises(AgentValidationError):
+            await ctx.spawn_child({"agent_id": "com.example.child"})
+        self.assertEqual(client.calls, [])
+
+    async def test_call_agent_exact_pin_returns_output(self) -> None:
+        client = FakeClient(self._responder)
+        ctx = make_ctx(client)
+        out = await ctx.call_agent(dict(self.PIN), {"q": 1}, budget_minor=100)
+        self.assertEqual(out, {"done": True})
+        method, params, _kw = client.calls[-1]
+        self.assertEqual(method, "agent.call")
+        self.assertEqual(params["budget_cap_minor"], 100)
+
+    async def test_budget_reserve_release_query_split(self) -> None:
+        client = FakeClient(self._responder)
+        ctx = make_ctx(client)
+        reservation = await ctx.budget.reserve(500, "tool")
+        self.assertEqual(reservation["reservation_id"], "res-1")
+        await reservation["release"]()
+        snap = await ctx.budget.query()
+        self.assertEqual(snap["remaining_minor"], 99500)
+        remaining = await ctx.budget.remaining()
+        self.assertEqual(remaining, 99500)
+        await ctx.budget.split("child-9", 250)
+        methods = [m for m, _p, _k in client.calls]
+        self.assertEqual(methods, ["budget.reserve", "budget.release", "budget.query", "budget.query", "budget.split"])
 
 
 if __name__ == "__main__":

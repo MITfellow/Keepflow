@@ -638,6 +638,8 @@ export class ExecutionCoordinator {
   private readonly canaryValues = new Set<string>();
   /** value fingerprint (sha256 of canonical string) -> lineage label set. Bounded LRU, 10k entries. */
   private readonly lineage = new Map<string, string[]>();
+  /** Raw labelled strings by fingerprint (H-1 containment matching), bounded with lineage. */
+  private readonly lineageValues = new Map<string, string>();
   private readonly streamCredits = new Map<string, number>();
   private readonly terminatedStreams = new Set<string>();
   private readonly triggerLanes = new Map<string, TriggerLane>();
@@ -1854,9 +1856,18 @@ export class ExecutionCoordinator {
           const fp = this.fingerprintOfString(v);
           this.lineage.delete(fp);
           this.lineage.set(fp, joined);
+          this.lineageValues.set(fp, v.slice(0, 4096));
+          // H-1: also fingerprint base64/hex encodings so an agent that
+          // re-encodes a labelled value still matches exactly.
+          for (const enc of [Buffer.from(v, "utf8").toString("base64"), Buffer.from(v, "utf8").toString("hex")]) {
+            const efp = this.fingerprintOfString(enc);
+            this.lineage.delete(efp);
+            this.lineage.set(efp, joined);
+          }
           while (this.lineage.size > 10000) {
             const oldest = this.lineage.keys().next().value as string;
             this.lineage.delete(oldest);
+            this.lineageValues.delete(oldest);
           }
         }
         return;
@@ -1870,7 +1881,12 @@ export class ExecutionCoordinator {
     visit(value);
   }
 
-  /** Lineage labels for every string leaf >= 8 chars with an exact fingerprint match. */
+  /**
+   * Lineage labels for a value (H-1): exact fingerprint hits (including
+   * base64/hex encodings recorded at write time) PLUS containment matches
+   * in either direction for strings ≥8 chars (interpolation, embedding,
+   * chunking evasion attempts). Bounded by the LRU lineage store.
+   */
   private lineageLabelsFor(value: unknown): Set<string> {
     const out = new Set<string>();
     const visit = (v: unknown): void => {
@@ -1878,6 +1894,12 @@ export class ExecutionCoordinator {
         if (v.length >= 8) {
           const hit = this.lineage.get(this.fingerprintOfString(v));
           if (hit !== undefined) for (const l of hit) out.add(l);
+          for (const [fp, labelled] of this.lineageValues) {
+            if (labelled.length >= 8 && (v.includes(labelled) || labelled.includes(v))) {
+              const hit2 = this.lineage.get(fp);
+              if (hit2 !== undefined) for (const l of hit2) out.add(l);
+            }
+          }
         }
         return;
       }
@@ -2293,14 +2315,44 @@ export class ExecutionCoordinator {
     return { op: "and", args: parts };
   }
 
+  /**
+   * M-2: labels carried by `$artifact` refs found anywhere in a value,
+   * resolved through the artifact store (bounded walk; unknown refs
+   * contribute nothing — existence is not leaked).
+   */
+  private async artifactLabelsForValue(value: unknown): Promise<Set<string>> {
+    const ids = new Set<string>();
+    let nodes = 0;
+    const visit = (v: unknown): void => {
+      nodes += 1;
+      if (nodes > 512) return;
+      if (Array.isArray(v)) {
+        for (const item of v) visit(item);
+      } else if (isRecord(v)) {
+        const ref = v["$artifact"];
+        if (typeof ref === "string" && ref !== "" && ids.size < 16) ids.add(ref);
+        for (const item of Object.values(v)) visit(item);
+      }
+    };
+    visit(value);
+    const out = new Set<string>();
+    for (const id of ids) {
+      const got = await this.callArtifactStore("get reference labels", () =>
+        this.artifactStore.get(this.tenantRef, id, { offset: 0, length: 0 }),
+      );
+      if (got !== null) for (const l of got.meta.labels) out.add(l);
+    }
+    return out;
+  }
+
   /** Decode an artifact.put body: base64 field, base64 chunks, string, JSON value, or an existing $artifact ref. */
-  private async artifactBytesFromPutParams(params: Record<string, unknown>): Promise<Uint8Array> {
+  private async artifactBytesFromPutParams(params: Record<string, unknown>): Promise<{ bytes: Uint8Array; sourceLabels: string[] }> {
     const decodeBase64 = (field: string, raw: string): Buffer => {
       if (!/^[A-Za-z0-9+/=_-]+$/.test(raw)) fail("invalid_argument", `${field} must be base64`, { subcode: "invalid_encoding" });
       return Buffer.from(raw, "base64");
     };
     const b64 = params["content_base64"] ?? params["data_base64"] ?? params["data"];
-    if (typeof b64 === "string") return decodeBase64("content_base64", b64);
+    if (typeof b64 === "string") return { bytes: decodeBase64("content_base64", b64), sourceLabels: [] };
     if (b64 !== undefined && typeof b64 !== "string") fail("invalid_argument", "content_base64 must be a string", { subcode: "invalid_encoding" });
     const chunks = params["chunks"];
     if (chunks !== undefined) {
@@ -2310,7 +2362,7 @@ export class ExecutionCoordinator {
         if (typeof chunk !== "string") fail("invalid_argument", "chunks must be an array of base64 strings", { subcode: "invalid_encoding" });
         buffers.push(decodeBase64("chunks", chunk));
       }
-      return Buffer.concat(buffers);
+      return { bytes: Buffer.concat(buffers), sourceLabels: [] };
     }
     // M5 raw-bytes rule: {"$bytes_base64": "..."} (as content or top-level)
     // digests the DECODED raw bytes, never the envelope's canonical form.
@@ -2319,7 +2371,7 @@ export class ExecutionCoordinator {
       (isRecord(params["content"]) && typeof params["content"]["$bytes_base64"] === "string"
         ? (params["content"]["$bytes_base64"] as string)
         : undefined);
-    if (envelopeB64 !== undefined) return decodeBase64("$bytes_base64", envelopeB64);
+    if (envelopeB64 !== undefined) return { bytes: decodeBase64("$bytes_base64", envelopeB64), sourceLabels: [] };
     const content = params["content"];
     if (content === undefined) {
       fail("invalid_argument", "artifact.put requires content (inline value, base64 string, content_base64, or chunks)", { subcode: "missing_content" });
@@ -2340,11 +2392,12 @@ export class ExecutionCoordinator {
       if (refBytes !== undefined && refBytes !== got.bytes) {
         fail("invalid_argument", "artifact reference bytes mismatch", { subcode: "artifact_ref_mismatch", details: { artifact_id: artifactId } });
       }
-      return got.data;
+      // M-2: a ref-copy inherits the source artifact's labels.
+      return { bytes: got.data, sourceLabels: [...got.meta.labels] };
     }
-    if (typeof content === "string") return Buffer.from(content, "utf8");
+    if (typeof content === "string") return { bytes: Buffer.from(content, "utf8"), sourceLabels: [] };
     try {
-      return canonicalBytes(content);
+      return { bytes: canonicalBytes(content), sourceLabels: [] };
     } catch {
       fail("invalid_argument", "artifact content must be a JSON value or base64", { subcode: "invalid_content" });
     }
@@ -2961,7 +3014,12 @@ export class ExecutionCoordinator {
         }));
         const bundleSha = sha256Hex(canonicalBytes(bundle));
         const exportId = this.idGen();
-        const visibleBundle = await this.spillIfOversize(bundle, labels, stepPath, "memory.export");
+        // M-2: exported values enter agent-visible lineage under their own
+        // labels, and any spillover artifact carries the joined entry
+        // labels (not just the frame's claimed labels).
+        for (const b of bundle) this.recordLineage(b.value, b.labels);
+        const exportLabels = [...this.joinLabels(new Set([...labels, ...bundle.flatMap((b) => b.labels)]))];
+        const visibleBundle = await this.spillIfOversize(bundle, exportLabels, stepPath, "memory.export");
         await this.appendHistory(
           "memory.export.completed",
           stepPath,
@@ -2987,8 +3045,8 @@ export class ExecutionCoordinator {
             subcode: "streaming_not_in_m4",
           });
         }
-        const data = await this.artifactBytesFromPutParams(params);
-        const writeLabels = this.unionWriteLabels(params, labels);
+        const { bytes: data, sourceLabels } = await this.artifactBytesFromPutParams(params);
+        const writeLabels = [...this.joinLabels(new Set([...this.unionWriteLabels(params, labels), ...sourceLabels]))];
         const expectedSha = this.optionalStringParam(params, "sha256") ?? this.optionalStringParam(params, "expected_sha256");
         const contentType = this.optionalStringParam(params, "media_type") ?? this.optionalStringParam(params, "content_type");
         const artifactId = this.optionalStringParam(params, "artifact_id");
@@ -3033,6 +3091,20 @@ export class ExecutionCoordinator {
           }),
         );
         if (got === null) fail("not_found", "artifact not found", { subcode: "artifact_not_found", details: { artifact_id: artifactId } });
+        // M-2: base64 content is invisible to the string canary scrubber,
+        // so check the decoded bytes here: registered host canaries deny
+        // the read; other labelled content enters lineage under its labels.
+        const decodedText = Buffer.from(got.data).toString("utf8");
+        for (const c of this.canaryValues) {
+          if (c.length > 0 && decodedText.includes(c)) {
+            this.auditHost("taint_violation", { method: "artifact.get", reason: "canary_in_artifact" });
+            fail("taint_violation", "artifact content contains a registered secret canary", {
+              subcode: "canary_in_artifact",
+              details: { artifact_id: artifactId },
+            });
+          }
+        }
+        this.recordLineage(decodedText, got.meta.labels);
         await this.appendHistory("artifact.get.completed", stepPath, { artifact_id: artifactId, offset: got.offset, length: got.length, sha256: got.sha256, bytes: got.bytes }, labels, this.fingerprintFor(method, stepPath, { artifact_id: artifactId, offset: got.offset, length: got.length }));
         const mediaType = got.meta.contentType ?? "application/octet-stream";
         const contentBase64 = Buffer.from(got.data).toString("base64");
@@ -3091,10 +3163,12 @@ export class ExecutionCoordinator {
         return this.dispatchAgentCall(params, labels, stepPath);
       case "trigger.register": {
         const rec = this.buildTriggerRecord(params);
+        const plaintextToken = rec.webhookToken;
         const stored = await this.callTriggerStore("register", () => this.triggerStore.put(rec));
         await this.appendHistory("trigger.register.completed", stepPath, { trigger_id: stored.triggerId, kind: stored.kind }, labels, this.fingerprintFor(method, stepPath, params));
         const out: Record<string, unknown> = { trigger_id: stored.triggerId, kind: stored.kind };
-        if (stored.webhookToken !== undefined) out["webhook_token"] = stored.webhookToken;
+        // Plaintext token is returned ONCE here (stores keep only its hash).
+        if (plaintextToken !== undefined) out["webhook_token"] = plaintextToken;
         if (stored.path !== undefined) out["path"] = stored.path;
         return out;
       }
@@ -3114,9 +3188,10 @@ export class ExecutionCoordinator {
 
   // ------------------------------------------------------------------ tools/models
 
-  private deriveRisk(scope: string, params: Record<string, unknown>): KernelRisk {
-    const claimed = params["risk"];
-    if (claimed === "low" || claimed === "medium" || claimed === "high") return claimed;
+  private deriveRisk(scope: string, _params: Record<string, unknown>): KernelRisk {
+    // H-2: agent-claimed params.risk is NEVER trusted — risk derives from
+    // the (host-validated) scope only; the kernel re-derives independently.
+    void _params;
     if (scope.endsWith(".send") || scope.endsWith(".run") || scope.endsWith(".act")) return "high";
     if (scope.endsWith(".read")) return "low";
     return "medium";
@@ -3124,8 +3199,8 @@ export class ExecutionCoordinator {
 
   /**
    * Taint gate for tool.call (M5, 06 §5.4 / ADR-0015): arg labels are the
-   * host-side join of agent-claimed labels and lineage labels (exact-value
-   * fingerprints). Secret-labelled values may reach a tool only through
+   * host-side join of agent-claimed labels and lineage labels (H-1:
+   * exact + containment + base64/hex-encoded fingerprint matches). Secret-labelled values may reach a tool only through
    * $secret_ref credential slots. Tainted/pii args into a high-risk or
    * host-declared mutating tool follow config.taintPolicy (default
    * approval): the request parks in waiting_input with NO gateway call
@@ -3146,7 +3221,9 @@ export class ExecutionCoordinator {
     const pLabels = args.params["labels"];
     if (Array.isArray(pLabels)) for (const l of pLabels) if (typeof l === "string") claimed.add(l);
     const lineage = this.lineageLabelsFor(args.params["args"] ?? null);
-    const joined = this.joinLabels(new Set([...claimed, ...lineage]));
+    // M-2: $artifact refs in args carry their stored labels into the gate.
+    const artifactLabels = await this.artifactLabelsForValue(args.params["args"] ?? null);
+    const joined = this.joinLabels(new Set([...claimed, ...lineage, ...artifactLabels]));
     const secretRefPresent = this.hasSecretRef(args.params["args"] ?? null);
     if (secretRefPresent) joined.add("secret");
     const labelList = [...joined].sort();
@@ -3164,7 +3241,10 @@ export class ExecutionCoordinator {
     const taintedish = joined.has("tainted") || joined.has("pii");
     if (!taintedish) return;
     const mutating = toolConfig.mutating === true;
-    const gateRisk: KernelRisk = toolConfig.risk ?? (mutating ? "high" : this.deriveRisk(args.scope, {}));
+    // H-2: no host tool config → fail-closed high risk (approval gate),
+    // never fall back to agent-influenced scope heuristics for the gate.
+    const gateRisk: KernelRisk =
+      toolConfig.risk ?? (mutating || this.config.tools?.[args.toolId] === undefined ? "high" : this.deriveRisk(args.scope, {}));
     if (gateRisk !== "high" && !mutating) {
       await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, labels: labelList, risk: gateRisk, decision: "allowed_low_risk" }, [...joined]);
       return;
@@ -3219,7 +3299,9 @@ export class ExecutionCoordinator {
     const pLabels = params["labels"];
     if (Array.isArray(pLabels)) for (const l of pLabels) if (typeof l === "string") claimed.add(l);
     const lineage = this.lineageLabelsFor(params["messages"] ?? params["prompt"] ?? null);
-    const joined = this.joinLabels(new Set([...claimed, ...lineage]));
+    // M-2: $artifact refs anywhere in the request carry stored labels.
+    const artifactLabels = await this.artifactLabelsForValue(params);
+    const joined = this.joinLabels(new Set([...claimed, ...lineage, ...artifactLabels]));
     const secretRefPresent = this.hasSecretRef(params["messages"] ?? null) || this.hasSecretRef(params["prompt"] ?? null);
     if (secretRefPresent) joined.add("secret");
     const labelList = [...joined].sort();
@@ -4245,7 +4327,9 @@ export class ExecutionCoordinator {
       const path = (typeof params["path"] === "string" ? params["path"] : undefined) ?? (typeof params["url_path"] === "string" ? params["url_path"] : undefined);
       if (path === undefined || path === "") fail("invalid_argument", "webhook trigger requires path", { subcode: "invalid_trigger" });
       rec.path = path;
-      rec.webhookToken = typeof params["webhook_token"] === "string" && params["webhook_token"] !== "" ? (params["webhook_token"] as string) : this.idGen();
+      // M-3: tokens are ALWAYS server-generated (client-supplied tokens
+      // are ignored); stores persist only the SHA-256 hash.
+      rec.webhookToken = this.idGen();
     } else {
       const eventName =
         (typeof params["event_name"] === "string" ? params["event_name"] : undefined) ??

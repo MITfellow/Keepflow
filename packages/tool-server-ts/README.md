@@ -111,12 +111,13 @@ Tiers match `defineToolRef` in `@agentstore/agent`:
   counters exposed by `handle.stats()` — retries of these tools are
   visible, never silent.
 
-Keys are scoped by `(tool_name, key)` inside an `IdempotencyStore`
-(port: `get(key)` / `set(key, {result, costMinor?})`).
+Keys are scoped by `(tool_name, key, args_fingerprint)` inside an
+`IdempotencyStore` (port: `get(key)` / `set(key, {result, costMinor?})`).
 `InMemoryIdempotencyStore` (TTL + LRU cap) is for tests/local use;
 production should supply a durable store. Reusing a key with different
-arguments replays the first result — the key names the operation.
-Only successful, non-dry-run outcomes are stored.
+arguments executes again (the args fingerprint differs); tenant/run
+scoping remains the Gateway's job. Only successful, non-dry-run outcomes
+are stored.
 
 ## Dry-run contract
 

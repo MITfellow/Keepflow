@@ -21,6 +21,24 @@ import { agents, agentVersions, publishers, tools } from "./schema.js";
 
 const PUBLISHED_AT = "2026-01-01T00:00:00.000Z";
 
+/**
+ * Launch guard (CLI entry only): the reference catalog below is demo
+ * data, so `pnpm db:seed` refuses to run with NODE_ENV=production
+ * unless ALLOW_DEMO_SEED=1 is set explicitly. Programmatic `runSeed`
+ * callers (test fixtures) are not gated here — they must call this
+ * predicate themselves when they act as an operator entrypoint.
+ * No user accounts or credentials are seeded either way.
+ */
+export function assertSeedAllowed(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.NODE_ENV === "production" && env.ALLOW_DEMO_SEED !== "1") {
+    throw new Error(
+      "Refusing to seed the demo catalog in production. " +
+        "Set ALLOW_DEMO_SEED=1 only for an intentional demo/bootstrap seed, " +
+        "and replace the sample publishers/agents with real catalog imports before public launch.",
+    );
+  }
+}
+
 interface PublisherSeed {
   slug: string;
   name: string;
@@ -401,6 +419,23 @@ export async function runSeed(db: Db): Promise<SeedResult> {
 }
 
 async function main(): Promise<void> {
+  try {
+    assertSeedAllowed(process.env);
+  } catch (err) {
+    console.error(JSON.stringify({ msg: err instanceof Error ? err.message : String(err) }));
+    process.exit(1);
+  }
+  if (process.env.NODE_ENV === "production") {
+    console.warn(
+      JSON.stringify({
+        msg: "WARNING: seeding demo catalog in production (ALLOW_DEMO_SEED=1)",
+        publishers: PUBLISHER_SEEDS.map((p) => p.slug),
+        agents: AGENT_SEEDS.map((a) => a.slug),
+        usersSeeded: 0,
+        note: "No user accounts or credentials are seeded; publishers/agents/tools/teams only.",
+      }),
+    );
+  }
   const url = process.env.DATABASE_URL;
   if (!url) {
     console.error(JSON.stringify({ msg: "db:seed requires DATABASE_URL" }));

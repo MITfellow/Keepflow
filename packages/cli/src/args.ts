@@ -1,0 +1,202 @@
+/**
+ * CLI argument parsing + help text (M6 CLI).
+ * Hand-rolled on purpose: no new dependency for ~30 lines of parsing.
+ * Supports `--flag value`, `--flag=value`, and boolean `--flag`.
+ */
+
+import { CliError } from "./errors.js";
+
+export interface ParsedArgs {
+  positionals: string[];
+  flags: Map<string, string | true>;
+}
+
+/** Flags that never consume the following token as a value. */
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["help", "h", "version", "v", "force", "json", "dry-run"]);
+
+export function parseArgs(argv: readonly string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags = new Map<string, string | true>();
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] as string;
+    if (!arg.startsWith("--")) {
+      positionals.push(arg);
+      continue;
+    }
+    const withEq = arg.indexOf("=");
+    if (withEq !== -1) {
+      flags.set(arg.slice(2, withEq), arg.slice(withEq + 1));
+      continue;
+    }
+    const name = arg.slice(2);
+    const next = argv[i + 1];
+    if (!BOOLEAN_FLAGS.has(name) && next !== undefined && !next.startsWith("--") && !flags.has(name)) {
+      flags.set(name, next);
+      i += 1;
+    } else {
+      flags.set(name, true);
+    }
+  }
+  return { positionals, flags };
+}
+
+export function flagValue(parsed: ParsedArgs, name: string): string | undefined {
+  const value = parsed.flags.get(name);
+  return typeof value === "string" ? value : undefined;
+}
+
+export function flagBool(parsed: ParsedArgs, name: string): boolean {
+  return parsed.flags.has(name);
+}
+
+export function parsePort(parsed: ParsedArgs, fallback: number, flag = "port"): number {
+  const raw = flagValue(parsed, flag);
+  if (raw === undefined) return fallback;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new CliError("invalid_argument", `invalid --${flag} ${raw}: expected an integer 1-65535`);
+  }
+  return port;
+}
+
+/** Parse a JSON flag value with a labelled error. */
+export function parseJsonFlag(raw: string | undefined, label: string): unknown {
+  if (raw === undefined) return undefined;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch (err) {
+    throw new CliError("invalid_argument", `${label} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+export const VERSION = "0.0.0";
+
+export const HELP_ROOT = `agentstore ${VERSION} — AgentStore CLI
+
+Authoring commands live under the "agent" group (ADR-0012). Portal
+commands (validate, pack, submit, status, preview-link, test) are the
+remote /dev/v1 surface and land with portal D7 — top-level "test" never
+means the local emulator.
+
+Usage:
+  agentstore agent <command> [options]
+  agentstore --help | --version
+
+Agent commands:
+  dev [entry] [--port N] [--input JSON]   local emulator + Dev Console
+  test [entry] [--input JSON] [--signal NAME] [--data JSON]
+                                          emulator hello + crash-resilience smoke
+  eval <suite.json|yaml> [--entry FILE]   deterministic eval suite
+  replay-test [--corpus DIR]              replay arp-spec goldens (GT-1..16)
+  inspect <runId|bundle.jsonl> [--json]   step-tree + cost summary of a run
+  replay <bundle> [--port N]              Dev Console in read-only replay mode
+  signal <runId> <name> --data JSON [--port N]
+                                          deliver a signal to a running emulator
+  codegen manifest <entry> [--out FILE]   agentstore.manifest.json from an entry
+  codegen --from <openapi.json> [--out FILE]
+  codegen --eject <ir.json> [--out FILE]  Studio IR -> TS skeleton (when available)
+  init [dir] [--lang ts|py] [--force]     scaffold an agent project
+  doctor                                  environment checks (node/python/go/db/goldens)
+  run <entry> --input JSON                one-shot run, prints output JSON
+
+Run "agentstore agent <command> --help" for command detail.`;
+
+export const HELP_AGENT = HELP_ROOT;
+
+export function helpFor(command: string): string {
+  switch (command) {
+    case "dev":
+      return `agentstore agent dev [entry] [--port N] [--input JSON]
+
+Starts the local emulator (127.0.0.1 only, no auth — never expose it)
+and the Dev Console at http://127.0.0.1:5599 (override with --port).
+The entry (default: discovered agent.ts) runs as a tsx subprocess.
+File changes restart the agent subprocess as a FRESH run: emulator
+memory/artifact stores persist in-process, prior run histories remain
+as separate .agentstore/runs/<runId>.jsonl files; this is not in-place
+hot reload of a parked run. Ctrl-C stops everything cleanly.`;
+    case "test":
+      return `agentstore agent test [entry] [--input JSON] [--signal NAME] [--data JSON]
+
+Loads the entry's exported agent definition (in-process when a TS
+loader is present, else subprocess) and runs: (1) a hello smoke run;
+(2) a crash-resilience sample — fence mid-run, resume by history
+replay, require the same output with no duplicated tool effect.
+When @agentstore/test is available at runtime its createHarness hello
+is preferred; otherwise the emulator smoke runs and says so.`;
+    case "eval":
+      return `agentstore agent eval <suite.json|suite.yaml> [--entry FILE] [--timeout-ms N]
+
+Suite JSON: {name, cases:[{name, input, expectOutputContains?,
+expectOutputEquals?, expectToolCalls?: string[], expectStatus?,
+modelResponses?: string[], signals?: [{name, payload?, afterMs?}]}]}.
+Each case is an emulator run with a deterministic fake (or per-case
+scripted) model. Prints a JSON summary {passed, failed, cases[]} and
+exits non-zero on any failure. YAML suites need a resolvable YAML
+parser; JSON (a valid YAML subset) always works in M6.`;
+    case "replay-test":
+      return `agentstore agent replay-test [--corpus DIR]
+
+Replays arp-spec golden scenarios (GT-1..GT-13, GT-15, GT-16) through
+the ScriptedHost simulator for self-consistency. Default corpus:
+packages/arp-spec/goldens. Exits non-zero when any golden fails.`;
+    case "inspect":
+      return `agentstore agent inspect <runId|bundle.jsonl|bundle.json> [--json]
+
+Loads a recorded run (from .agentstore/runs/<runId>.jsonl) or a bundle
+file and prints a step-tree summary plus cost totals. Secret-looking
+keys are redacted in the output.`;
+    case "replay":
+      return `agentstore agent replay <bundle> [--port N]
+
+Launches the Dev Console in read-only replay mode over a bundle's
+events (scrubber, step tree, UI preview). Signals/approvals answer 409.`;
+    case "signal":
+      return `agentstore agent signal <runId> <name> --data JSON [--port N]
+
+Delivers a signal to a run parked in a running emulator (default
+http://127.0.0.1:5599). --data defaults to null. Errors honestly when
+no emulator is reachable — start one with \`agentstore agent dev\`.`;
+    case "codegen":
+      return `agentstore agent codegen manifest <entry> [--out FILE]
+agentstore agent codegen --from <openapi.json> [--out FILE]
+agentstore agent codegen --eject <ir.json> [--out FILE]
+
+manifest: emits agentstore.manifest.json from the entry's exported
+agent definition (name/version/tool names + JSON input/output schemas).
+--from: minimal OpenAPI JSON -> manifest (JSON only in M6; YAML
+documents must be converted to JSON first).
+--eject: Studio IR JSON -> TS skeleton via the studio-interpreter when
+it has landed; typed error until then.`;
+    case "init":
+      return `agentstore agent init [dir] [--lang ts|py] [--force]
+
+Scaffolds an agent project (agent entry + manifest + test stub +
+README). Refuses to overwrite existing files unless --force. Does not
+install dependencies. --lang defaults to ts.`;
+    case "doctor":
+      return `agentstore agent doctor
+
+Checks: node >= 22 (required), python3.11 presence, go presence,
+DATABASE_URL reachability (bounded TCP probe, skipped when unset),
+arp-spec goldens presence, MODEL_API_KEY presence. Exits 0 only when
+the required (node) check passes.`;
+    case "run":
+      return `agentstore agent run <entry> --input JSON
+
+One-shot: starts the emulator ephemerally, executes the agent once as
+a tsx subprocess, prints the output JSON, and exits (0 on completion,
+1 otherwise). --input defaults to {}.`;
+    default:
+      return HELP_ROOT;
+  }
+}
+
+export const PORTAL_VERBS = new Set([
+  "validate", "pack", "submit", "status", "preview-link", "test",
+]);
+
+export const AGENT_COMMANDS = [
+  "dev", "test", "eval", "replay-test", "inspect", "replay",
+  "signal", "codegen", "init", "doctor", "run", "upgrade",
+] as const;

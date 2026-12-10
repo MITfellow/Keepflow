@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isRealPath, rankAgents } from "./client";
+import { isBlockedInRealMode, isRealPath, rankAgents } from "./client";
 import type { AgentSummary } from "./contract";
 
 /**
@@ -48,6 +48,32 @@ describe("isRealPath", () => {
   it("is fully mock when no real base is configured", () => {
     expect(isRealPath("/v1/agents", "")).toBe(false);
     expect(isRealPath("/v1/agents/harbor-calendar", "")).toBe(false);
+  });
+});
+
+/**
+ * Launch gate: with a real base configured the mock worker is off, so
+ * unclassified paths must be blocked with an honest error by the
+ * request layer — never served mock data or a same-origin 404.
+ */
+describe("isBlockedInRealMode", () => {
+  it("blocks unclassified paths in real mode", () => {
+    expect(isBlockedInRealMode("/v1/me", REAL)).toBe(true);
+    expect(isBlockedInRealMode("/v1/tools", REAL)).toBe(true);
+    expect(isBlockedInRealMode("/v1/editorial", REAL)).toBe(true);
+    expect(isBlockedInRealMode("/v1/auth/login", REAL)).toBe(true);
+    expect(isBlockedInRealMode("/v1/wishlist", REAL)).toBe(true);
+  });
+
+  it("never blocks classified real paths", () => {
+    expect(isBlockedInRealMode("/v1/agents", REAL)).toBe(false);
+    expect(isBlockedInRealMode("/v1/installations/abc", REAL)).toBe(false);
+    expect(isBlockedInRealMode("/v1/runs/abc/events", REAL)).toBe(false);
+  });
+
+  it("blocks nothing in mock mode (no base configured)", () => {
+    expect(isBlockedInRealMode("/v1/me", "")).toBe(false);
+    expect(isBlockedInRealMode("/v1/agents", "")).toBe(false);
   });
 });
 

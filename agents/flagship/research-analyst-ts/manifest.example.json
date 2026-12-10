@@ -1,0 +1,50 @@
+{
+  "name": "com.example.flagship-research-analyst",
+  "version": "1.0.0",
+  "sdk_version": "0.0.0",
+  "arp_version": "arp/1",
+  "execution_mode": "durable-agent",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "question": { "type": "string", "minLength": 1 },
+      "subquestions": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+    },
+    "required": ["question"]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "answer": { "type": "string" },
+      "citations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string" },
+            "stepPath": { "type": "string" }
+          },
+          "required": ["label", "stepPath"]
+        }
+      },
+      "findings": { "type": "array", "items": { "type": "string" } },
+      "partial": { "type": "boolean" },
+      "reportArtifactId": { "type": "string" }
+    },
+    "required": ["answer", "citations", "findings", "partial", "reportArtifactId"]
+  },
+  "required_scopes": ["agents:read", "runs:execute"],
+  "required_tools": [
+    { "tool_id": "web.search", "tool_version": "1.0.0" },
+    { "tool_id": "web.fetch", "tool_version": "1.0.0" }
+  ],
+  "composable": false,
+  "retention_policies": {
+    "research_report": { "ttl_days": 30 }
+  },
+  "triggers": [],
+  "ui_capabilities": [
+    { "ui_schema_version": 1, "components": ["CitationList"] }
+  ],
+  "children": []
+}

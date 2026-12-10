@@ -196,9 +196,17 @@ async def serve_mcp_stdio_async(tools: Union[Iterable[Any], ToolServer, McpServe
     loop = asyncio.get_running_loop()
     print("[agentstore-tool-server] serving MCP stdio (NDJSON)", file=sys.stderr, flush=True)
     while True:
-        line: str = await loop.run_in_executor(None, sys.stdin.readline)
-        if not line:
+        raw: bytes = await loop.run_in_executor(None, lambda: sys.stdin.buffer.readline(1_048_578))
+        if not raw:
             break
+        if len(raw) > 1_048_577:
+            _write(_error_response(None, -32700, "parse error: line exceeds 1 MiB limit"))
+            break
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            _write(_error_response(None, -32700, "parse error: invalid UTF-8"))
+            continue
         text = line.strip()
         if not text:
             continue

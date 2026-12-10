@@ -893,7 +893,8 @@ export interface TriggerRecord {
   cron?: string;
   timezone?: string;
   path?: string;
-  webhookToken?: string;
+  /** SHA-256 hash at rest (M-3); plaintext exists only in the register response. */
+  webhookToken?: string | undefined;
   eventName?: string;
   concurrencyKey?: string | undefined;
   overlapPolicy: OverlapPolicy;

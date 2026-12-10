@@ -16,8 +16,19 @@
  */
 import { z } from "zod";
 import type { AgentUi, Component, RenderOp } from "./types";
+import { isSafeSameOriginPath } from "./utils";
 
-const idField = z.string().min(1).optional();
+const idField = z.string().min(1).max(128).optional();
+
+/** L-2 resource bounds: validation must reject hostile oversize payloads
+ *  cheaply instead of iterating unbounded agent-supplied structures. */
+const MAX_COMPONENTS = 200;
+const MAX_ITEMS = 200;
+const MAX_ROWS = 500;
+const MAX_CELLS = 50;
+const MAX_COLUMNS = 50;
+const MAX_CHART_KEYS = 64;
+const MAX_PATCH_KEYS = 20;
 
 function httpsUrlNoCredentials(value: string): boolean {
   try {
@@ -31,6 +42,13 @@ function httpsUrlNoCredentials(value: string): boolean {
 const httpsUrl = z
   .string()
   .refine(httpsUrlNoCredentials, { message: "Citation url must be a credential-free https URL." });
+
+/** L-2: citation href (host/agent carried) must pass the same gate the
+ *  renderer applies — credential-free https or a safe same-origin path. */
+const safeHref = z.string().refine(
+  (v) => httpsUrlNoCredentials(v) || isSafeSameOriginPath(v),
+  { message: "Citation href must be a credential-free https URL or a same-origin path." },
+);
 
 export const ComponentMarkdownSchema = z.strictObject({
   id: idField,
@@ -64,12 +82,16 @@ export const ComponentCitationListSchema = z.strictObject({
   type: z.literal("CitationList"),
   items: z
     .array(
-      z.looseObject({
-        label: z.string().min(1),
+      z.strictObject({
+        label: z.string().min(1).max(1000),
         url: httpsUrl.optional(),
+        href: safeHref.optional(),
+        ref: z.string().min(1).max(512).optional(),
+        kind: z.string().min(1).max(64).optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(MAX_ITEMS),
 });
 
 export const ComponentMetricCardSchema = z.strictObject({
@@ -80,21 +102,25 @@ export const ComponentMetricCardSchema = z.strictObject({
   unit: z.string().optional(),
 });
 
-const cellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const cellSchema = z.union([z.string().max(10_000), z.number(), z.boolean(), z.null()]);
 
 export const ComponentDataTableSchema = z.strictObject({
   id: idField,
   type: z.literal("DataTable"),
-  columns: z.array(z.string()).min(1),
-  rows: z.array(z.array(cellSchema)),
+  columns: z.array(z.string().max(200)).min(1).max(MAX_COLUMNS),
+  rows: z.array(z.array(cellSchema).max(MAX_CELLS)).max(MAX_ROWS),
 });
 
 export const ComponentChartSchema = z.strictObject({
   id: idField,
   type: z.literal("Chart"),
   chart_type: z.enum(["bar", "line", "pie"]),
-  data: z.record(z.string(), z.unknown()),
-  title: z.string().optional(),
+  data: z
+    .record(z.string(), z.unknown())
+    .refine((d) => Object.keys(d).length <= MAX_CHART_KEYS, {
+      message: `Chart data must have at most ${MAX_CHART_KEYS} keys.`,
+    }),
+  title: z.string().max(1000).optional(),
 });
 
 export const ComponentKeyValueListSchema = z.strictObject({
@@ -102,12 +128,13 @@ export const ComponentKeyValueListSchema = z.strictObject({
   type: z.literal("KeyValueList"),
   items: z
     .array(
-      z.looseObject({
-        key: z.string().min(1),
+      z.strictObject({
+        key: z.string().min(1).max(1000),
         value: cellSchema,
       }),
     )
-    .min(1),
+    .min(1)
+    .max(MAX_ITEMS),
 });
 
 export const ComponentStatusBadgeSchema = z.strictObject({
@@ -122,13 +149,14 @@ export const ComponentStepTimelineSchema = z.strictObject({
   type: z.literal("StepTimeline"),
   steps: z
     .array(
-      z.looseObject({
-        label: z.string().min(1),
+      z.strictObject({
+        label: z.string().min(1).max(1000),
         status: z.enum(["pending", "running", "completed", "failed", "cancelled"]),
-        detail: z.string().optional(),
+        detail: z.string().max(5000).optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(MAX_ITEMS),
 });
 
 export const ComponentProgressBarSchema = z.strictObject({
@@ -159,37 +187,39 @@ export const ComponentActionRowSchema = z.strictObject({
   type: z.literal("ActionRow"),
   actions: z
     .array(
-      z.looseObject({
-        id: z.string().min(1),
-        label: z.string().min(1),
+      z.strictObject({
+        id: z.string().min(1).max(128),
+        label: z.string().min(1).max(200),
         style: z.enum(["primary", "secondary", "danger"]).optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(20),
 });
 
 export const ComponentApprovalCardSchema = z.strictObject({
   id: idField,
   type: z.literal("ApprovalCard"),
-  approval_id: z.string().min(1),
-  prompt: z.string().min(1),
-  scopes: z.array(z.string().min(1)).optional(),
+  approval_id: z.string().min(1).max(256),
+  prompt: z.string().min(1).max(2000),
+  scopes: z.array(z.string().min(1).max(128)).max(50).optional(),
 });
 
 export const ComponentInlineFormSchema = z.strictObject({
   id: idField,
   type: z.literal("InlineForm"),
-  form_id: z.string().min(1),
+  form_id: z.string().min(1).max(256),
   fields: z
     .array(
-      z.looseObject({
-        name: z.string().min(1),
-        label: z.string().min(1),
+      z.strictObject({
+        name: z.string().min(1).max(128),
+        label: z.string().min(1).max(200),
         type: z.enum(["text", "number", "boolean", "textarea"]),
         required: z.boolean().optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(50),
 });
 
 /** Closed union of the 17 catalogue components (S-082). */
@@ -215,7 +245,7 @@ export const AgentUiComponentSchema = z.union([
 
 export const AgentUiPayloadSchema = z.strictObject({
   ui_schema_version: z.number().int().min(1),
-  components: z.array(AgentUiComponentSchema).min(1),
+  components: z.array(AgentUiComponentSchema).min(1).max(MAX_COMPONENTS),
 });
 
 /** Incremental render ops (S-083): replace | append | update. */
@@ -232,7 +262,11 @@ export const RenderOpAppendSchema = z.strictObject({
 export const RenderOpUpdateSchema = z.strictObject({
   op: z.literal("update"),
   id: z.string().min(1),
-  patch: z.record(z.string(), z.unknown()),
+  patch: z
+    .record(z.string(), z.unknown())
+    .refine((p) => Object.keys(p).length <= MAX_PATCH_KEYS, {
+      message: `Update patch must have at most ${MAX_PATCH_KEYS} keys.`,
+    }),
 });
 
 export const RenderOpSchema = z.union([

@@ -46,6 +46,27 @@ class TierReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second["result"], {"n": 1})
         self.assertEqual(counts["n"], 1)
 
+    async def test_same_key_different_args_executes_again(self) -> None:
+        # L-6: args fingerprint mixes into the effective store key, so the
+        # same caller key with different arguments must not replay; the
+        # same arguments in different key order still replay.
+        counts = {"n": 0}
+
+        async def handler(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+            counts["n"] += 1
+            return {"n": counts["n"], "echo": args.get("text")}
+
+        tool = define_tool(name="t.fp", handler=handler, idempotency="idempotent")
+        server = ToolServer([tool])
+        first = await server.call({"tool_id": "t.fp", "args": {"text": "a"}, "idempotency_key": "k"})
+        other = await server.call({"tool_id": "t.fp", "args": {"text": "b"}, "idempotency_key": "k"})
+        self.assertFalse(other["replayed"])
+        self.assertEqual(other["result"], {"n": 2, "echo": "b"})
+        again = await server.call({"tool_id": "t.fp", "args": {"text": "a"}, "idempotency_key": "k"})
+        self.assertTrue(again["replayed"])
+        self.assertEqual(again["result"], first["result"])
+        self.assertEqual(counts["n"], 2)
+
     async def test_idempotent_without_key_executes_each_time(self) -> None:
         counts = {"n": 0}
 

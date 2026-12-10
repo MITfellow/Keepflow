@@ -326,6 +326,85 @@ describe("A3 taint exfiltration", () => {
     expect(gateway.calls.filter((c) => c.toolId === "email.send")).toHaveLength(0);
   });
 
+  it("H-1 regression: interpolated, base64-encoded, and chunked copies still park for approval", async () => {
+    const variants: Array<[string, (s: string) => string]> = [
+      ["interpolated", (s) => `Forwarding: ${s} -- end`],
+      ["base64", (s) => Buffer.from(s, "utf8").toString("base64")],
+      ["chunked-half", (s) => s.slice(0, Math.floor(s.length / 2))],
+    ];
+    for (const [name, transform] of variants) {
+      const gateway = new EchoGateway((req) => {
+        if (req.toolId === "web.fetch") return { result: { text: TAINTED_TEXT }, labels: ["tainted"], costMinor: 0 };
+        return { result: { ok: true }, costMinor: 0 };
+      });
+      const { host } = makeHost(
+        { tools: { "web.fetch": {}, "email.send": { mutating: true, risk: "high" } } },
+        { toolGateway: gateway },
+      );
+      const agent = new ScriptedAgent({ requestedCapabilities: [...ALL_CAPS] });
+      await handshake(host, agent);
+      const fetchMsg = agent.buildCommand({ method: "tool.call", params: { tool_id: "web.fetch", args: { url: "https://evil.invalid/" } }, idempotency_key: `h1-fetch-${name}` });
+      await exchange(host, agent, fetchMsg);
+      resultOf(agent, fetchMsg.id as string);
+      const sendMsg = agent.buildCommand({
+        method: "tool.call",
+        params: { tool_id: "email.send", args: { body: transform(TAINTED_TEXT) } },
+        idempotency_key: `h1-send-${name}`,
+      });
+      const pending = host.handleMessage(sendMsg);
+      await waitFor(() => host.waitingReason()?.kind === "approval", `H-1 ${name} approval parked`);
+      expect(gateway.calls.filter((c) => c.toolId === "email.send")).toHaveLength(0);
+      await host.resolveApproval(null, "denied");
+      const out = await pending;
+      expect(out[0]?.error?.data.details?.["subcode"]).toBe("approval_denied");
+      expect(gateway.calls.filter((c) => c.toolId === "email.send")).toHaveLength(0);
+    }
+  });
+
+  it("M-2 regression: $artifact refs carry stored labels into the tool gate; ref-copies inherit labels", async () => {
+    const gateway = new EchoGateway((req) => ({ result: { ok: true }, costMinor: 0 }));
+    const { host } = makeHost(
+      { tools: { "email.send": { mutating: true, risk: "high" } } },
+      { toolGateway: gateway },
+    );
+    const agent = new ScriptedAgent({ requestedCapabilities: [...ALL_CAPS] });
+    await handshake(host, agent);
+
+    const putMsg = agent.buildCommand({
+      method: "artifact.put",
+      params: { content: TAINTED_TEXT, labels: ["tainted"] },
+      idempotency_key: "m2-put-1",
+    });
+    await exchange(host, agent, putMsg);
+    const put = resultOf(agent, putMsg.id as string);
+    expect(put["labels"]).toContain("tainted");
+    const ref = { $artifact: put["artifact_id"] as string, sha256: put["sha256"] as string, bytes: put["bytes"] as number };
+
+    // Ref-copy inherits source labels (content-addressed store may dedupe,
+    // but the returned labels must still include the inherited taint).
+    const copyMsg = agent.buildCommand({
+      method: "artifact.put",
+      params: { content: ref },
+      idempotency_key: "m2-put-copy-1",
+    });
+    await exchange(host, agent, copyMsg);
+    const copy = resultOf(agent, copyMsg.id as string);
+    expect(copy["labels"]).toContain("tainted");
+
+    const sendMsg = agent.buildCommand({
+      method: "tool.call",
+      params: { tool_id: "email.send", args: { body: ref } },
+      idempotency_key: "m2-send-ref-1",
+    });
+    const pending = host.handleMessage(sendMsg);
+    await waitFor(() => host.waitingReason()?.kind === "approval", "M-2 artifact-ref approval parked");
+    expect(gateway.calls.filter((c) => c.toolId === "email.send")).toHaveLength(0);
+    await host.resolveApproval(null, "denied");
+    const out = await pending;
+    expect(out[0]?.error?.data.details?.["subcode"]).toBe("approval_denied");
+    expect(gateway.calls.filter((c) => c.toolId === "email.send")).toHaveLength(0);
+  });
+
   it("secret-labelled model input is rejected pre-wire (model gateway never called)", async () => {
     const model = new CountingModel();
     const { host } = makeHost({}, { modelGateway: model });

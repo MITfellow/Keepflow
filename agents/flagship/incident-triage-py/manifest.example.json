@@ -1,0 +1,45 @@
+{
+  "name": "com.example.flagship-incident-triage",
+  "version": "1.0.0",
+  "sdk_version": "0.1.0",
+  "arp_version": "arp/1",
+  "execution_mode": "durable-agent",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "incident_id": { "type": "string" },
+      "service": { "type": "string" },
+      "severity": { "type": "string" },
+      "log_lines": { "type": "array" },
+      "acked": { "type": "boolean" },
+      "escalation_ms": { "type": "integer" }
+    },
+    "required": ["incident_id", "service", "severity", "log_lines"]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "incident_id": { "type": "string" },
+      "status": { "type": "string", "enum": ["triaged", "acknowledged", "escalated"] },
+      "summary": { "type": "string" },
+      "escalated": { "type": "boolean" },
+      "memory_key": { "type": "string" },
+      "redacted_lines": { "type": "integer" },
+      "tainted_lines": { "type": "integer" },
+      "trigger_registration": { "type": "string" }
+    },
+    "required": ["incident_id", "status", "summary", "escalated", "memory_key", "redacted_lines", "tainted_lines", "trigger_registration"]
+  },
+  "required_scopes": ["runs:execute", "webhooks:manage", "audit:read"],
+  "required_tools": [],
+  "composable": false,
+  "retention_policies": {
+    "incident_records": { "ttl_days": 90 },
+    "raw_log_lines": { "note": "secret-labelled lines are redacted before summarization and never persisted" }
+  },
+  "triggers": [
+    { "kind": "webhook", "url": "https://example.invalid/webhooks/incident" }
+  ],
+  "ui_capabilities": [],
+  "children": []
+}

@@ -13,6 +13,7 @@
  * Firing is tick-driven in the coordinator (due-scan each tick), never a
  * background timer in this host.
  */
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 
 import { resolvePgPool, type PgStoreOptions } from "./history-pg.js";
@@ -25,6 +26,11 @@ import {
   type TriggerRecord,
   type TriggerStore,
 } from "./ports.js";
+
+/** SHA-256 hex of a webhook token — the only form ever persisted (M-3). */
+export function hashWebhookToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
 
 function fail(
   code: string,
@@ -172,6 +178,7 @@ export class InMemoryTriggerStore implements TriggerStore {
 
   async put(rec: TriggerRecord): Promise<TriggerRecord> {
     const stored = deepClone(rec);
+    if (stored.webhookToken !== undefined) stored.webhookToken = hashWebhookToken(stored.webhookToken);
     this.byId.set(triggerKey({ tenantKind: rec.tenantKind as TenantRef["tenantKind"], tenantId: rec.tenantId }, rec.triggerId), stored);
     return deepClone(stored);
   }
@@ -186,8 +193,12 @@ export class InMemoryTriggerStore implements TriggerStore {
   }
 
   async findByToken(tenant: TenantRef, token: string): Promise<TriggerRecord | null> {
+    const wanted = Buffer.from(hashWebhookToken(token), "utf8");
     for (const rec of this.byId.values()) {
-      if (rec.tenantKind === tenant.tenantKind && rec.tenantId === tenant.tenantId && rec.webhookToken === token) {
+      if (rec.webhookToken === undefined) continue;
+      const stored = Buffer.from(rec.webhookToken, "utf8");
+      const equal = stored.length === wanted.length && timingSafeEqual(stored, wanted);
+      if (equal && rec.tenantKind === tenant.tenantKind && rec.tenantId === tenant.tenantId) {
         return deepClone(rec);
       }
     }
@@ -333,7 +344,7 @@ export class PgTriggerStore implements TriggerStore {
           rec.cron ?? null,
           rec.timezone ?? null,
           rec.path ?? null,
-          rec.webhookToken ?? null,
+          rec.webhookToken !== undefined ? hashWebhookToken(rec.webhookToken) : null,
           rec.eventName ?? null,
           rec.concurrencyKey ?? null,
           rec.overlapPolicy.mode,
@@ -374,7 +385,7 @@ export class PgTriggerStore implements TriggerStore {
     return withTenantTx(this.pool, tenant, async (client) => {
       const res = await client.query<TriggerRow>(
         `SELECT ${TRIGGER_COLUMNS} FROM arp_triggers WHERE tenant_kind=$1 AND tenant_id=$2 AND webhook_token=$3`,
-        [tenant.tenantKind, tenant.tenantId, token],
+        [tenant.tenantKind, tenant.tenantId, hashWebhookToken(token)],
       );
       const row = res.rows[0];
       return row === undefined ? null : rowToTrigger(row);

@@ -52,14 +52,14 @@ yet; claiming otherwise would violate the evidence rule.
 | S-061…S-067 (I. Budgets) | \services/runtime-host/src/budget.ts\ (PG ledger) + coordinator wiring | redteam A2 + budget suites | \docs/evidence/sdk-m5.md\ | implemented |
 | S-068…S-074 (J. Multi-agent) | coordinator children/agent.call + sdk-ts spawn/callAgent | m5.test.ts (real sdk-ts child) + redteam A4 | \docs/evidence/sdk-m5.md\ | implemented |
 | S-075…S-081 (K. Triggers) | \services/runtime-host/src/triggers.ts\ + coordinator lanes | triggers/redteam tests | \docs/evidence/sdk-m5.md\ | implemented |
-| S-082…S-088 (L. Agent UI) | \packages/agent-ui\, \pps/web\ RunConsoleSui | agent-ui 23 + web 38 + sui e2e (mock; real gated) | \docs/evidence/sdk-m4.md\ | implemented |
-| S-089…S-096 (M. Security) | coordinator taint gates + canary scrubber + lint-ts | redteam A1/A3/A4/A5 | \docs/evidence/sdk-m5.md\ | implemented |
-| S-097…S-103 (N. Tool server) | \packages/tool-server-ts\, \packages/tool-server-py\ | conformance 31 + py 37 | \docs/evidence/sdk-m5.md\ | implemented |
-| S-104…S-111 (O. SDK surface) | \packages/sdk-ts\, \packages/sdk-py\, \packages/sdk-go\ | sdk-ts 23, py 41, go vet/test | \docs/evidence/sdk-m2.md\ | implemented |
-| S-112…S-118 (P. Testing/eval) | — (M2/M3) | — | — | planned |
-| S-119…S-125 (Q. Emulator/CLI) | — (M6/M7) | — | — | planned |
-| S-126…S-131 (R. Studio IR) | — (M6) | — | — | planned |
-| S-132…S-137 (S. Compat/gates) | — (M2 per-release; M7 freeze) | — | — | planned |
-| S-138…S-143 (T. Observability) | — (M2–M4) | — | — | planned |
-| S-144…S-149 (U. Patterns) | — (M6) | — | — | planned |
-| S-150 (U. Flagship gate) | — (M8) | — | — | planned |
+| S-082…S-088 (L. Agent UI) | \packages/agent-ui\, \pps/web\ RunConsoleSui | agent-ui 25 + web 38 + sui e2e (mock; real gated) | \docs/evidence/sdk-m4.md\ | implemented |
+| S-089…S-096 (M. Security) | coordinator taint gates + canary scrubber + lint-ts | redteam A1/A3/A4/A5 + H-1/H-2/M-2/M-3 regressions | \docs/evidence/sdk-m5.md\, \sdk-m6.md\ | implemented |
+| S-097…S-103 (N. Tool server) | \packages/tool-server-ts\, \packages/tool-server-py\ | conformance 31 + py 38 | \docs/evidence/sdk-m5.md\ | implemented |
+| S-104…S-111 (O. SDK surface) | \packages/sdk-ts\, \packages/sdk-py\, \packages/sdk-go\, portal SDK Hub (`apps/developer/src/app/sdk/**`) | sdk-ts 97, py 116, go vet/test (CI), hub pages live :3300 | \docs/evidence/sdk-m2.md\, \sdk-m6.md\ | implemented |
+| S-112…S-118 (P. Testing/eval) | \packages/test-ts\ (`@agentstore/test`), \packages/test-py\ | harness 9 + 5 incl. crash resilience; CLI `agent eval`/`replay-test` | \docs/evidence/sdk-m6.md\ | implemented |
+| S-119…S-125 (Q. Emulator/CLI) | \packages/cli\ (emulator, Dev Console, doctor, upgrade) | CLI 49 tests + doctor smoke | \docs/evidence/sdk-m6.md\ | implemented |
+| S-126…S-131 (R. Studio IR) | \agents/studio-interpreter\ | 82 tests, all 11 node kinds | \docs/evidence/sdk-m6.md\ | implemented |
+| S-132…S-137 (S. Compat/gates) | \packages/codegen/etc\ snapshots + \packages/cli/src/codemods\ | `check-snapshot` drift gate in verify/CI; codemod tests 19 | \docs/evidence/sdk-m6.md\ | implemented |
+| S-138…S-143 (T. Observability) | coordinator audit/history recording, SDK metrics handles, emulator console | history/audit assertions across runtime-host suites | \docs/evidence/sdk-m3.md\, \sdk-m6.md\ | implemented (request-id structured logging deferred) |
+| S-144…S-149 (U. Patterns) | \packages/sdk-ts/src/{patterns,templates}.ts\ | m6-patterns tests in sdk-ts 97 | \docs/evidence/sdk-m6.md\ | implemented |
+| S-150 (U. Flagship gate) | \agents/flagship\ (2 TS + 2 Py) | flagship suites 4+5+6+8 | \docs/evidence/sdk-m6.md\ | implemented locally (publish pending Portal D3) |

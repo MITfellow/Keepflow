@@ -271,6 +271,16 @@ describe("tool-server conformance (in-memory channel)", () => {
     const addEnv = await s.client.callTool("calc.add", { a: 1, b: 1 }, { idempotencyKey: "order-1" });
     expect(addEnv.result).toEqual({ sum: 2 });
     expect(s.counters.add).toBe(1);
+
+    // L-6: same key + different arguments executes (no wrong replay);
+    // same key + same arguments in different key order still replays.
+    const other = await s.client.callTool("mail.send", { to: "b@example.com", subject: "hi" }, { idempotencyKey: "order-1" });
+    expect(other.replayed).toBe(false);
+    expect(other.result).toEqual({ id: "msg-3", to: "b@example.com" });
+    expect(s.counters.send).toBe(3);
+    const reordered = await s.client.callTool("mail.send", { subject: "hi", to: "a@example.com" }, { idempotencyKey: "order-1" });
+    expect(reordered.replayed).toBe(true);
+    expect(s.counters.send).toBe(3);
   });
 
   it("idempotent (unkeyed tier) replays when a key is supplied", async () => {

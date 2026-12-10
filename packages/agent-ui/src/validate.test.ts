@@ -65,6 +65,37 @@ describe("validateAgentUi", () => {
     ]);
     expect(result.ok).toBe(false);
   });
+
+  it("L-2: bounds hostile payload sizes and rejects unknown nested fields", () => {
+    const many = Array.from({ length: 201 }, () => ({ type: "StatusBadge", label: "x" }));
+    expect(validateAgentUi(many).ok).toBe(false);
+    expect(
+      validateAgentUi([{ type: "KeyValueList", items: [{ key: "k", value: 1, onclick: "evil()" }] }]).ok,
+    ).toBe(false);
+    const hugeRows = { type: "DataTable", columns: ["a"], rows: Array.from({ length: 501 }, () => [1]) };
+    expect(validateAgentUi([hugeRows]).ok).toBe(false);
+    const hugeChart = {
+      type: "Chart",
+      chart_type: "bar",
+      data: Object.fromEntries(Array.from({ length: 65 }, (_v, i) => [`k${i}`, i])),
+    };
+    expect(validateAgentUi([hugeChart]).ok).toBe(false);
+  });
+
+  it("L-2: citation href is schema-gated (https credential-free or safe same-origin only)", () => {
+    const withHref = (href: string) =>
+      validateAgentUi([{ type: "CitationList", items: [{ label: "x", href }] }]);
+    expect(withHref("https://example.com/p").ok).toBe(true);
+    expect(withHref("/library/item-1").ok).toBe(true);
+    expect(withHref("javascript:alert(1)").ok).toBe(false);
+    expect(withHref("//evil.example/x").ok).toBe(false);
+    expect(withHref("/\t/evil.example/x").ok).toBe(false);
+    expect(withHref("https://user:pass@example.com").ok).toBe(false);
+    // ref/kind carrier fields used by the renderer are accepted explicitly.
+    expect(
+      validateAgentUi([{ type: "CitationList", items: [{ label: "x", ref: "art-1", kind: "artifact" }] }]).ok,
+    ).toBe(true);
+  });
 });
 
 describe("applyRenderOp", () => {

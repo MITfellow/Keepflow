@@ -11,6 +11,72 @@ importers:
 
   .: {}
 
+  agents/flagship/pr-engineer-ts:
+    dependencies:
+      '@agentstore/agent':
+        specifier: workspace:*
+        version: link:../../../packages/sdk-ts
+      '@agentstore/arp-spec':
+        specifier: workspace:*
+        version: link:../../../packages/arp-spec
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(msw@3.0.10(@types/node@22.20.5)(typescript@5.9.3)(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)))(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+
+  agents/flagship/research-analyst-ts:
+    dependencies:
+      '@agentstore/agent':
+        specifier: workspace:*
+        version: link:../../../packages/sdk-ts
+      '@agentstore/arp-spec':
+        specifier: workspace:*
+        version: link:../../../packages/arp-spec
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(msw@3.0.10(@types/node@22.20.5)(typescript@5.9.3)(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)))(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+
+  agents/studio-interpreter:
+    dependencies:
+      '@agentstore/agent':
+        specifier: workspace:*
+        version: link:../../packages/sdk-ts
+      '@agentstore/arp-spec':
+        specifier: workspace:*
+        version: link:../../packages/arp-spec
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(msw@3.0.10(@types/node@22.20.5)(typescript@5.9.3)(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)))(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+
   apps/api:
     dependencies:
       '@agentstore/contracts':
@@ -448,6 +514,28 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(msw@3.0.10(@types/node@22.20.5)(typescript@5.9.3)(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)))(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/cli:
+    dependencies:
+      '@agentstore/agent':
+        specifier: workspace:*
+        version: link:../sdk-ts
+      '@agentstore/arp-spec':
+        specifier: workspace:*
+        version: link:../arp-spec
+      '@agentstore/runtime-host':
+        specifier: workspace:*
+        version: link:../../services/runtime-host
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(msw@3.0.10(@types/node@22.20.5)(typescript@5.9.3)(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)))(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/codegen:
     dependencies:
       zod:
@@ -510,6 +598,28 @@ importers:
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(msw@3.0.10(@types/node@22.20.5)(typescript@5.9.3)(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)))(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/test-ts:
+    dependencies:
+      '@agentstore/agent':
+        specifier: workspace:*
+        version: link:../sdk-ts
+      '@agentstore/arp-spec':
+        specifier: workspace:*
+        version: link:../arp-spec
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(msw@3.0.10(@types/node@22.20.5)(typescript@5.9.3)(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)))(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/tool-server-ts:
     dependencies:

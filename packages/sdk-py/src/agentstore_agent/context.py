@@ -4024,15 +4024,83 @@ class _SecretsHandle:
         return SecretHandle(handle_id)
 
 
-class _BudgetHandle(_StubAsync):
-    _what = "ctx.budget"
+class _BudgetHandle:
+    """``ctx.budget`` — wire-backed budget surface (M5): reserve/release/
+    query/split over budget.* methods; remaining() reads a fresh snapshot."""
 
-    async def reserve(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.budget.reserve")
+    def __init__(self, ctx: Optional["AgentContext"] = None) -> None:
+        self._ctx = ctx
 
-    @property
-    def remaining(self) -> Any:
-        raise _unsupported("ctx.budget.remaining")
+    async def _call(self, method: str, params: dict[str, Any]) -> Any:
+        ctx = self._ctx
+        if ctx is None:
+            raise _unsupported(f"{method} without a context")
+        step_path = ctx.current_step_path()
+        labels = _validate_security_labels(_branded_labels(params))
+        key = fingerprint_command(method, step_path, params)
+        return await ctx._wire_request(method, params, idempotency_key=key, step_path=step_path, labels=labels)
+
+    @staticmethod
+    def _amount(amount: Any, kwargs: dict[str, Any]) -> int:
+        value = kwargs.get("amount_minor", kwargs.get("amountMinor", amount))
+        if isinstance(value, dict):
+            value = value.get("amountMinor", value.get("amount_minor"))
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise AgentValidationError("budget amount must be a non-negative integer (minor units)")
+        return value
+
+    async def reserve(self, amount: Any = None, label: str = "", **kwargs: Any) -> Any:
+        amt = self._amount(amount, kwargs)
+        currency = str(kwargs.get("currency") or "USD")
+        params: dict[str, Any] = {"amount_minor": amt, "currency": currency}
+        if label:
+            params["label"] = label
+        res = await self._call("budget.reserve", params)
+        out: dict[str, Any] = dict(res) if isinstance(res, dict) else {"result": res}
+        rid = out.get("reservation_id")
+
+        async def _release() -> Any:
+            return await self.release(rid)
+
+        out["release"] = _release
+        return out
+
+    async def release(self, reservation: Any = None, **kwargs: Any) -> Any:
+        rid = reservation.get("reservation_id") if isinstance(reservation, dict) else reservation
+        rid = rid or kwargs.get("reservation_id")
+        if not isinstance(rid, str) or not rid:
+            raise AgentValidationError("budget.release requires a reservation_id")
+        return await self._call("budget.release", {"reservation_id": rid})
+
+    async def query(self) -> Any:
+        res = await self._call("budget.query", {})
+        if isinstance(res, dict) and isinstance(res.get("budget_snapshot"), dict):
+            return res["budget_snapshot"]
+        return res
+
+    async def split(self, child_run_id: Any = None, amount: Any = None, **kwargs: Any) -> Any:
+        if isinstance(child_run_id, dict) and amount is None:
+            data = child_run_id
+            child_id = data.get("child_run_id") or data.get("childRunId")
+            amount = data.get("amount_minor", data.get("amountMinor", data.get("amount")))
+        else:
+            child_id = child_run_id
+        amt = self._amount(amount, kwargs)
+        if not isinstance(child_id, str) or not child_id:
+            raise AgentValidationError("budget.split requires child_run_id")
+        return await self._call(
+            "budget.split",
+            {"child_run_id": child_id, "amount_minor": amt, "currency": str(kwargs.get("currency") or "USD")},
+        )
+
+    async def remaining(self) -> Any:
+        snap = await self.query()
+        if isinstance(snap, dict):
+            if "remaining_minor" in snap:
+                return snap["remaining_minor"]
+            if "remainingMinor" in snap:
+                return snap["remainingMinor"]
+        return None
 
 
 _CALLTONE = ("info", "success", "warning", "error")
@@ -5240,7 +5308,7 @@ class AgentContext:
         self.memory = _MemoryHandle(self)
         self.artifacts = _ArtifactsHandle(self)
         self.secrets = _SecretsHandle(self)
-        self.budget = _BudgetHandle()
+        self.budget = _BudgetHandle(self)
         self.ui = _UiHandle(self)
         self.context = _ContextHandle(self)
         self.history = _HistoryHandle()
@@ -6686,11 +6754,124 @@ class AgentContext:
         timeout_seconds = _duration_seconds(timeout_value)
         return _ShieldCM(self, fn=fn, timeout_seconds=timeout_seconds)
 
-    async def spawn_child(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.spawn_child (child spawn is M4; await via ctx.child is M3)")
+    def _agent_ref_dict(self, ref: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Normalize an exact-pin agent ref from dict/object/kwargs forms."""
+        data: dict[str, Any] = {}
+        if isinstance(ref, dict):
+            data = dict(ref)
+        elif ref is not None:
+            for attr in ("agent_id", "agentId", "agent_version", "agentVersion", "content_digest", "contentDigest"):
+                val = getattr(ref, attr, None)
+                if val is not None:
+                    data[attr] = val
+        for key in ("agent_id", "agentId", "agent_version", "agentVersion", "content_digest", "contentDigest", "versionRange", "version_range"):
+            if key in kwargs:
+                data[key] = kwargs.pop(key)
+        agent_id = data.get("agent_id") or data.get("agentId")
+        version = data.get("agent_version") or data.get("agentVersion")
+        digest = data.get("content_digest") or data.get("contentDigest")
+        # Selector form: resolve through declared children pins.
+        if (not version or not digest) and isinstance(agent_id, str):
+            declared = getattr(self._definition, "children", None) if self._definition is not None else None
+            for child in declared or []:
+                cand = self._agent_ref_dict(child, {}) if not isinstance(child, dict) or "agent_id" not in child else child
+                if isinstance(cand, dict) and (cand.get("agent_id") or cand.get("agentId")) == agent_id and cand.get("content_digest"):
+                    version = version or cand.get("agent_version") or cand.get("agentVersion")
+                    digest = digest or cand.get("content_digest") or cand.get("contentDigest")
+                    break
+        if not isinstance(agent_id, str) or not agent_id or not isinstance(version, str) or not version or not isinstance(digest, str) or not digest:
+            raise AgentValidationError(
+                "agent ref requires an exact pin {agent_id, agent_version, content_digest}",
+                subcode="unpinned_agent_ref",
+            )
+        return {"agent_id": agent_id, "agent_version": version, "content_digest": digest}
 
-    async def call_agent(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.call_agent (child spawn is M4)")
+    def _assert_child_declared(self, refd: dict[str, Any]) -> None:
+        declared = getattr(self._definition, "children", None) if self._definition is not None else None
+        if declared is None:
+            return
+        for child in declared:
+            try:
+                cand = self._agent_ref_dict(child, {})
+            except Exception:
+                continue
+            if cand == refd:
+                return
+        raise PermissionDeniedError(
+            "child agent ref is not declared by this agent definition",
+            subcode="child_not_declared",
+        )
+
+    async def spawn_child(
+        self, ref: Any = None, input: Any = None, *, budget: Any = None, budget_minor: Any = None,
+        scopes: Any = None, timeout_ms: Any = None, timeout: Any = None, **kwargs: Any,
+    ) -> ChildRef:
+        """Spawn an attenuated child run (exact pin required, M5)."""
+        refd = self._agent_ref_dict(ref, kwargs)
+        self._assert_child_declared(refd)
+        payload = _wire_json(input if input is not None else kwargs.pop("input", {}))
+        params: dict[str, Any] = {
+            "agent_ref": refd,
+            "agent_id": refd["agent_id"],
+            "agent_version": refd["agent_version"],
+            "content_digest": refd["content_digest"],
+            "input": payload,
+        }
+        cap = budget_minor
+        if cap is None and isinstance(budget, dict):
+            cap = budget.get("amountMinor", budget.get("amount_minor"))
+        if cap is None and isinstance(budget, int) and not isinstance(budget, bool):
+            cap = budget
+        if cap is not None:
+            params["budget_cap_minor"] = int(cap)
+        if scopes is not None:
+            params["scopes"] = list(scopes)
+        tms = timeout_ms if timeout_ms is not None else _duration_ms(timeout)
+        if tms is not None:
+            params["timeout_ms"] = tms
+        step_path = self.current_step_path()
+        labels = _validate_security_labels(_branded_labels(payload))
+        key = fingerprint_command("run.spawn_child", step_path, {"agent_ref": refd, "input": payload})
+        result = await self._wire_request("run.spawn_child", params, idempotency_key=key, step_path=step_path, labels=labels)
+        child_id = result.get("child_run_id") or result.get("run_id") if isinstance(result, dict) else None
+        if not isinstance(child_id, str) or not child_id:
+            raise AgentStoreError("run.spawn_child response carried no child_run_id", code="protocol_error", subcode="missing_child_run_id")
+        return ChildRef(self, child_id)
+
+    async def call_agent(
+        self, ref: Any = None, input: Any = None, *, budget: Any = None, budget_minor: Any = None,
+        scopes: Any = None, timeout_ms: Any = None, timeout: Any = None, **kwargs: Any,
+    ) -> Any:
+        """Call a published agent by exact pin (composable gating is host-side)."""
+        refd = self._agent_ref_dict(ref, kwargs)
+        self._assert_child_declared(refd)
+        payload = _wire_json(input if input is not None else kwargs.pop("input", {}))
+        params: dict[str, Any] = {
+            "agent_ref": refd,
+            "agent_id": refd["agent_id"],
+            "agent_version": refd["agent_version"],
+            "content_digest": refd["content_digest"],
+            "input": payload,
+        }
+        cap = budget_minor
+        if cap is None and isinstance(budget, dict):
+            cap = budget.get("amountMinor", budget.get("amount_minor"))
+        if cap is None and isinstance(budget, int) and not isinstance(budget, bool):
+            cap = budget
+        if cap is not None:
+            params["budget_cap_minor"] = int(cap)
+        if scopes is not None:
+            params["scopes"] = list(scopes)
+        tms = timeout_ms if timeout_ms is not None else _duration_ms(timeout)
+        if tms is not None:
+            params["timeout_ms"] = tms
+        step_path = self.current_step_path()
+        labels = _validate_security_labels(_branded_labels(payload))
+        key = fingerprint_command("agent.call", step_path, {"agent_ref": refd, "input": payload})
+        result = await self._wire_request("agent.call", params, idempotency_key=key, step_path=step_path, labels=labels)
+        if isinstance(result, dict) and "output" in result:
+            return result["output"]
+        return result
 
     spawnChild = spawn_child
     callAgent = call_agent

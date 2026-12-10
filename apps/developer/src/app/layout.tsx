@@ -91,6 +91,17 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    label: "SDK",
+    href: "/sdk",
+    initial: "SDK",
+    items: [
+      { label: "Overview", href: "/sdk" },
+      { label: "API Explorer", href: "/sdk/api" },
+      { label: "Upgrade Assistant", href: "/sdk/upgrade" },
+      { label: "Runs", href: "/sdk/runs" },
+    ],
+  },
+  {
     label: "Docs",
     href: "/docs",
     initial: "D",

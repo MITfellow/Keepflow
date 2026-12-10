@@ -1,0 +1,31 @@
+{
+  "name": "@agentstore/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AgentStore CLI (bin `agentstore`): SDK authoring commands under `agentstore agent ...` (ADR-0012), local emulator + Dev Console. Portal verbs (validate/pack/submit/...) are D7 work, not this package yet.",
+  "bin": {
+    "agentstore": "./dist/cli.js"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-console.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agentstore/agent": "workspace:*",
+    "@agentstore/arp-spec": "workspace:*",
+    "@agentstore/runtime-host": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

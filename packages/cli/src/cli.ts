@@ -1,0 +1,560 @@
+#!/usr/bin/env node
+/**
+ * agentstore CLI entrypoint (bin `agentstore`, ADR-0012 arbitration).
+ *
+ * Authoring commands live under `agentstore agent ...`; bare portal
+ * verbs (validate/pack/submit/status/preview-link/test) return a typed
+ * honest error — the portal CLI lands in D7, and top-level `test` never
+ * means the local emulator.
+ *
+ * The built dist/cli.js runs under plain Node for help/doctor/init;
+ * commands that need agent/runtime modules load them dynamically and
+ * fail with loader guidance when no TS loader/install is present.
+ */
+import { existsSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+import { runAgentTests, tryLoadDefInProcess } from "./agent-test.js";
+import {
+  AGENT_COMMANDS,
+  HELP_ROOT,
+  PORTAL_VERBS,
+  VERSION,
+  flagBool,
+  flagValue,
+  helpFor,
+  parseArgs,
+  parseJsonFlag,
+  parsePort,
+  type ParsedArgs,
+} from "./args.js";
+import {
+  ejectIrFile,
+  generateManifestFile,
+  manifestFromOpenApiJson,
+} from "./codegen.js";
+import { formatDoctorReport, runDoctor, type ProbeFn } from "./doctor.js";
+import { Emulator, type RunHandle } from "./emulator.js";
+import { CliError } from "./errors.js";
+import { parseEvalSuiteFile, runEvalSuite } from "./eval.js";
+import { initAgentProject } from "./init.js";
+import {
+  parseBundleText,
+  redactValue,
+  summarizeEvents,
+  type BundleEvent,
+} from "./jsonl-history.js";
+import { discoverEntry } from "./load-agent.js";
+import { defaultCorpusDir, runReplayCorpus } from "./replay-test.js";
+import { runUpgrade } from "./upgrade.js";
+
+export interface CliIO {
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+}
+
+export interface CliDeps {
+  probe?: ProbeFn;
+  env?: Record<string, string | undefined>;
+  cwd?: string;
+  /** Stop dev/replay loops without a real signal (tests). */
+  stopAfterMs?: number;
+}
+
+const defaultIO: CliIO = {
+  stdout: (t) => process.stdout.write(t.endsWith("\n") ? t : `${t}\n`),
+  stderr: (t) => process.stderr.write(t.endsWith("\n") ? t : `${t}\n`),
+};
+
+function requireEntry(explicit: string | undefined, cwd: string, usage: string): string {
+  const found = discoverEntry(explicit, cwd);
+  if (found === null) {
+    throw new CliError(
+      "entry_not_found",
+      explicit !== undefined
+        ? `entry not found: ${explicit}`
+        : `no agent entry found under ${cwd} (looked for agent.ts, src/agent.ts, main.ts, index.ts, .js variants). ${usage}`,
+    );
+  }
+  return found;
+}
+
+async function waitForStop(deps: CliDeps): Promise<void> {
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    process.once("SIGINT", finish);
+    process.once("SIGTERM", finish);
+    if (deps.stopAfterMs !== undefined) {
+      setTimeout(finish, deps.stopAfterMs).unref?.();
+    }
+  });
+}
+
+function findRunFile(runId: string, cwd: string): string | null {
+  const safe = runId.replace(/[^A-Za-z0-9._-]/g, "_");
+  let dir = path.resolve(cwd);
+  for (let i = 0; i < 5; i += 1) {
+    const candidate = path.join(dir, ".agentstore", "runs", `${safe}.jsonl`);
+    if (existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+async function cmdDev(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const entry = requireEntry(parsed.positionals[2], cwd, "Pass an entry: agentstore agent dev <entry>");
+  const port = parsePort(parsed, 5599);
+  const input = parseJsonFlag(flagValue(parsed, "input"), "--input") ?? {};
+  const emulator = new Emulator({ port, entry, runsDir: path.join(cwd, ".agentstore", "runs"), loadExisting: true, env: deps.env });
+  const { port: actual } = await emulator.start();
+  io.stdout(`agentstore dev: emulator on http://127.0.0.1:${actual} (model: ${emulator.banner})`);
+  io.stdout(`entry: ${entry}`);
+  io.stdout("hot reload: file changes restart the agent subprocess as a fresh run (memory/artifacts persist in the emulator; prior histories are retained). Ctrl-C to stop.");
+
+  let handle: RunHandle | null = null;
+  const startRun = async (): Promise<void> => {
+    try {
+      handle = await emulator.startSubprocess(entry, input);
+      io.stdout(`run ${handle.runId} started (watch it in the Dev Console)`);
+      void handle.done.then((r) => {
+        io.stdout(`run ${r.runId} ${r.status}${r.error !== undefined ? `: ${r.error.message}` : ""}`);
+      }).catch(() => undefined);
+    } catch (err) {
+      io.stderr(`failed to start agent: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  await startRun();
+
+  let debounce: ReturnType<typeof setTimeout> | null = null;
+  let watcher: FSWatcher | null = null;
+  try {
+    watcher = watch(path.dirname(entry), (_event, filename) => {
+      if (filename !== null && filename !== undefined && String(filename) !== path.basename(entry)) return;
+      if (debounce !== null) clearTimeout(debounce);
+      debounce = setTimeout(() => {
+        void (async () => {
+          io.stdout("entry changed — restarting agent subprocess (fresh run; see hot-reload note)");
+          if (handle !== null) {
+            await emulator.cancel(handle.runId).catch(() => undefined);
+            await emulator.stopRun(handle.runId).catch(() => undefined);
+          }
+          await startRun();
+        })();
+      }, 300);
+    });
+  } catch (err) {
+    io.stderr(`warning: file watching unavailable (${err instanceof Error ? err.message : String(err)}); emulator stays up without hot reload`);
+  }
+
+  try {
+    await waitForStop(deps);
+  } finally {
+    if (debounce !== null) clearTimeout(debounce);
+    watcher?.close();
+    await emulator.stop().catch(() => undefined);
+  }
+  io.stdout("agentstore dev: stopped cleanly");
+  return 0;
+}
+
+async function cmdTest(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const entry = requireEntry(parsed.positionals[2], cwd, "Pass an entry: agentstore agent test <entry>");
+  const input = parseJsonFlag(flagValue(parsed, "input"), "--input");
+  const signalName = flagValue(parsed, "signal");
+  const signalPayload = parseJsonFlag(flagValue(parsed, "data"), "--data");
+  const emulator = new Emulator({ runsDir: path.join(cwd, ".agentstore", "runs"), loadExisting: false, env: deps.env });
+  try {
+    const def = await tryLoadDefInProcess(entry);
+    const report = await runAgentTests({
+      emulator,
+      ...(def !== null ? { agentDef: def } : {}),
+      ...(def === null ? { entry } : {}),
+      ...(input !== undefined ? { sampleInput: input } : {}),
+      ...(signalName !== undefined ? { signalName } : {}),
+      ...(signalPayload !== undefined ? { signalPayload } : {}),
+    });
+    io.stdout(`harness: ${report.harnessSource} — ${report.harnessNote}`);
+    io.stdout(`hello: ${report.hello.status} — ${report.hello.detail}`);
+    io.stdout(`crash-sample: ${report.crashSample.status} — ${report.crashSample.detail}`);
+    return report.passed ? 0 : 1;
+  } finally {
+    await emulator.stop().catch(() => undefined);
+  }
+}
+
+async function cmdEval(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const suiteFile = parsed.positionals[2];
+  if (suiteFile === undefined) {
+    throw new CliError("invalid_argument", "usage: agentstore agent eval <suite.json|yaml> [--entry FILE]");
+  }
+  const suitePath = path.resolve(cwd, suiteFile);
+  const suite = await parseEvalSuiteFile(suitePath);
+  const explicitEntry = flagValue(parsed, "entry");
+  const entryCandidate = explicitEntry ?? discoverEntry(undefined, path.dirname(suitePath)) ?? discoverEntry(undefined, cwd);
+  if (entryCandidate === null) {
+    throw new CliError("entry_not_found", `no agent entry found near ${suitePath} or cwd; pass --entry <file>`);
+  }
+  const timeoutRaw = flagValue(parsed, "timeout-ms");
+  const timeoutMs = timeoutRaw !== undefined ? Number(timeoutRaw) : undefined;
+  if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
+    throw new CliError("invalid_argument", `--timeout-ms must be a positive number, got ${timeoutRaw}`);
+  }
+  const emulator = new Emulator({ runsDir: path.join(cwd, ".agentstore", "runs"), loadExisting: false, env: deps.env });
+  try {
+    // In-process when importable (fast, deterministic); subprocess otherwise.
+    const def = await tryLoadDefInProcess(entryCandidate).catch(() => null);
+    const summary = await runEvalSuite(suite, {
+      emulator,
+      ...(def !== null ? { agentDef: def } : { entry: entryCandidate }),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+    io.stdout(JSON.stringify(summary, null, 2));
+    return summary.failed === 0 ? 0 : 1;
+  } finally {
+    await emulator.stop().catch(() => undefined);
+  }
+}
+
+async function cmdReplayTest(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const corpus = flagValue(parsed, "corpus") !== undefined
+    ? path.resolve(cwd, flagValue(parsed, "corpus") as string)
+    : defaultCorpusDir(cwd);
+  const summary = await runReplayCorpus(corpus);
+  for (const r of summary.results) {
+    io.stdout(r.passed ? `ok   ${r.id} (${r.file}, ${String(r.checks ?? 0)} checks)` : `FAIL ${r.id} (${r.file}): ${r.error ?? "unknown"}`);
+  }
+  io.stdout(`replay-test: ${summary.passed}/${summary.total} goldens passed (corpus ${summary.corpus})`);
+  return summary.failed === 0 ? 0 : 1;
+}
+
+function loadInspectEvents(target: string, cwd: string): { runId: string; events: BundleEvent[] } {
+  const looksLikeFile = target.endsWith(".json") || target.endsWith(".jsonl") || target.includes("/") || target.includes("\\");
+  if (looksLikeFile) {
+    const file = path.resolve(cwd, target);
+    try {
+      const text = readFileSync(file, "utf8");
+      const bundle = parseBundleText(text, file);
+      return { runId: bundle.runId ?? path.basename(file).replace(/\.(jsonl|json)$/, ""), events: bundle.events };
+    } catch (err) {
+      if (err instanceof Error && (err as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new CliError("bundle_not_found", `bundle file not found: ${file}`);
+      }
+      throw err;
+    }
+  }
+  const file = findRunFile(target, cwd);
+  if (file === null) {
+    throw new CliError(
+      "run_not_found",
+      `no recorded run "${target}" under .agentstore/runs (searched upward from ${cwd}). Pass a bundle file path instead.`,
+    );
+  }
+  const bundle = parseBundleText(readFileSync(file, "utf8"), file);
+  return { runId: target, events: bundle.events };
+}
+
+async function cmdInspect(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const target = parsed.positionals[2];
+  if (target === undefined) throw new CliError("invalid_argument", "usage: agentstore agent inspect <runId|bundle>");
+  const { runId, events } = loadInspectEvents(target, cwd);
+  const summary = summarizeEvents(events);
+  if (flagBool(parsed, "json")) {
+    io.stdout(JSON.stringify({ runId, ...summary, events: redactValue(events) }, null, 2));
+    return 0;
+  }
+  io.stdout(`run ${runId} — ${summary.totalEvents} events — ${summary.derivedState}`);
+  io.stdout(`cost totals: ${summary.costMinor} minor units (summed from recorded cost fields)`);
+  io.stdout(`tool calls: ${summary.toolCalls.length > 0 ? summary.toolCalls.join(", ") : "(none recorded)"}`);
+  io.stdout("step tree:");
+  for (const step of summary.steps) {
+    const label = step.stepPath === "" ? "(root)" : step.stepPath;
+    io.stdout(`  ${label}: ${step.kinds.join(", ")}`);
+  }
+  io.stdout("kinds:");
+  for (const [kind, count] of Object.entries(summary.byKind).sort()) {
+    io.stdout(`  ${kind} ×${count}`);
+  }
+  return 0;
+}
+
+async function cmdReplay(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const target = parsed.positionals[2];
+  if (target === undefined) throw new CliError("invalid_argument", "usage: agentstore agent replay <bundle> [--port N]");
+  const port = parsePort(parsed, 5599);
+  const { runId, events } = loadInspectEvents(target, cwd);
+  const emulator = new Emulator({
+    port,
+    runsDir: path.join(cwd, ".agentstore", "runs"),
+    loadExisting: false,
+    env: deps.env,
+    replay: { runId, events },
+  });
+  const { port: actual } = await emulator.start();
+  io.stdout(`agentstore replay: Dev Console (read-only) at http://127.0.0.1:${actual} — run ${runId}, ${events.length} events`);
+  try {
+    await waitForStop(deps);
+  } finally {
+    await emulator.stop().catch(() => undefined);
+  }
+  io.stdout("agentstore replay: stopped cleanly");
+  return 0;
+}
+
+async function cmdSignal(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const runId = parsed.positionals[2];
+  const name = parsed.positionals[3];
+  if (runId === undefined || name === undefined) {
+    throw new CliError("invalid_argument", "usage: agentstore agent signal <runId> <name> --data JSON [--port N]");
+  }
+  const port = parsePort(parsed, 5599);
+  const payload = parseJsonFlag(flagValue(parsed, "data"), "--data") ?? null;
+  const url = `http://127.0.0.1:${port}/api/runs/${encodeURIComponent(runId)}/signal`;
+  // H-3: obtain the per-boot control token from the loopback health endpoint.
+  let token: string | undefined;
+  try {
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(5000) });
+    const hj = (await health.json().catch(() => ({}))) as Record<string, unknown>;
+    if (typeof hj["controlToken"] === "string") token = hj["controlToken"];
+  } catch {
+    token = undefined;
+  }
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token !== undefined ? { "x-emulator-token": token } : {}),
+      },
+      body: JSON.stringify({ name, payload }),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (err) {
+    throw new CliError(
+      "emulator_unreachable",
+      `no emulator reachable at http://127.0.0.1:${port} (${err instanceof Error ? err.message : String(err)}). ` +
+        `Start one with \`agentstore agent dev <entry>\` (default port 5599) and retry.`,
+    );
+  }
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new CliError(
+      typeof body["error"] === "string" ? body["error"] : "signal_failed",
+      typeof body["message"] === "string" ? body["message"] : `signal delivery failed with HTTP ${response.status}`,
+    );
+  }
+  io.stdout(`signal "${name}" -> run ${runId}: ${body["delivered"] === true ? "delivered to the waiting step" : "recorded (buffered; no step was waiting)"}`);
+  return 0;
+}
+
+async function cmdCodegen(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const out = flagValue(parsed, "out");
+  const from = flagValue(parsed, "from");
+  const ejectFile = flagValue(parsed, "eject");
+  if (ejectFile !== undefined) {
+    const { outPath, bytes } = await ejectIrFile(path.resolve(cwd, ejectFile), out, { cwd });
+    io.stdout(`codegen eject: wrote ${outPath} (${bytes} bytes)`);
+    return 0;
+  }
+  if (from !== undefined) {
+    const file = path.resolve(cwd, from);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    } catch {
+      throw new CliError(
+        "invalid_argument",
+        `${file}: --from expects an OpenAPI JSON document in M6 (convert YAML to JSON first; JSON is a valid YAML subset)`,
+      );
+    }
+    const manifest = manifestFromOpenApiJson(raw, file);
+    const { writeFileSync } = await import("node:fs");
+    const outPath = path.resolve(cwd, out ?? "agentstore.manifest.json");
+    writeFileSync(outPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+    io.stdout(`codegen manifest: wrote ${outPath} (${manifest.name} ${manifest.version})`);
+    return 0;
+  }
+  const sub = parsed.positionals[2];
+  if (sub === "manifest") {
+    const entry = parsed.positionals[3];
+    if (entry === undefined) throw new CliError("invalid_argument", "usage: agentstore agent codegen manifest <entry> [--out FILE]");
+    const abs = path.resolve(cwd, entry);
+    const { outPath, manifest } = await generateManifestFile(abs, out, { cwd });
+    io.stdout(`codegen manifest: wrote ${outPath} (${manifest.name} ${manifest.version})`);
+    return 0;
+  }
+  throw new CliError(
+    "invalid_argument",
+    "usage: agentstore agent codegen manifest <entry> | codegen --from <openapi.json> | codegen --eject <ir.json>",
+  );
+}
+
+async function cmdInit(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const dir = parsed.positionals[2] ?? ".";
+  const langRaw = flagValue(parsed, "lang") ?? "ts";
+  if (langRaw !== "ts" && langRaw !== "py") {
+    throw new CliError("invalid_argument", `--lang must be ts or py, got ${langRaw}`);
+  }
+  const result = initAgentProject(dir, langRaw, { force: flagBool(parsed, "force"), cwd });
+  for (const name of result.created) io.stdout(`created ${path.join(result.dir, name)}`);
+  for (const name of result.overwritten) io.stdout(`overwrote ${path.join(result.dir, name)}`);
+  io.stdout(`agent init: scaffold ready in ${result.dir} (run \`agentstore agent doctor\`, then \`agentstore agent dev\`)`);
+  return 0;
+}
+
+async function cmdDoctor(io: CliIO, deps: CliDeps): Promise<number> {
+  const report = await runDoctor({ probe: deps.probe, env: deps.env, cwd: deps.cwd ?? process.cwd() });
+  io.stdout(formatDoctorReport(report));
+  return report.ok ? 0 : 1;
+}
+
+async function cmdRun(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const entry = requireEntry(parsed.positionals[2], cwd, "Pass an entry: agentstore agent run <entry> --input JSON");
+  const input = parseJsonFlag(flagValue(parsed, "input"), "--input") ?? {};
+  const emulator = new Emulator({ runsDir: path.join(cwd, ".agentstore", "runs"), loadExisting: false, env: deps.env });
+  try {
+    const result = await emulator.runSubprocess(entry, input);
+    if (result.status === "completed") {
+      io.stdout(JSON.stringify(result.output ?? null));
+      return 0;
+    }
+    io.stderr(`run ${result.runId} ${result.status}: ${result.error?.message ?? result.state}`);
+    return 1;
+  } finally {
+    await emulator.stop().catch(() => undefined);
+  }
+}
+
+const COMMANDS: Record<string, (parsed: ParsedArgs, io: CliIO, deps: CliDeps) => Promise<number>> = {
+  dev: cmdDev,
+  test: cmdTest,
+  eval: cmdEval,
+  "replay-test": cmdReplayTest,
+  inspect: cmdInspect,
+  replay: cmdReplay,
+  signal: cmdSignal,
+  codegen: cmdCodegen,
+  init: cmdInit,
+  doctor: (_parsed, io, deps) => cmdDoctor(io, deps),
+  run: cmdRun,
+  upgrade: async (parsed, io, deps) => {
+    const targetDir = parsed.positionals[2] ?? deps.cwd ?? process.cwd();
+    const codemodRaw = flagValue(parsed, "codemod");
+    const result = await runUpgrade({
+      targetDir,
+      ...(codemodRaw !== undefined
+        ? { codemodIds: codemodRaw.split(",").map((s) => s.trim()).filter((s) => s.length > 0) }
+        : {}),
+      dryRun: flagBool(parsed, "dry-run"),
+      io: { stdout: (line: string) => io.stdout(line) },
+    });
+    io.stdout(
+      `upgrade ${result.dryRun ? "(dry-run) " : ""}complete: ${result.changedFiles.length} file(s) changed`,
+    );
+    return 0;
+  },
+};
+
+/** CLI entry (exported for tests; argv excludes node/script). */
+export async function main(argv: readonly string[], io: CliIO = defaultIO, deps: CliDeps = {}): Promise<number> {
+  try {
+    if (argv.length === 0) {
+      io.stdout(HELP_ROOT);
+      return 0;
+    }
+    const parsed = parseArgs(argv);
+    const top = parsed.positionals[0];
+    if (top === undefined) {
+      if (flagBool(parsed, "help") || flagBool(parsed, "h")) {
+        io.stdout(HELP_ROOT);
+        return 0;
+      }
+      if (flagBool(parsed, "version") || flagBool(parsed, "v")) {
+        io.stdout(`agentstore ${VERSION}`);
+        return 0;
+      }
+      io.stdout(HELP_ROOT);
+      return 0;
+    }
+    if (top === "--help" || top === "-h" || top === "help") {
+      io.stdout(HELP_ROOT);
+      return 0;
+    }
+    if (top === "--version" || top === "-v" || top === "version" || top === "--v") {
+      io.stdout(`agentstore ${VERSION}`);
+      return 0;
+    }
+    if (PORTAL_VERBS.has(top)) {
+      io.stderr(
+        `error[portal_cli_not_in_m6]: "${top}" is a portal verb (remote /dev/v1 semantics per ADR-0012).\n` +
+          `The portal CLI lands in D7 — it is not part of this build. For local authoring use \`agentstore agent test\` / \`agentstore agent dev\`.`,
+      );
+      return 1;
+    }
+    if (top !== "agent") {
+      io.stderr(`error[unknown_command]: unknown command "${top}". Authoring commands live under \`agentstore agent ...\` (try --help).`);
+      return 1;
+    }
+    const sub = parsed.positionals[1];
+    if (sub === undefined || sub === "--help" || sub === "-h" || sub === "help") {
+      io.stdout(HELP_ROOT);
+      return 0;
+    }
+    if (flagBool(parsed, "help") || parsed.positionals.includes("--help")) {
+      io.stdout(helpFor(sub));
+      return 0;
+    }
+    const handler = COMMANDS[sub];
+    if (handler === undefined) {
+      io.stderr(
+        `error[unknown_command]: unknown agent command "${sub}". Known: ${AGENT_COMMANDS.join(", ")}.`,
+      );
+      return 1;
+    }
+    return await handler(parsed, io, deps);
+  } catch (err) {
+    if (err instanceof CliError) {
+      io.stderr(`error[${err.code}]: ${err.message}`);
+      return 1;
+    }
+    io.stderr(`error[internal]: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+}
+
+const isMain = (() => {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  try {
+    const stripExt = (p: string): string => p.replace(/\.(ts|js|mjs|mts|cts)$/, "");
+    const selfPath = stripExt(fileURLToPath(import.meta.url));
+    const entryPath = stripExt(path.resolve(entry));
+    if (selfPath === entryPath) return true;
+    // Bin shims invoke this file by name; symlinks keep the basename.
+    return path.basename(selfPath) === path.basename(entryPath);
+  } catch {
+    return false;
+  }
+})();
+
+if (isMain) {
+  const code = await main(process.argv.slice(2));
+  process.exit(code);
+}

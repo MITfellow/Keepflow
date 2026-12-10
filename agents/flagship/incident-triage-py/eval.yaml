@@ -1,0 +1,11 @@
+name: "incident-triage-py"
+cases:
+  - name: "low severity is triaged without escalation"
+    input: {"incident_id": "inc-e1", "service": "db-primary", "severity": "low", "log_lines": [{"text": "pool exhausted", "labels": []}]}
+    expectOutputContains: "triaged"
+  - name: "critical without ack escalates"
+    input: {"incident_id": "inc-e2", "service": "db-primary", "severity": "critical", "escalation_ms": 1000, "log_lines": [{"text": "pool exhausted", "labels": []}]}
+    expectOutputContains: "escalated"
+  - name: "pre-acked incident is acknowledged"
+    input: {"incident_id": "inc-e3", "service": "api", "severity": "high", "acked": true, "log_lines": [{"text": "latency spike", "labels": ["tainted"]}]}
+    expectOutputContains: "acknowledged"

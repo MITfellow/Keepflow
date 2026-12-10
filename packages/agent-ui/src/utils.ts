@@ -16,9 +16,13 @@ export function isSafeHttpsUrl(raw: string): boolean {
   }
 }
 
-/** True for same-origin absolute paths ("/…", never "//host/…"). */
+/** True for same-origin absolute paths ("/…", never "//host/…"). L-1:
+ *  WHATWG URL parsing strips tabs/newlines, so any whitespace, control
+ *  char, or backslash anywhere is rejected outright. */
 export function isSafeSameOriginPath(raw: string): boolean {
-  return raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\");
+  // eslint-disable-next-line no-control-regex -- control chars are exactly what this rejects
+  if (/[\s\\<>\u0000-\u001F\u007F]/.test(raw)) return false;
+  return raw.startsWith("/") && !raw.startsWith("//");
 }
 
 /** True when a host-supplied href is safe to render as a link. */

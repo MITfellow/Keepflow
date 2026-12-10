@@ -10,3 +10,5 @@ export * from "./client.js";
 export * from "./zod-schema.js";
 export * from "./context.js";
 export * from "./agent.js";
+export * from "./patterns.js";
+export * from "./templates.js";

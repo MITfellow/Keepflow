@@ -106,6 +106,31 @@ jobs:
           pnpm --filter @agentstore/tool-server test
       - name: Tool-server Python unit tests
         run: python -m unittest discover -s packages/tool-server-py/tests
+      - name: Studio interpreter typecheck + tests
+        run: |
+          pnpm --filter @agentstore/studio-interpreter typecheck
+          pnpm --filter @agentstore/studio-interpreter test
+      - name: CLI typecheck + tests + build
+        run: |
+          pnpm --filter @agentstore/cli typecheck
+          pnpm --filter @agentstore/cli test
+          pnpm --filter @agentstore/cli build
+      - name: API surface snapshot drift gate
+        run: pnpm --filter @agentstore/codegen check-snapshot
+      - name: Test harness (TS) typecheck + tests
+        run: |
+          pnpm --filter @agentstore/test typecheck
+          pnpm --filter @agentstore/test test
+      - name: Test harness (Py) unit tests
+        run: python -m unittest discover -s packages/test-py/tests
+      - name: Flagship agents typecheck + tests
+        run: |
+          pnpm --filter @agentstore/flagship-research-analyst-ts typecheck
+          pnpm --filter @agentstore/flagship-research-analyst-ts test
+          pnpm --filter @agentstore/flagship-pr-engineer-ts typecheck
+          pnpm --filter @agentstore/flagship-pr-engineer-ts test
+          python -m unittest discover -s agents/flagship/incident-triage-py/tests
+          python -m unittest discover -s agents/flagship/concierge-py/tests
   apps:
     runs-on: ubuntu-latest
     steps:

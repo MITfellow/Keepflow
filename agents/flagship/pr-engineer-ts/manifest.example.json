@@ -1,0 +1,45 @@
+{
+  "name": "com.example.flagship-pr-engineer",
+  "version": "1.0.0",
+  "sdk_version": "0.0.0",
+  "arp_version": "arp/1",
+  "execution_mode": "durable-agent",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "task": { "type": "string", "minLength": 1 }
+    },
+    "required": ["task"]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "status": { "type": "string", "enum": ["published", "approval_denied", "tests_failed"] },
+      "proposal": { "type": "string" },
+      "diff": { "type": "string" },
+      "draftUrl": { "type": "string" },
+      "prUrl": { "type": "string" },
+      "approved": { "type": "boolean" },
+      "testsPassed": { "type": "boolean" },
+      "cleaned": { "type": "boolean" }
+    },
+    "required": ["status", "proposal", "diff", "draftUrl", "prUrl", "approved", "testsPassed", "cleaned"]
+  },
+  "required_scopes": ["agents:read", "agents:write", "runs:execute"],
+  "required_tools": [
+    { "tool_id": "repo.read", "tool_version": "1.0.0" },
+    { "tool_id": "ci.test", "tool_version": "1.0.0" },
+    { "tool_id": "pr.draft", "tool_version": "1.0.0" },
+    { "tool_id": "pr.create", "tool_version": "1.0.0" },
+    { "tool_id": "pr.cleanup", "tool_version": "1.0.0" }
+  ],
+  "composable": false,
+  "retention_policies": {
+    "draft_pr": { "on_reject": "compensated_via_saga_cleanup" }
+  },
+  "triggers": [],
+  "ui_capabilities": [
+    { "ui_schema_version": 1, "components": ["CodeDiff"] }
+  ],
+  "children": []
+}

@@ -43,9 +43,11 @@ export default function ToolsPage() {
       .then(() => queryClient.invalidateQueries({ queryKey: ["tools"] }))
       .catch(() => undefined);
     // Mock disconnect: refetch after marking via connect endpoint counterpart.
-    void fetch(`/v1/connections/${tool.id}`, { method: "DELETE" }).then(() =>
-      queryClient.invalidateQueries({ queryKey: ["tools"] }),
-    );
+    // Real mode goes through the gated client helper (honest errors, no blind invalidation).
+    void api
+      .disconnectConnection(tool.id)
+      .then(() => queryClient.invalidateQueries({ queryKey: ["tools"] }))
+      .catch(() => undefined);
   };
 
   return (

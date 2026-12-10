@@ -1,0 +1,11 @@
+name: "concierge-py"
+cases:
+  - name: "default delegation reaches all three specialists"
+    input: {"request": "Find a sturdy kettle under $40"}
+    expectOutputContains: "catalog-searcher"
+  - name: "budget cap attenuates the last specialist"
+    input: {"request": "Find a sturdy kettle under $40", "budget_cap_minor": 500}
+    expectOutputContains: "500"
+  - name: "single specialist delegation"
+    input: {"request": "Help me write a warranty reply", "specialists": ["support"]}
+    expectOutputContains: "support-writer"

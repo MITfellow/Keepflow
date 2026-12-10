@@ -67,7 +67,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
+import hashlib
 import inspect
+import json
 import time
 import typing
 from datetime import datetime, timezone
@@ -88,6 +90,14 @@ _IDEMPOTENCY_TIERS = frozenset({"idempotent", "idempotent_with_key", "non_idempo
 _RISKS = frozenset({"read", "write_reversible", "write_irreversible", "destructive"})
 _RISK_ALIASES = {"write": "write_reversible", "mutating": "write_irreversible"}
 _TAINT_LABELS = frozenset({"trusted", "pii", "tainted", "secret"})
+
+
+def _args_fingerprint(args: dict[str, Any]) -> str:
+    """L-6: stable SHA-256 over canonical JSON of validated args."""
+    canonical = json.dumps(
+        args, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=repr
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class ToolServerError(Exception):
@@ -433,8 +443,11 @@ def _coerce_tool(tool: Any) -> ToolDef:
 
 
 class IdempotencyStore:
-    """In-memory ``(tool_id, idempotency_key) -> result`` cache with TTL.
+    """In-memory ``(tool_id, effective_key) -> result`` cache with TTL.
 
+    The server passes an effective key of ``<caller_key>:<args_fingerprint>``
+    (L-6), so reusing a key with different arguments never replays another
+    call's result; tenant/run scoping remains the caller's responsibility.
     Expiry is judged by the injected ``clock`` (monotonic seconds by
     default). Expired entries are evicted lazily on access. Results are
     deep-copied in and out so callers cannot mutate cached values.
@@ -708,12 +721,16 @@ class ToolServer:
             )
 
         # Idempotent replay (never for dry-run or non_idempotent tools).
+        # L-6: effective key mixes in an args fingerprint.
+        effective_key: Optional[str] = (
+            f"{idempotency_key}:{_args_fingerprint(args)}" if idempotency_key is not None else None
+        )
         if (
-            idempotency_key is not None
+            effective_key is not None
             and tool.idempotency in ("idempotent", "idempotent_with_key")
             and not dry_run
         ):
-            cached = self._store.get(tool.name, idempotency_key)
+            cached = self._store.get(tool.name, effective_key)
             if cached is not None:
                 self._bump(tool.name, "replays")
                 return {
@@ -830,11 +847,11 @@ class ToolServer:
             )
 
         if (
-            idempotency_key is not None
+            effective_key is not None
             and tool.idempotency in ("idempotent", "idempotent_with_key")
             and not dry_run
         ):
-            self._store.put(tool.name, idempotency_key, result_copy)
+            self._store.put(tool.name, effective_key, result_copy)
 
         return {
             "ok": True,

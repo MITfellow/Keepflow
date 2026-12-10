@@ -1,0 +1,23 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "typeRoots": ["../../../packages/sdk-ts/node_modules/@types"],
+    "noEmit": true,
+    "rootDir": "../../..",
+    "paths": {
+      "@agentstore/agent": ["../../../packages/sdk-ts/src/index.ts"],
+      "@agentstore/arp-spec": ["../../../packages/arp-spec/src/index.ts"],
+      "zod": ["../../../packages/sdk-ts/node_modules/zod/index.d.ts"],
+      "vitest": ["../../../packages/sdk-ts/node_modules/vitest/dist/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}

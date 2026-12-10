@@ -22,6 +22,8 @@
     "gen:go": "tsx src/gen-py-go.ts go",
     "check:py": "tsx src/gen-py-go.ts py --check",
     "check:go": "tsx src/gen-py-go.ts go --check",
+    "snapshot": "tsx src/snapshot.ts write",
+    "check-snapshot": "tsx src/snapshot.ts check",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "tsc -p tsconfig.build.json"

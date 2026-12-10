@@ -22,6 +22,16 @@ export default function DevPanelPage() {
     window.location.reload();
   };
 
+  if (process.env.NODE_ENV === "production") {
+    // Launch gate L-5: mock controls never ship in production builds.
+    return (
+      <>
+        <PageHeader title="Mock controls" contextLine="Developer" />
+        <p className="type-body max-w-xl text-ink-2">This developer panel is not available in production builds.</p>
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeader title="Mock controls" contextLine="Developer" />

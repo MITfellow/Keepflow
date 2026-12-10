@@ -1,11 +1,11 @@
 /**
  * Idempotency store port + in-memory implementation.
  *
- * The server scopes every key by (tool_name, key) before it reaches the
- * store, so two tools sharing a caller key never collide. A stored result
- * is replayed verbatim for a repeated (tool, key) on idempotent tiers.
- * Keys are caller/Gateway responsibilities: reusing a key with DIFFERENT
- * arguments replays the first result (the key names the operation).
+ * The server scopes every key by (tool_name, key, args_fingerprint) before
+ * it reaches the store, so two tools — or two different argument sets —
+ * sharing a caller key never collide (L-6). A stored result is replayed
+ * verbatim for a repeated (tool, key, args) on idempotent tiers. Tenant /
+ * run scoping remains the Gateway's responsibility.
  */
 export interface StoredToolResult {
   result: unknown;

@@ -25,6 +25,7 @@
  * Unknown tools answer `not_found` (existence is not hidden here: the
  * Gateway, not the tool server, is the trust boundary — see README).
  */
+import { createHash } from "node:crypto";
 import {
   normalizeDryRun,
   ToolServerError,
@@ -218,9 +219,12 @@ export class ToolEngine {
 
       // Dry-run never reads/writes the idempotency store and never mutates
       // through the main handler (see runHandler dry-run policy below).
+      // L-6: the store key includes an args fingerprint, so reusing a key
+      // with DIFFERENT arguments executes instead of replaying the wrong
+      // result (tenant/run scoping remains the Gateway's job).
       const storeKey =
         !dryRun && idempotencyKey !== null && def.idempotency !== "non_idempotent"
-          ? JSON.stringify([def.name, idempotencyKey])
+          ? JSON.stringify([def.name, idempotencyKey, argsFingerprint(input)])
           : null;
 
       if (storeKey !== null) {
@@ -410,6 +414,26 @@ export class ToolEngine {
       unregisterController?.();
     }
   }
+}
+
+/** L-6: stable args fingerprint (sorted keys) so key reuse with different
+ *  arguments cannot replay another call's result. */
+function argsFingerprint(input: unknown): string {
+  return createHash("sha256").update(stableStringify(input), "utf8").digest("hex");
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    const s = JSON.stringify(value);
+    return s === undefined ? String(value) : s;
+  }
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(",")}]`;
+  const rec = value as Record<string, unknown>;
+  const parts = Object.keys(rec)
+    .sort()
+    .filter((k) => rec[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${stableStringify(rec[k])}`);
+  return `{${parts.join(",")}}`;
 }
 
 function mapIssues(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): ToolFieldIssue[] {

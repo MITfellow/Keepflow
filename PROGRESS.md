@@ -1,6 +1,17 @@
 # PROGRESS — AgentStore (master build)
 
-Read this first at the start of every session. Updated after every meaningful unit of work.
+Read this first at the start of every session. Update after every meaningful unit of work.
+
+## 2026-12-10 — SDK M6 + M7 complete + launch hardening: full verify green, review blockers fixed
+
+- **M6:** Layer-2 patterns + Layer-3 templates (sdk-ts), Studio IR interpreter (`agents/studio-interpreter`, 82 tests), CLI/emulator/Dev Console (`packages/cli`, 49 tests incl. doctor smoke), `@agentstore/test` + `agentstore-test` harnesses (9 + 5 tests; crash-resilience verified).
+- **M7:** Developer Portal SDK Hub live (`/sdk`, `/sdk/api` 64 ops/48 paths, `/sdk/upgrade`, `/sdk/runs` honest empty); API-freeze snapshots (`packages/codegen/etc/`, drift-gated in verify + CI); `agentstore agent upgrade` codemods (budget-field-rename, tier-alias-canonicalize); 4 flagships built/tested/evaluated locally (research-analyst-ts, pr-engineer-ts, incident-triage-py, concierge-py — publish blocked on Portal D3, documented, never claimed published).
+- **Security review (independent, pre-launch):** 0 critical / 4 high / 3 medium / 6 low — **all fixed with regression tests**: H-1 lineage containment+encoded fingerprints, H-2 agent-claimed risk ignored (fail-closed default), H-3 emulator Host/Origin/token guards, H-4 ApprovalCard unwired from real decide, M-1 real-mode payment/disconnect via gated client (no fake provider save), M-2 `$artifact` label resolution/inheritance + export lineage + canary deny on `artifact.get`, M-3 server-generated hashed webhook tokens, L-1 same-origin URL control-char rejection, L-2 agent-ui strict nested schemas + size bounds, L-3 Py stdio 1 MiB caps, L-4 subprocess env secret stripping, L-5 `/design/dev` production gate, L-6 tool-server args-fingerprinted idempotency keys (TS+Py).
+- **SDK gap closed during flagships:** Python `ctx.spawn_child`/`call_agent`/`budget` were stubs — now wire-backed (exact-pin validation, declared-child check, budget reserve/release/query/split) with tests; concierge flagship takes the real path.
+- **Launch:** `docs/LAUNCH.md` separates code-complete items from owner-only Render/provider actions (flagged gap: no API service in blueprint — owner decision needed); production seed guard (`ALLOW_DEMO_SEED=1` opt-in; seed writes no credentials); no demo auth in API (verified by two independent sweeps).
+- **Verified:** root `pnpm verify` **exit 0** (web, API serial incl. seed-guard tests, arp-spec, codegen drift + snapshot gates, runtime-host, sdk-ts 97, sdk-py 116, lint-ts 57, agent-ui 25, tool-servers 31+38, studio-interpreter 82, CLI 49, test harnesses 9+5, flagships 4+5+6+8). Servers live: API :8080, web :3100 (real mode), developer :3300, review :3301, marketing :3200, docs :3201 — all 200. Evidence: `docs/evidence/sdk-m6.md`.
+- **Honestly not done:** Portal D2+ publish pipeline (flagships unpublishable until then); remote ARP ADR (GT-14); real-mode S-UI E2E seeding; production sandbox host (WSL2 can't run on Render — declarative scope per LAUNCH.md); owner Render domain/API-hosting/provider-key actions.
+- Next: owner Render actions + API hosting decision per `docs/LAUNCH.md` §B/C; Portal D2+; clean-clone verify at launch commit (§D).
 
 ## 2026-12-10 — SDK M5 complete: security, budgets, multi-agent, tool servers — red-team gate passed
 

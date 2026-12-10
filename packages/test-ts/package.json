@@ -1,0 +1,27 @@
+{
+  "name": "@agentstore/test",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AgentStore SDK test harness (@agentstore/test): ScriptedHost-driven createHarness, model/tool doubles, virtual clock, cassette record/replay, verifyCrashResilience (SDK M6).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@agentstore/agent": "workspace:*",
+    "@agentstore/arp-spec": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

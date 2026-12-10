@@ -49,10 +49,12 @@ export class ApiError extends Error {
 const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
 /**
- * M3 hybrid mode: when NEXT_PUBLIC_API_BASE_URL is set, catalog reads
- * (agents list/detail, publishers, categories) go to the real API;
- * everything else (teams, tools, reviews, trials, account) stays on the
- * MSW mock until its milestone lands. Unset = full mock (tests/CI).
+ * M3 hybrid mode: when NEXT_PUBLIC_API_BASE_URL is set, the paths
+ * classified below go to the real API. Everything else is NOT served
+ * by the mock in real mode (MockProvider disables MSW entirely when a
+ * base URL is configured) — `request` fails it with an honest error
+ * instead of silently falling back to mock or same-origin data.
+ * Unset = full mock (tests/CI).
  */
 export function isRealPath(path: string, realBase: string = BASE): boolean {
   if (!realBase) return false;
@@ -88,11 +90,35 @@ export function isRealApiMode(): boolean {
   return Boolean(BASE);
 }
 
+/**
+ * Launch gate: in real mode (base URL configured), a path that
+ * `isRealPath` does not classify as real must never fall back to the
+ * MSW mock or to a same-origin fetch (there are no Next API routes —
+ * that would surface the web app's own 404 as if it were API data).
+ * Pure + exported so the routing contract stays unit-testable.
+ */
+export function isBlockedInRealMode(path: string, realBase: string = BASE): boolean {
+  return Boolean(realBase) && !isRealPath(path, realBase);
+}
+
+function assertNotBlockedInRealMode(path: string): void {
+  if (isBlockedInRealMode(path)) {
+    throw new ApiError(
+      "server",
+      503,
+      "This section is not connected to the live API yet. Please try again later.",
+    );
+  }
+}
+
+const credsFor = (path: string): RequestCredentials => (isRealPath(path) ? "include" : "same-origin");
+
 export function urlFor(path: string): string {
   return `${isRealPath(path) ? BASE : ""}${path}`;
 }
 
 async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  assertNotBlockedInRealMode(path);
   const real = isRealPath(path);
   let res: Response;
   try {
@@ -258,7 +284,8 @@ export const api = {
   patchInstallation: (id: string, body: Record<string, unknown>) =>
     request(`/v1/installations/${id}`, z.record(z.string(), z.unknown()), { method: "PATCH", body: JSON.stringify(body) }),
   removeInstallation: async (id: string) => {
-    const res = await fetch(urlFor(`/v1/installations/${id}`), { method: "DELETE", credentials: "same-origin" });
+    assertNotBlockedInRealMode(`/v1/installations/${id}`);
+    const res = await fetch(urlFor(`/v1/installations/${id}`), { method: "DELETE", credentials: credsFor(`/v1/installations/${id}`) });
     if (!res.ok) throw new Error("remove_failed");
   },
   updates: () =>
@@ -267,7 +294,8 @@ export const api = {
   wishlist: () => request(`/v1/wishlist`, z.array(AgentSummarySchema)),
   addWishlist: (slug: string) => request(`/v1/wishlist/${slug}`, z.object({ wishlisted: z.boolean() }), { method: "POST" }),
   removeWishlist: async (slug: string) => {
-    const res = await fetch(urlFor(`/v1/wishlist/${slug}`), { method: "DELETE", credentials: "same-origin" });
+    assertNotBlockedInRealMode(`/v1/wishlist/${slug}`);
+    const res = await fetch(urlFor(`/v1/wishlist/${slug}`), { method: "DELETE", credentials: credsFor(`/v1/wishlist/${slug}`) });
     if (!res.ok) throw new Error("remove_failed");
   },
   approvals: () =>
@@ -296,6 +324,22 @@ export const api = {
   ledger: () => request(`/v1/billing/ledger`, LedgerPage),
   invoices: () => request(`/v1/billing/invoices`, InvoicePage),
   paymentMethods: () => request(`/v1/billing/payment-methods`, z.object({ items: z.array(PaymentMethodSchema) })),
+  deletePaymentMethod: async (id: string) => {
+    assertNotBlockedInRealMode(`/v1/billing/payment-methods/${id}`);
+    const res = await fetch(urlFor(`/v1/billing/payment-methods/${id}`), {
+      method: "DELETE",
+      credentials: credsFor(`/v1/billing/payment-methods/${id}`),
+    });
+    if (!res.ok) throw new Error("delete_failed");
+  },
+  disconnectConnection: async (id: string) => {
+    assertNotBlockedInRealMode(`/v1/connections/${id}`);
+    const res = await fetch(urlFor(`/v1/connections/${id}`), {
+      method: "DELETE",
+      credentials: credsFor(`/v1/connections/${id}`),
+    });
+    if (!res.ok) throw new Error("disconnect_failed");
+  },
   topup: () =>
     request(`/v1/billing/topup`, z.object({ status: z.string(), sessionUrl: z.string().optional() }), { method: "POST", body: JSON.stringify({ amountMinor: 1000, currency: "USD" }) }),
   redeem: (code: string) =>
@@ -305,13 +349,15 @@ export const api = {
   markRead: () => request(`/v1/notifications/read`, z.object({ read: z.boolean() }), { method: "POST", body: JSON.stringify({}) }),
   exportData: () => request(`/v1/me/export`, z.object({ requestId: z.string(), status: z.string() }), { method: "POST", body: JSON.stringify({}) }),
   deleteRunHistory: async () => {
-    const res = await fetch(urlFor("/v1/me/run-history"), { method: "DELETE", credentials: "same-origin" });
+    assertNotBlockedInRealMode("/v1/me/run-history");
+    const res = await fetch(urlFor("/v1/me/run-history"), { method: "DELETE", credentials: credsFor("/v1/me/run-history") });
     if (!res.ok) throw new Error("delete_failed");
   },
   deleteAccount: async () => {
+    assertNotBlockedInRealMode("/v1/me");
     const res = await fetch(urlFor("/v1/me"), {
       method: "DELETE",
-      credentials: "same-origin",
+      credentials: credsFor("/v1/me"),
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ confirm: true }),
     });

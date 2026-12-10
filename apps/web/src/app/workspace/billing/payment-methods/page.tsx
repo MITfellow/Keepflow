@@ -28,8 +28,7 @@ export default function PaymentMethodsPage() {
 
   const remove = async (id: string) => {
     try {
-      const res = await fetch(`/v1/billing/payment-methods/${id}`, { method: "DELETE" });
-      if (!res.ok && res.status !== 204) throw new Error("delete failed");
+      await api.deletePaymentMethod(id);
       void queryClient.invalidateQueries({ queryKey: ["paymentMethods"] });
       toast("Payment method removed.");
     } catch {
@@ -38,6 +37,12 @@ export default function PaymentMethodsPage() {
   };
 
   const simulateHostedAdd = () => {
+    if (process.env["NEXT_PUBLIC_API_BASE_URL"]) {
+      // Real mode: never fake a provider save (launch gate M-1).
+      setAddOpen(false);
+      toast("Saving cards through the payment provider is not connected yet.", { kind: "error" });
+      return;
+    }
     setAdding(true);
     setTimeout(() => {
       setAdding(false);

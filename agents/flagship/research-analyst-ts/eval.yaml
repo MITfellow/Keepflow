@@ -1,0 +1,14 @@
+name: "research-analyst-ts"
+cases:
+  - name: "single topic cited synthesis"
+    input: {"question": "Alpha topic", "subquestions": ["Alpha topic"]}
+    expectOutputContains: "Synthesized answer"
+    expectToolCalls: ["web.search", "web.fetch"]
+  - name: "two topics fan out"
+    input: {"question": "Compare topics", "subquestions": ["Alpha topic", "Beta topic"]}
+    expectOutputContains: "Synthesized answer"
+    expectToolCalls: ["web.search"]
+  - name: "question only defaults to one subquestion"
+    input: {"question": "Alpha topic"}
+    expectOutputContains: "Findings gathered"
+    expectToolCalls: ["web.search"]

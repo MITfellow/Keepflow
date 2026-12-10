@@ -595,7 +595,6 @@ export function RunConsoleSui({
           <div className="mt-3">
             <AgentUiRenderer
               components={hints.uiComponents}
-              onApproval={(approvalId, decision) => handleApproval(approvalId, decision)}
               onAction={(actionId) =>
                 notify(
                   `The agent interface sent “${actionId}”, but this console cannot send it back yet.`,

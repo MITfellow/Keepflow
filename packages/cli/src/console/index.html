@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentStore Dev Console</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#runs-heading">Skip to runs</a>
+<header class="topbar">
+  <h1>AgentStore Dev Console</h1>
+  <p id="model-banner" class="banner" role="status">connecting…</p>
+  <p id="mode-banner" class="mode-line"></p>
+</header>
+<main>
+  <section aria-labelledby="runs-heading">
+    <h2 id="runs-heading">Runs</h2>
+    <ul id="run-list" class="run-list"></ul>
+    <p id="run-empty" class="muted">No runs yet. Start one with <code>agentstore agent dev</code> or <code>agentstore agent run</code>.</p>
+  </section>
+
+  <section aria-labelledby="detail-heading">
+    <h2 id="detail-heading">Run detail</h2>
+    <p id="run-meta" class="muted">Select a run to inspect its history.</p>
+    <p id="cost-totals" class="costs" aria-live="polite"></p>
+
+    <h3>Step tree</h3>
+    <ol id="step-tree" class="step-tree"></ol>
+
+    <div class="scrubber-row">
+      <label for="event-scrubber">Event scrubber</label>
+      <input type="range" id="event-scrubber" min="0" max="0" value="0" step="1">
+      <output id="event-index" for="event-scrubber">0 / 0</output>
+    </div>
+    <pre id="event-json" class="event-json" tabindex="0">{}</pre>
+  </section>
+
+  <section aria-labelledby="ui-heading">
+    <h2 id="ui-heading">Agent UI preview</h2>
+    <div id="ui-preview" class="ui-preview"></div>
+  </section>
+
+  <section aria-labelledby="hitl-heading">
+    <h2 id="hitl-heading">Approvals (HITL)</h2>
+    <div id="hitl-panel">
+      <div id="hitl-list"><p class="muted">No pending approvals.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="signal-heading">
+    <h2 id="signal-heading">Deliver signal</h2>
+    <form id="signal-form">
+      <label for="signal-name">Signal name</label>
+      <input id="signal-name" name="signal_name" required placeholder="e.g. invoice.paid">
+      <label for="signal-payload">Payload (JSON)</label>
+      <textarea id="signal-payload" name="payload" rows="3">{}</textarea>
+      <button type="submit" id="signal-submit">Deliver signal</button>
+      <p id="signal-result" role="status"></p>
+    </form>
+    <button type="button" id="cancel-run">Cancel selected run</button>
+  </section>
+</main>
+<footer>
+  <p class="muted">Local emulator on 127.0.0.1 only — no authentication, never expose beyond loopback. History is stored under <code>.agentstore/runs/</code>.</p>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>

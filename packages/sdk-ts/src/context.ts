@@ -1915,20 +1915,21 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       }
       return head.result as T;
     }
-    // Live frontier.
+    // Live frontier. Always record an explicit ordinal (caller's peek or
+    // the current counter) so history.append dedupe keys stay unique per
+    // invocation even when the wire op itself omits deriveKey (retries of
+    // the same fingerprint must not collide error→success).
+    const ordinal = recordOpts?.ordinal ?? this.peekOrdinal(stepPath, type);
     try {
       const result = await live();
       await this.recordCommand({
         type,
         step_path: stepPath,
         fingerprint,
-        ...(recordOpts?.ordinal !== undefined ? { ordinal: recordOpts.ordinal } : {}),
+        ordinal,
         result,
       });
-      // Advance the (path,type) ordinal past this invocation so repeated
-      // peek-based commands (budget.query wire omits deriveKey) cannot
-      // reuse ordinal 0 for a different result.
-      if (recordOpts?.ordinal !== undefined) this.bumpOrdinal(stepPath, type, recordOpts.ordinal);
+      this.bumpOrdinal(stepPath, type, ordinal);
       await this.refreshAnchor();
       return result;
     } catch (err) {
@@ -1937,10 +1938,10 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         type,
         step_path: stepPath,
         fingerprint,
-        ...(recordOpts?.ordinal !== undefined ? { ordinal: recordOpts.ordinal } : {}),
+        ordinal,
         error: agentErr.toWireBody(),
       }).catch(() => undefined);
-      if (recordOpts?.ordinal !== undefined) this.bumpOrdinal(stepPath, type, recordOpts.ordinal);
+      this.bumpOrdinal(stepPath, type, ordinal);
       throw agentErr;
     }
   }

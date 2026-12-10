@@ -882,22 +882,27 @@ describe("M5 triggers: schedule/webhook/event + overlap lanes + dead letters", (
   it("skip policy drops concurrent fires; queue holds to maxDepth then dead-letters", async () => {
     const runner = gateRunner();
     const { host, agent } = await triggerHost(runner);
-    await register(host, agent, { kind: "webhook", path: "/skip", webhook_token: "tok-skip", overlap_policy: { mode: "skip" } }, "trig-skip-1");
+    const regSkip = await register(host, agent, { kind: "webhook", path: "/skip", webhook_token: "tok-skip", overlap_policy: { mode: "skip" } }, "trig-skip-1");
+    // M-3: client-supplied tokens are ignored; server generates its own.
+    const tokSkip = regSkip["webhook_token"] as string;
+    expect(tokSkip).not.toBe("tok-skip");
+    expect(typeof tokSkip).toBe("string");
     armBlock(runner);
-    const first = await host.deliverWebhookTrigger("tok-skip", { n: 1 });
+    const first = await host.deliverWebhookTrigger(tokSkip, { n: 1 });
     expect(first.status).toBe("started");
-    const second = await host.deliverWebhookTrigger("tok-skip", { n: 2 });
+    const second = await host.deliverWebhookTrigger(tokSkip, { n: 2 });
     expect(second.status).toBe("skipped");
     runner.release();
     await host.whenTriggersIdle();
     expect(runner.inputs).toHaveLength(1);
 
-    await register(host, agent, { kind: "webhook", path: "/queue", webhook_token: "tok-queue", overlap_policy: { mode: "queue", maxDepth: 1 } }, "trig-queue-1");
+    const regQueue = await register(host, agent, { kind: "webhook", path: "/queue", overlap_policy: { mode: "queue", maxDepth: 1 } }, "trig-queue-1");
+    const tokQueue = regQueue["webhook_token"] as string;
     armBlock(runner);
-    await host.deliverWebhookTrigger("tok-queue", { n: 1 });
-    const queued = await host.deliverWebhookTrigger("tok-queue", { n: 2 });
+    await host.deliverWebhookTrigger(tokQueue, { n: 1 });
+    const queued = await host.deliverWebhookTrigger(tokQueue, { n: 2 });
     expect(queued.status).toBe("queued");
-    const overflow = await host.deliverWebhookTrigger("tok-queue", { n: 3 });
+    const overflow = await host.deliverWebhookTrigger(tokQueue, { n: 3 });
     expect(overflow.status).toBe("dead");
     await waitFor(async () => (await host.listDeadLetters()).length >= 1, "queue overflow dead letter");
     runner.release();
@@ -908,10 +913,11 @@ describe("M5 triggers: schedule/webhook/event + overlap lanes + dead letters", (
   it("debounce coalesces within the window and fires once with the latest payload", async () => {
     const runner = gateRunner();
     const { host, agent, clock } = await triggerHost(runner);
-    await register(host, agent, { kind: "webhook", path: "/deb", webhook_token: "tok-deb", overlap_policy: { mode: "debounce", windowMs: 5000 } }, "trig-deb-1");
-    await host.deliverWebhookTrigger("tok-deb", { n: 1 });
+    const regDeb = await register(host, agent, { kind: "webhook", path: "/deb", overlap_policy: { mode: "debounce", windowMs: 5000 } }, "trig-deb-1");
+    const tokDeb = regDeb["webhook_token"] as string;
+    await host.deliverWebhookTrigger(tokDeb, { n: 1 });
     clock.advance(3000);
-    await host.deliverWebhookTrigger("tok-deb", { n: 2 });
+    await host.deliverWebhookTrigger(tokDeb, { n: 2 });
     await host.tick(clock.nowMs());
     expect(runner.inputs).toHaveLength(0);
     clock.advance(5000);
@@ -924,18 +930,19 @@ describe("M5 triggers: schedule/webhook/event + overlap lanes + dead letters", (
   it("cancel_previous supersedes the in-flight run; failures dead-letter", async () => {
     const runner = gateRunner();
     const { host, agent } = await triggerHost(runner);
-    await register(host, agent, { kind: "webhook", path: "/cancel", webhook_token: "tok-cancel", overlap_policy: { mode: "cancel_previous" } }, "trig-cancel-1");
+    const regCancel = await register(host, agent, { kind: "webhook", path: "/cancel", overlap_policy: { mode: "cancel_previous" } }, "trig-cancel-1");
+    const tokCancel = regCancel["webhook_token"] as string;
     armBlock(runner);
-    await host.deliverWebhookTrigger("tok-cancel", { n: 1 });
+    await host.deliverWebhookTrigger(tokCancel, { n: 1 });
     await waitFor(() => runner.inputs.length === 1, "first run started");
     runner.block = null;
-    await host.deliverWebhookTrigger("tok-cancel", { n: 2 });
+    await host.deliverWebhookTrigger(tokCancel, { n: 2 });
     await waitFor(() => runner.inputs.length === 2, "second run started");
     await host.whenTriggersIdle();
     expect(await host.listDeadLetters()).toHaveLength(0);
 
     runner.failNext = true;
-    await host.deliverWebhookTrigger("tok-cancel", { n: 3 });
+    await host.deliverWebhookTrigger(tokCancel, { n: 3 });
     await waitFor(async () => (await host.listDeadLetters()).length === 1, "failure dead letter");
     const letters = await host.listDeadLetters();
     expect(letters[0]?.error.code).toBe("unavailable");
@@ -981,6 +988,7 @@ describe.skipIf(!HAS_PG)("M5 PgTriggerStore roundtrip", () => {
     const store = new PgTriggerStore(process.env["DATABASE_URL"] as string);
     const tenant: TenantRef = { tenantKind: "workspace", tenantId: `m5-trig-${randomUUID()}` };
     try {
+      const plainToken = `tok-${randomUUID()}`;
       const rec = await store.put({
         triggerId: `t-${randomUUID()}`,
         tenantKind: tenant.tenantKind,
@@ -988,14 +996,14 @@ describe.skipIf(!HAS_PG)("M5 PgTriggerStore roundtrip", () => {
         ownerRunId: "run-x",
         kind: "webhook",
         path: "/h",
-        webhookToken: `tok-${randomUUID()}`,
+        webhookToken: plainToken,
         overlapPolicy: { mode: "allow" },
         input: { a: 1 },
         enabled: true,
         lastFiredAt: null,
         createdAt: new Date().toISOString(),
       });
-      const found = await store.findByToken(tenant, rec.webhookToken as string);
+      const found = await store.findByToken(tenant, plainToken);
       expect(found?.triggerId).toBe(rec.triggerId);
       await store.touchFired(tenant, rec.triggerId, new Date().toISOString());
       const got = await store.get(tenant, rec.triggerId);
