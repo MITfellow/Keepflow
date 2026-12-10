@@ -740,3 +740,29 @@ export function formatEvalScores(
     return { suite, score: String(value) };
   });
 }
+
+/* ---- D11 reports triage helpers (appended; same endpoints as above) ---- */
+
+/** Alias name for the D11 reports list; the wire shape is ReportItem. */
+export type ReviewReport = ReportItem;
+
+/**
+ * List consumer reports for triage: GET /dev/v1/review/reports.
+ * A 404 stays a ReviewApiError with status 404 so callers can show the
+ * honest "not connected in this deployment" state instead of an
+ * empty list.
+ */
+export async function listReviewReports(): Promise<{ items: ReportItem[] }> {
+  return getReports();
+}
+
+/**
+ * Set one report's triage status: PATCH /dev/v1/review/reports/:reportId
+ * with { status }. Server refusals pass through verbatim.
+ */
+export async function setReviewReportStatus(
+  reportId: string,
+  status: string,
+): Promise<ReportItem> {
+  return patchReportStatus(reportId, status);
+}

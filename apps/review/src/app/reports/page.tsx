@@ -1,19 +1,21 @@
 "use client";
 
 /**
- * Reports triage (D6). Lists GET /dev/v1/review/reports. The backend may
- * skip this area (404) — that is shown honestly as "not connected in this
- * deployment", never as an empty list. Status changes PATCH when the
- * endpoint exists; a 404 on save is reported instead of faked.
+ * Reports triage (D6, wired in D11). Lists GET /dev/v1/review/reports via
+ * listReviewReports and saves status via setReviewReportStatus
+ * (PATCH /dev/v1/review/reports/:reportId). If a deployment has not
+ * connected the endpoint (404), that is shown honestly as "not connected
+ * in this deployment", never as an empty list; a 404 on save is reported
+ * instead of faked.
  */
 
 import { useCallback, useEffect, useState } from "react";
 import {
   ReviewApiError,
-  getReports,
   isUnavailableError,
-  patchReportStatus,
+  listReviewReports,
   problemMessage,
+  setReviewReportStatus,
   type ReportItem,
 } from "@/lib/reviewApi";
 
@@ -38,7 +40,7 @@ export default function ReportsPage() {
     setUnavailable(null);
     setError(null);
     try {
-      const result = await getReports();
+      const result = await listReviewReports();
       setItems(result.items);
     } catch (caught) {
       setItems([]);
@@ -69,7 +71,7 @@ export default function ReportsPage() {
     setSaveMessage(null);
     setSaveError(null);
     try {
-      await patchReportStatus(report.id, status);
+      await setReviewReportStatus(report.id, status);
       setItems((previous) =>
         previous.map((item) =>
           item.id === report.id ? { ...item, status } : item,
