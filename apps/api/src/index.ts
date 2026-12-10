@@ -20,6 +20,7 @@ import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { registerDevOrgRoutes } from "./routes/devOrgs.js";
 import { registerDevAgentRoutes } from "./routes/devAgents.js";
 import { registerDevReleasesRoutes } from "./routes/devReleases.js";
+import { registerDevStudioRoutes } from "./routes/devStudio.js";
 import { startOutboxRelay } from "./catalog/outbox.js";
 import { registerDevTokenRoutes } from "./routes/devTokens.js";
 import { registerDevOidcRoutes } from "./routes/devOidc.js";
@@ -178,6 +179,11 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerDevOrgRoutes(instance, config.databaseUrl);
     registerDevAgentRoutes(instance, config.databaseUrl);
     registerDevReleasesRoutes(instance, config.databaseUrl);
+    registerDevStudioRoutes(instance, config.databaseUrl, {
+      apiKey: config.modelApiKey,
+      baseUrl: config.modelBaseUrl,
+      model: config.modelName,
+    });
     registerDevTokenRoutes(instance, config.databaseUrl);
     // Outbox relay (D3): drains release events every 2s. Started only
     // with a database configured; failures to start are logged, never

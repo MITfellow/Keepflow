@@ -212,24 +212,38 @@ export const runEvents = pgTable("run_events", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const runs = pgTable("runs", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  workspaceId: uuid("workspace_id")
-    .notNull()
-    .references(() => workspaces.id),
-  installationId: uuid("installation_id").references(() => installations.id),
-  agentId: uuid("agent_id").references(() => agents.id),
-  task: text("task").notNull(),
-  status: runStatusEnum("status").notNull().default("queued"),
-  costMinor: bigint("cost_minor", { mode: "number" }).notNull().default(0),
-  idempotencyKey: text("idempotency_key"),
-  input: jsonb("input"),
-  output: jsonb("output"),
-  checkpoint: jsonb("checkpoint"),
-  startedAt: timestamp("started_at", { withTimezone: true }),
-  finishedAt: timestamp("finished_at", { withTimezone: true }),
-  ...timestamps,
-});
+export const runs = pgTable(
+  "runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id),
+    installationId: uuid("installation_id").references(() => installations.id),
+    agentId: uuid("agent_id").references(() => agents.id),
+    task: text("task").notNull(),
+    status: runStatusEnum("status").notNull().default("queued"),
+    costMinor: bigint("cost_minor", { mode: "number" }).notNull().default(0),
+    idempotencyKey: text("idempotency_key"),
+    input: jsonb("input"),
+    output: jsonb("output"),
+    checkpoint: jsonb("checkpoint"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    /**
+     * Run provenance (D4, migration 0021): "production" for consumer
+     * runs, "developer_test" for Portal Studio playground runs.
+     * `organizationId` tags developer_test runs with their owning org
+     * (null for production runs) so Studio reads stay org-scoped.
+     */
+    source: text("source").notNull().default("production"),
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "restrict",
+    }),
+    ...timestamps,
+  },
+  (table) => [index("runs_organization_source_idx").on(table.organizationId, table.source)],
+);
 
 export const approvals = pgTable("approvals", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -590,6 +604,12 @@ export const organizations = pgTable("organizations", {
     .references(() => users.id, { onDelete: "restrict" }),
   /** Optimistic-concurrency version surfaced as ETag on /dev/v1. */
   version: integer("version").notNull().default(1),
+  /**
+   * Live-test opt-in (D4, migration 0021): owner/admin must enable
+   * before Portal Studio playground live-test runs execute for real.
+   * Defaults false; Studio reads check it server-side every run.
+   */
+  liveTestEnabled: boolean("live_test_enabled").notNull().default(false),
   ...timestamps,
 });
 
@@ -879,5 +899,35 @@ export const orgSigningKeys = pgTable(
   (table) => [
     unique("org_signing_keys_org_key_unique").on(table.organizationId, table.keyId),
     index("org_signing_keys_org_idx").on(table.organizationId),
+  ],
+);
+
+/**
+ * Per-organization tool registry (D4, migration 0021): tools a
+ * publisher declares for their agents (slug, covered scopes, risk,
+ * optional public https endpoint). `enabled=false` is a soft disable
+ * (row kept for audit/history). FKs are restrictive; (org, slug) is
+ * unique so a slug can never be silently repointed.
+ */
+export const orgTools = pgTable(
+  "org_tools",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    slug: text("slug").notNull(),
+    name: text("name"),
+    description: text("description").default(""),
+    scopes: jsonb("scopes").notNull().default(sql`'[]'::jsonb`),
+    risk: text("risk").notNull().default("medium"),
+    endpointUrl: text("endpoint_url"),
+    enabled: boolean("enabled").default(true),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (table) => [
+    unique("org_tools_organization_slug_unique").on(table.organizationId, table.slug),
+    index("org_tools_organization_idx").on(table.organizationId),
   ],
 );

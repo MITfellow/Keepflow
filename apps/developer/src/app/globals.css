@@ -1185,6 +1185,197 @@ a:hover {
   margin: var(--space-2) 0 0;
 }
 
+/* ---- D4 Studio: tools, lint, playground, packaging (token-only) ---- */
+.studio-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.studio-tool-list,
+.studio-finding-list,
+.studio-run-list,
+.studio-event-list {
+  list-style: none;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.studio-tool-row,
+.studio-finding-row,
+.studio-event-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  min-height: var(--row-height);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.studio-tool-row:first-child,
+.studio-finding-row:first-child,
+.studio-event-row:first-child {
+  border-top: 0;
+}
+
+.studio-tool-main,
+.studio-finding-main,
+.studio-event-main {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.studio-tool-slug,
+.studio-finding-code {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.studio-tool-meta,
+.studio-finding-meta,
+.studio-event-meta,
+.studio-run-meta {
+  color: var(--text-2);
+  font-size: 14px;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.studio-lint-group-title {
+  font-size: var(--density-body-size);
+  margin: var(--space-6) 0 var(--space-3);
+}
+
+.studio-lint-group-title:first-of-type {
+  margin-top: var(--space-4);
+}
+
+.studio-warning-panel {
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: var(--space-4) var(--space-6);
+  margin: 0 0 var(--space-6);
+  max-width: 72ch;
+}
+
+.studio-warning-panel p {
+  margin: 0 0 var(--space-3);
+}
+
+.studio-optin-row {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.studio-run-button {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-3) var(--space-2);
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--density-body-size);
+  line-height: var(--density-body-leading);
+  cursor: pointer;
+  text-align: left;
+}
+
+.studio-run-button:first-child {
+  border-top: 0;
+}
+
+.studio-run-button:hover {
+  background: var(--surface-2);
+}
+
+.studio-run-main {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.studio-run-task {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.studio-run-badges {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.studio-detail-pre {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: var(--space-2) 0 var(--space-4);
+  max-width: 72ch;
+}
+
+.studio-details {
+  margin: var(--space-2) 0 var(--space-4);
+  max-width: 72ch;
+}
+
+.studio-details > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--accent-text);
+}
+
+.studio-event-payload-pre {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: var(--space-2) 0 0;
+}
+
+.studio-selected-agent {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

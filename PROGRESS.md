@@ -2,6 +2,15 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-10 — Portal D4 complete: Studio, scope linter, playground
+
+- **Backend:** migration 0021 (`runs.source`/`organization_id`, org live-test opt-in, `org_tools`); SSRF-guarded tool registration; pure scope linter (validator-mirrored high-risk rule, permission↔tool coverage, semantic widening codes for G3); playground with recorded dry-runs on drafts (trace + snapshot, `source=developer_test`) and gated live-test (opt-in → confirmation → published → kill-switch → real executor); packaging via D3 orchestrator seam.
+- **Frontend:** `/build/studio` — tool registry, grouped lint + widening section, playground panel (dry-run default, live-test gating UI), package card.
+- **Repo fix:** `.gitignore` negation for `apps/developer/src/app/build/**` (source was silently ignored since D0).
+- **Verified:** flow test 5/5 + regression 10/10 + live smoke (SSRF 422, lint `[]`→widening named, dry-run snapshot `toolExecuted:false`, live gate 403) + root `pnpm verify` **exit 0**. Evidence: `docs/evidence/portal-d4.md`.
+- **Limits recorded:** dry-run is a bounded recorder simulation (not agent-quality proof); live execution gate-tested only; lint baseline inferred from version history.
+- Next: D5 Evaluations (platform-run mandatory suites, scores to storefront, never publisher-editable).
+
 ## 2026-12-10 — Portal D3 complete (CP3): releases pipeline, outbox, signed uploads, SSE
 
 - **Pipeline:** migration 0020 (outbox/upload sessions+parts/org signing keys, lax RLS) + release orchestrator as the only portal catalog write path — validate → scan → verify org Ed25519 public key → atomic store `submitted` + 4 outbox events + audit in one transaction; duplicates no-op 200, conflicts 409, tamper rejected pre-store.

@@ -889,3 +889,209 @@ export async function listReleases(
 export function releaseEventsUrl(orgId: string, releaseId: string): string {
   return `${apiBaseUrl()}/dev/v1/organizations/${seg(orgId)}/releases/${seg(releaseId)}/events`;
 }
+
+/* ---- D4 Studio: org tools, scope lint, playground, packaging (fixed backend contract) ---- */
+
+export type OrgToolRisk = "low" | "medium" | "high";
+
+export interface OrgTool {
+  id: string;
+  slug: string;
+  name?: string;
+  description?: string;
+  scopes: string[];
+  risk?: OrgToolRisk | string;
+  endpointUrl?: string | null;
+  enabled?: boolean;
+  createdAt?: string;
+}
+
+export interface RegisterOrgToolBody {
+  slug: string;
+  name?: string;
+  description?: string;
+  scopes: string[];
+  risk?: OrgToolRisk;
+  endpointUrl?: string;
+}
+
+export type LintSeverity = "error" | "warning" | "info";
+
+export interface LintFinding {
+  severity: LintSeverity;
+  code: string;
+  path: string;
+  message: string;
+}
+
+export interface LintAgentResult {
+  findings: LintFinding[];
+  widening: LintFinding[];
+}
+
+export type PlaygroundMode = "dry-run" | "live-test";
+
+export interface PlaygroundRunSummary {
+  id: string;
+  agentSlug: string;
+  version?: string;
+  task?: string;
+  status: string;
+  costMinor?: number | null;
+  mode?: PlaygroundMode | string;
+  createdAt?: string;
+  finishedAt?: string | null;
+  output?: unknown;
+  [key: string]: unknown;
+}
+
+export interface PlaygroundRunCreated {
+  runId: string;
+  status: string;
+  mode?: PlaygroundMode | string;
+  output?: unknown;
+}
+
+/**
+ * One playground event. The fixed contract only promises an event record,
+ * not its field names, so known fields stay optional and unknown keys are
+ * preserved for tolerant rendering (type/title/text/payload are read at
+ * render time, payload shown verbatim in a <details>).
+ */
+export interface PlaygroundRunEvent {
+  id?: string;
+  type?: string;
+  eventType?: string;
+  title?: string;
+  text?: string;
+  message?: string;
+  summary?: string;
+  payload?: unknown;
+  createdAt?: string;
+  [key: string]: unknown;
+}
+
+export interface PlaygroundRunDetail {
+  run: PlaygroundRunSummary;
+  events: PlaygroundRunEvent[];
+  snapshot?: unknown;
+}
+
+export interface CreatePlaygroundRunBody {
+  task: string;
+  mode?: PlaygroundMode;
+  version?: string;
+  confirmLiveTest?: boolean;
+}
+
+export interface PackageAgentResult {
+  packaged: boolean;
+  submitted: boolean;
+  manifest?: AgentManifest | Record<string, unknown>;
+  instructions?: unknown;
+  contentHash?: string;
+  release?: ReleaseSubmitResult | Record<string, unknown>;
+}
+
+export async function listOrgTools(
+  orgId: string,
+): Promise<{ items: OrgTool[] }> {
+  return devApiRequest<{ items: OrgTool[] }>(
+    `/dev/v1/organizations/${seg(orgId)}/tools`,
+  );
+}
+
+export async function registerOrgTool(
+  orgId: string,
+  body: RegisterOrgToolBody,
+): Promise<OrgTool> {
+  const payload: RegisterOrgToolBody = { slug: body.slug, scopes: body.scopes };
+  if (body.name !== undefined) payload.name = body.name;
+  if (body.description !== undefined) payload.description = body.description;
+  if (body.risk !== undefined) payload.risk = body.risk;
+  if (body.endpointUrl !== undefined) payload.endpointUrl = body.endpointUrl;
+  return devApiRequest<OrgTool>(
+    `/dev/v1/organizations/${seg(orgId)}/tools`,
+    { method: "POST", body: payload },
+  );
+}
+
+export async function disableOrgTool(
+  orgId: string,
+  toolId: string,
+): Promise<{ disabled: true }> {
+  return devApiRequest<{ disabled: true }>(
+    `/dev/v1/organizations/${seg(orgId)}/tools/${seg(toolId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function lintAgent(
+  orgId: string,
+  slug: string,
+  manifest?: AgentManifest,
+): Promise<LintAgentResult> {
+  return devApiRequest<LintAgentResult>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/lint`,
+    { method: "POST", body: manifest ? { manifest } : {} },
+  );
+}
+
+export async function createPlaygroundRun(
+  orgId: string,
+  slug: string,
+  body: CreatePlaygroundRunBody,
+): Promise<PlaygroundRunCreated> {
+  const payload: CreatePlaygroundRunBody = { task: body.task };
+  if (body.mode !== undefined) payload.mode = body.mode;
+  if (body.version !== undefined) payload.version = body.version;
+  if (body.confirmLiveTest !== undefined) {
+    payload.confirmLiveTest = body.confirmLiveTest;
+  }
+  return devApiRequest<PlaygroundRunCreated>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/playground-runs`,
+    { method: "POST", body: payload },
+  );
+}
+
+/**
+ * Playground list/detail are org-scoped (.../organizations/:orgId/playground-runs);
+ * create is agent-scoped. Summary items carry agentSlug.
+ */
+export async function listPlaygroundRuns(
+  orgId: string,
+): Promise<{ items: PlaygroundRunSummary[] }> {
+  return devApiRequest<{ items: PlaygroundRunSummary[] }>(
+    `/dev/v1/organizations/${seg(orgId)}/playground-runs`,
+  );
+}
+
+export async function getPlaygroundRun(
+  orgId: string,
+  runId: string,
+): Promise<PlaygroundRunDetail> {
+  return devApiRequest<PlaygroundRunDetail>(
+    `/dev/v1/organizations/${seg(orgId)}/playground-runs/${seg(runId)}`,
+  );
+}
+
+export async function packageAgent(
+  orgId: string,
+  slug: string,
+  envelope?: SigningEnvelope,
+): Promise<PackageAgentResult> {
+  return devApiRequest<PackageAgentResult>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/package`,
+    { method: "POST", body: envelope ? { envelope } : {} },
+  );
+}
+
+export async function setLiveTestOptIn(
+  orgId: string,
+  enabled: boolean,
+): Promise<{ enabled: boolean }> {
+  return devApiRequest<{ enabled: boolean }>(
+    `/dev/v1/organizations/${seg(orgId)}/live-test-opt-in`,
+    { method: "POST", body: { enabled } },
+  );
+}

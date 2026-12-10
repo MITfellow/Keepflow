@@ -1103,30 +1103,120 @@ paths:
     parameters: [ { $ref: "#/components/parameters/OrgId" } ]
     get:
       tags: [listings]
-      summary: List private tools for the organization
-      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the tools milestone lands."
-      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      summary: List organization tools (D4, implemented)
+      x-required-scopes: [agents:read]
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Tool" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
         default: { $ref: "#/components/responses/Problem" }
     post:
       tags: [listings]
-      summary: Register a private tool
-      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the tools milestone lands. Private tools are org-scoped only; public promotion goes through listings/releases."
+      summary: Register an organization tool (D4, implemented)
+      description: |
+        Private endpoints must be public https URLs — the SSRF egress guard
+        runs at registration (422 ssrf_blocked for loopback/private targets).
       x-required-scopes: [agents:write]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name: { type: string }
-                visibility: { type: string, enum: [private, org], default: private }
+            schema: { type: object, required: [slug, scopes], properties: { slug: { type: string }, name: { type: string }, description: { type: string }, scopes: { type: array, items: { type: string } }, risk: { type: string, enum: [low, medium, high] }, endpointUrl: { type: string } } }
       responses:
-        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Tool" } } } }
+        "201": { description: Created, content: { application/json: { schema: { type: object } } } }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/tools/{toolId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: toolId, in: path, required: true, schema: { type: string } } ]
+    delete:
+      tags: [listings]
+      summary: Disable an organization tool (D4, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { disabled: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/lint:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [listings]
+      summary: Scope-lint a draft manifest (permission/tool cross-check + widening vs previous version; D4, implemented)
+      x-required-scopes: [agents:read]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { manifest: { type: object } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { findings: { type: array, items: { type: object } }, widening: { type: array, items: { type: object } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/playground-runs:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [listings]
+      summary: Create a playground run (dry-run recorded by default; live-test gated; D4, implemented)
+      description: |
+        Dry-run records plan/tool steps without real model or tool calls and
+        stores a snapshot (source=developer_test). Live-test requires the
+        org opt-in, per-run confirmation, a published version, and passes
+        the workspace kill-switch check before the real executor runs.
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [task], properties: { task: { type: string }, mode: { type: string, enum: [dry-run, live-test] }, version: { type: string }, confirmLiveTest: { type: boolean } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { type: object } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [listings]
+      summary: List playground runs for the organization (D4, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/playground-runs/{runId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: runId, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [listings]
+      summary: Get a playground run with trace events and snapshot (D4, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/package:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [listings]
+      summary: Build a release candidate from the draft (submits via D3 orchestrator when a signature envelope is supplied; D4, implemented)
+      x-required-scopes: [agents:write, releases:submit]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { envelope: { type: object, properties: { keyId: { type: string }, alg: { type: string, enum: [ed25519] }, sig: { type: string } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/live-test-opt-in:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    post:
+      tags: [listings]
+      summary: Toggle organization live-test opt-in (owner/admin; D4, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean } } } } } }
         default: { $ref: "#/components/responses/Problem" }
   /dev/v1/organizations/{orgId}/analytics/exports:
     parameters: [ { $ref: "#/components/parameters/OrgId" } ]

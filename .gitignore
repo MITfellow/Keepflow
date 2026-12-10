@@ -3,6 +3,9 @@ node_modules/
 dist/
 .next/
 build/
+# Portal source route group must never be ignored (src/app/build is source, not output)
+!apps/developer/src/app/build/
+!apps/developer/src/app/build/**
 coverage/
 *.tsbuildinfo
 
