@@ -268,7 +268,7 @@ export default function SupportPage() {
 
         {threads.length > 0 ? (
           <div className="engagement-table-wrap">
-            <table className="engagement-table">
+            <table className="engagement-table engagement-table--stack">
               <caption>Support conversations for your organization</caption>
               <thead>
                 <tr>
@@ -282,11 +282,11 @@ export default function SupportPage() {
               <tbody>
                 {threads.map((thread) => (
                   <tr key={thread.id} aria-current={thread.id === selectedThreadId ? "true" : undefined}>
-                    <td>{thread.subject ?? "—"}</td>
-                    <td>{thread.agentSlug ? <code>{thread.agentSlug}</code> : "—"}</td>
-                    <td>{thread.status ?? "—"}</td>
-                    <td>{formatDateTime(thread.createdAt)}</td>
-                    <td>
+                    <td data-label="Subject">{thread.subject ?? "—"}</td>
+                    <td data-label="Agent">{thread.agentSlug ? <code>{thread.agentSlug}</code> : "—"}</td>
+                    <td data-label="Status">{thread.status ?? "—"}</td>
+                    <td data-label="Created">{formatDateTime(thread.createdAt)}</td>
+                    <td data-label="Conversation">
                       <Button
                         type="button"
                         variant="secondary"
@@ -348,7 +348,14 @@ export default function SupportPage() {
           {messages.length > 0 ? (
             <ul className="engagement-message-list">
               {messages.map((message, index) => (
-                <li key={message.id ?? `${index}-${message.createdAt ?? ""}`} className="engagement-message">
+                <li
+                  key={message.id ?? `${index}-${message.createdAt ?? ""}`}
+                  className={
+                    (message.authorKind ?? "").trim().toLowerCase() === "publisher"
+                      ? "engagement-message engagement-message--own"
+                      : "engagement-message"
+                  }
+                >
                   <p className="engagement-message-meta">
                     <strong>{authorLabel(message.authorKind)}</strong>
                     {message.authorKind ? <> · <code>{message.authorKind}</code></> : null}

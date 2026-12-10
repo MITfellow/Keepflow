@@ -24,6 +24,7 @@ export function ReauthSheet({
   const { toast } = useToast();
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
+  const [capsLock, setCapsLock] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
   const submit = async (e: React.FormEvent) => {
@@ -67,6 +68,9 @@ export function ReauthSheet({
           autoComplete="current-password"
           value={password}
           onChange={(e) => { setPassword(e.target.value); setError(null); }}
+          onKeyDown={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+          onKeyUp={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+          helperText={capsLock ? "Caps Lock is on — your password may be typed in capitals." : undefined}
           error={error ?? undefined}
         />
         <p className="type-footnote flex items-start gap-2 text-ink-2">

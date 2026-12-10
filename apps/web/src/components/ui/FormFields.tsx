@@ -45,7 +45,7 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
               type="button"
               aria-label="Clear"
               onClick={onClear}
-              className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-ink-2 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
+              className="absolute top-1/2 right-1 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-ink-2 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
             >
               <X size={16} weight="bold" aria-hidden />
             </button>
@@ -180,14 +180,14 @@ export function SearchField({
           onChange={(e) => onChange(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          className="h-9 w-full rounded-sm bg-surface-2 pr-9 pl-9 type-subhead text-ink placeholder:text-ink-3 focus:outline-none focus:ring-2 focus:ring-accent [&::-webkit-search-cancel-button]:hidden"
+          className="h-11 w-full rounded-sm bg-surface-2 pr-11 pl-9 type-subhead text-ink placeholder:text-ink-3 focus:outline-none focus:ring-2 focus:ring-accent [&::-webkit-search-cancel-button]:hidden"
         />
         {value ? (
           <button
             type="button"
             aria-label="Clear search"
             onClick={() => onChange("")}
-            className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-ink-2 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
+            className="absolute top-1/2 right-0.5 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-ink-2 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
           >
             <X size={16} weight="bold" aria-hidden />
           </button>
@@ -199,8 +199,8 @@ export function SearchField({
         aria-hidden={!focused}
         tabIndex={focused ? 0 : -1}
         className={cn(
-          "type-subhead shrink-0 text-accent-text transition-all duration-base ease-standard",
-          focused ? "w-auto opacity-100" : "w-0 overflow-hidden opacity-0",
+          "type-subhead inline-flex min-h-11 shrink-0 items-center px-1 text-accent-text transition-all duration-base ease-standard",
+          focused ? "w-auto opacity-100" : "w-0 overflow-hidden px-0 opacity-0",
         )}
       >
         Cancel

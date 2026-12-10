@@ -113,7 +113,7 @@ export default function SettingsPage() {
                     ["autonomous", "Run on its own"],
                   ] as const
                 ).map(([v, label]) => (
-                  <label key={v} className="flex items-center gap-3 py-1">
+                  <label key={v} className="flex min-h-11 cursor-pointer items-center gap-3 py-2">
                     <input
                       type="radio"
                       name="default-approval"
@@ -190,9 +190,9 @@ export default function SettingsPage() {
             ["g then s", "Go to Search"],
             ["← →", "Move through preview shelves and stories"],
           ].map(([key, action]) => (
-            <div key={key} className="flex items-center justify-between gap-4">
-              <dt className="type-mono rounded-md bg-surface-2 px-2 py-1">{key}</dt>
-              <dd className="type-subhead flex-1 text-right">{action}</dd>
+            <div key={key} className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <dt className="type-mono shrink-0 rounded-md bg-surface-2 px-2 py-1">{key}</dt>
+              <dd className="type-subhead min-w-0 flex-1 sm:text-right">{action}</dd>
             </div>
           ))}
         </dl>

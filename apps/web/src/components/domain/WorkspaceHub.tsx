@@ -46,7 +46,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
   const [redeemOpen, setRedeemOpen] = React.useState(false);
   const [signOutOpen, setSignOutOpen] = React.useState(false);
   const [stopAllOpen, setStopAllOpen] = React.useState(false);
-  const [reviewOpen, setReviewOpen] = React.useState(false);
+  const [reviewTargetId, setReviewTargetId] = React.useState<string | null>(null);
   const [expandedUpdate, setExpandedUpdate] = React.useState<string | null>(null);
 
   const pendingCount = approvals.data?.length ?? 0;
@@ -87,7 +87,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
             </span>
           </p>
         </div>
-        <div className="text-right">
+        <div className="ml-auto shrink-0 text-right">
           <p className="type-title-1 tabular-nums">
             {user ? formatMoney(user.creditsMinor, user.countryRegion === "IN" ? "INR" : "USD") : "…"}
           </p>
@@ -114,7 +114,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
       {/* Updates module (only when updates exist) */}
       {updateList.length > 0 ? (
         <section aria-label="Updates available" className="rounded-xl border border-line p-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <h3 className="type-title-3">
               {th("updatesAvailable", { count: updateList.length })}
             </h3>
@@ -137,12 +137,12 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
                     type="button"
                     onClick={() => setExpandedUpdate(expandedUpdate === u.id ? null : u.id)}
                     aria-expanded={expandedUpdate === u.id}
-                    className="type-subhead min-w-0 flex-1 truncate text-left font-medium focus-visible:outline-2 focus-visible:outline-accent"
+                    className="type-subhead inline-flex min-h-11 min-w-0 flex-1 items-center truncate text-left font-medium focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     {u.agentName} → {u.version}
                   </button>
                   {(u.newScopes ?? []).length > 0 ? (
-                    <Button variant="tonal" size="small" onClick={() => setReviewOpen(true)}>
+                    <Button variant="tonal" size="small" onClick={() => setReviewTargetId(u.id)}>
                       {th("reviewNewPermissions")}
                     </Button>
                   ) : null}
@@ -205,7 +205,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
       <button
         type="button"
         onClick={() => setSignOutOpen(true)}
-        className="type-subhead inline-flex items-center gap-2 self-start px-1 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+        className="type-subhead inline-flex min-h-11 items-center gap-2 self-start px-2 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
       >
         <SignOut size={17} aria-hidden /> {th("signOut")}
       </button>
@@ -250,23 +250,28 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
         </p>
       </Sheet>
       <Sheet
-        open={reviewOpen}
-        onOpenChange={setReviewOpen}
+        open={Boolean(reviewTargetId)}
+        onOpenChange={(o) => !o && setReviewTargetId(null)}
         title="New permissions"
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="plain" onClick={() => setReviewOpen(false)}>Later</Button>
-            <Button variant="primary" onClick={() => setReviewOpen(false)}>Understood</Button>
+            <Button variant="plain" onClick={() => setReviewTargetId(null)}>Later</Button>
+            <Button variant="primary" onClick={() => setReviewTargetId(null)}>Understood</Button>
           </div>
         }
       >
-        <p className="type-body text-ink-2">
-          The update asks for{" "}
-          <span className="font-medium text-ink">
-            {(updateList[0]?.newScopes ?? []).join(", ") || "new scopes"}
-          </span>
-          . Widened permissions stay frozen until you review and approve them in the agent’s Configure page.
-        </p>
+        {(() => {
+          const target = updateList.find((u) => u.id === reviewTargetId);
+          return (
+            <p className="type-body text-ink-2">
+              {target ? `The ${target.agentName} update asks for ` : "This update asks for "}
+              <span className="font-medium text-ink">
+                {(target?.newScopes ?? []).join(", ") || "new scopes"}
+              </span>
+              . Widened permissions stay frozen until you review and approve them in the agent’s Configure page.
+            </p>
+          );
+        })()}
       </Sheet>
     </div>
   );

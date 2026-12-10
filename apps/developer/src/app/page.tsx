@@ -91,14 +91,14 @@ export default function OverviewPage() {
       <section className="panel" aria-labelledby="get-started-title">
         <h2 id="get-started-title">Get started</h2>
         <p>
-          Complete these steps to start publishing. Steps stay unchecked
-          until the service confirms them.
+          Start with the first step, then work down this list. Steps stay
+          unchecked until the service confirms them.
         </p>
         <ul className="checklist">
-          {CHECKLIST.map((item) => {
+          {CHECKLIST.map((item, index) => {
             const done = item.id === "organization" && orgConfirmed;
             return (
-              <li key={item.id}>
+              <li key={item.id} className={index === 0 ? "is-next" : undefined}>
                 <input
                   type="checkbox"
                   disabled
@@ -112,6 +112,9 @@ export default function OverviewPage() {
                 />
                 <span>
                   <a href={item.href}>{item.label}</a>
+                  {index === 0 ? (
+                    <span className="next-step-tag">Start here</span>
+                  ) : null}
                   <span className="step-text">
                     {item.text}
                     {done ? " Confirmed by the service." : ""}
@@ -130,10 +133,13 @@ export default function OverviewPage() {
 
       <section className="panel" aria-labelledby="insights-title">
         <h2 id="insights-title">Insights</h2>
-        <p>Connect an agent to see insights.</p>
         <p>
-          <a className="button button-primary" href="/join">
-            Get started
+          Connect an agent to see insights. There are no numbers to show
+          until an agent is connected.
+        </p>
+        <p>
+          <a className="button button-secondary-local" href="/join">
+            Create your account
           </a>
         </p>
       </section>

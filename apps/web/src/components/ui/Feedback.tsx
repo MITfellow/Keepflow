@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { CheckCircle, WarningCircle } from "phosphor-react";
+import { CheckCircle, Info, WarningCircle } from "phosphor-react";
 import { cn } from "@/lib/cn";
 
 /* ---------- Tooltip (e2, md radius, Footnote, 400ms delay — §7.15) ---------- */
@@ -103,15 +103,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             role="status"
             onMouseEnter={() => pause(item.id)}
             onMouseLeave={() => resume(item.id)}
-            className="pointer-events-auto flex h-12 max-w-full items-center gap-2 rounded-pill bg-bar px-4 shadow-e2 backdrop-blur-xl type-subhead"
+            className="pointer-events-auto flex min-h-12 max-w-full items-center gap-2 rounded-pill bg-bar px-4 py-1 shadow-e2 backdrop-blur-xl type-subhead"
             style={{ backdropFilter: "blur(20px) saturate(180%)" }}
           >
             {item.kind === "success" ? (
               <CheckCircle size={20} weight="fill" className="shrink-0 text-success" aria-hidden />
             ) : item.kind === "error" ? (
               <WarningCircle size={20} weight="fill" className="shrink-0 text-danger" aria-hidden />
-            ) : null}
-            <span className="truncate">{item.message}</span>
+            ) : (
+              <Info size={20} weight="fill" className="shrink-0 text-accent-text" aria-hidden />
+            )}
+            <span className="min-w-0 line-clamp-2">{item.message}</span>
             {item.actionLabel ? (
               <button
                 type="button"
@@ -119,7 +121,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   item.onAction?.();
                   dismiss(item.id);
                 }}
-                className="shrink-0 font-semibold text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+                className="inline-flex min-h-11 shrink-0 items-center rounded-pill px-2 font-semibold text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {item.actionLabel}
               </button>

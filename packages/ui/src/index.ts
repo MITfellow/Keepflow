@@ -43,3 +43,7 @@ export type {
 } from "./DataTable";
 export { StatusTimeline } from "./StatusTimeline";
 export type { StatusTimelineProps, StatusTimelineStage } from "./StatusTimeline";
+export { encodeQr, qrSvgPath, QrTooLongError } from "./qr";
+export type { QrEncoding } from "./qr";
+export { QrCode } from "./QrCode";
+export type { QrCodeProps } from "./QrCode";

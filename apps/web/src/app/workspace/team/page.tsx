@@ -38,6 +38,7 @@ export default function TeamMembersPage() {
     { email: "kabir@example.com", role: "Member", expires: "in 5 days" },
   ]);
   const [inviteOpen, setInviteOpen] = React.useState(false);
+  const [revokeTarget, setRevokeTarget] = React.useState<string | null>(null);
   const [email, setEmail] = React.useState("");
   const [role, setRole] = React.useState<"Admin" | "Member">("Member");
   const [error, setError] = React.useState<string | null>(null);
@@ -101,11 +102,8 @@ export default function TeamMembersPage() {
                 <button
                   type="button"
                   aria-label={`Revoke invitation for ${inv.email}`}
-                  onClick={() => {
-                    setInvites((cur) => cur.filter((x) => x.email !== inv.email));
-                    toast("Invitation revoked.");
-                  }}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+                  onClick={() => setRevokeTarget(inv.email)}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <X size={16} aria-hidden />
                 </button>
@@ -118,6 +116,35 @@ export default function TeamMembersPage() {
       <Button variant="primary" className="mt-6" onClick={() => setInviteOpen(true)}>
         <Plus size={16} aria-hidden /> Invite member
       </Button>
+
+      <Sheet
+        open={Boolean(revokeTarget)}
+        onOpenChange={(o) => !o && setRevokeTarget(null)}
+        title="Revoke this invitation?"
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="plain" onClick={() => setRevokeTarget(null)}>Keep invitation</Button>
+            <Button
+              variant="destructive-plain"
+              onClick={() => {
+                if (revokeTarget) {
+                  setInvites((cur) => cur.filter((x) => x.email !== revokeTarget));
+                  toast("Invitation revoked.");
+                }
+                setRevokeTarget(null);
+              }}
+            >
+              Revoke invitation
+            </Button>
+          </div>
+        }
+      >
+        <p className="type-body text-ink-2">
+          The invitation for <span className="font-medium text-ink">{revokeTarget}</span> will
+          be cancelled, and that person will not be able to join with it. You can invite them
+          again any time.
+        </p>
+      </Sheet>
 
       <Sheet
         open={inviteOpen}

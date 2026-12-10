@@ -28,19 +28,14 @@ const CompareTray = dynamic(
   () => import("@/components/domain/CompareTray").then((m) => m.CompareTray),
   { ssr: false },
 );
-const Sheet = dynamic(
-  () => import("@/components/ui/Sheet").then((m) => m.Sheet),
-  { ssr: false },
-);
-const WorkspaceHub = dynamic(
-  () => import("@/components/domain/WorkspaceHub").then((m) => m.WorkspaceHub),
-  { ssr: false },
-);
 const CommandPaletteLazy = dynamic(
   () => import("./CommandPalette").then((m) => m.CommandPalette),
   { ssr: false },
 );
 import { Tooltip } from "@/components/ui/Feedback";
+
+/** Lets PageHeader render a visible quick-search trigger inside the shell. */
+const OpenPaletteContext = React.createContext<(() => void) | null>(null);
 
 interface NavItem {
   href: string;
@@ -105,7 +100,7 @@ function SidebarSearch() {
       <SearchField
         id="sidebar-search-input"
         label={t("search")}
-        placeholder={t("search")}
+        placeholder="Search agents, teams, tools…"
         value={value}
         onChange={setValue}
         onCancel={() => setValue("")}
@@ -129,7 +124,7 @@ function Sidebar() {
     <>
       {/* ≥1024: full 240px sidebar */}
       <aside className="fixed inset-y-0 left-0 z-nav hidden w-60 flex-col border-r border-line bg-bar backdrop-blur-xl lg:flex" style={{ backdropFilter: "blur(20px) saturate(180%)" }}>
-        <Link href="/" className="flex items-center gap-2.5 px-4 pt-4 pb-2 focus-visible:outline-2 focus-visible:outline-accent" aria-label="AgentStore home">
+        <Link href="/" className="flex min-h-11 items-center gap-2.5 px-4 pt-4 pb-2 focus-visible:outline-2 focus-visible:outline-accent" aria-label="AgentStore home">
           <AppLogo size={28} />
           <span className="type-headline">{APP_NAME}</span>
         </Link>
@@ -146,7 +141,7 @@ function Sidebar() {
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex h-10 items-center gap-3 rounded-md px-3 type-subhead transition-colors duration-fast",
+                  "flex min-h-11 items-center gap-3 rounded-md px-3 type-subhead transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent",
                   active
                     ? "bg-accent-tint font-semibold text-accent-text"
                     : "text-ink-2 hover:bg-surface-2 hover:text-ink",
@@ -165,13 +160,20 @@ function Sidebar() {
             {workspaceItems.map((item) => {
               const Icon = item.icon;
               const count = "count" in item ? item.count : undefined;
+              const active = isActive(pathname, item.href);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className="flex h-10 items-center gap-3 rounded-md px-3 type-subhead text-ink-2 transition-colors duration-fast hover:bg-surface-2 hover:text-ink"
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex min-h-11 items-center gap-3 rounded-md px-3 type-subhead transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent",
+                    active
+                      ? "bg-accent-tint font-semibold text-accent-text"
+                      : "text-ink-2 hover:bg-surface-2 hover:text-ink",
+                  )}
                 >
-                  <Icon size={24} aria-hidden />
+                  <Icon size={24} weight={active ? "fill" : "regular"} aria-hidden />
                   <span className="flex-1">{item.label}</span>
                   {count ? (
                     <span className="rounded-pill bg-accent px-1.5 type-caption text-white tabular-nums">
@@ -187,7 +189,7 @@ function Sidebar() {
         <div className="mt-auto p-3">
           <Link
             href="/workspace"
-            className="flex items-center gap-3 rounded-md px-3 py-2 transition-colors duration-fast hover:bg-surface-2"
+            className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 transition-colors duration-fast hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
           >
             <ProfileAvatar size={36} />
             <span className="flex min-w-0 flex-col">
@@ -200,7 +202,7 @@ function Sidebar() {
 
       {/* 768–1023: 64px icon rail */}
       <aside className="fixed inset-y-0 left-0 z-nav hidden w-16 flex-col items-center border-r border-line bg-bar py-4 backdrop-blur-xl md:flex lg:hidden" style={{ backdropFilter: "blur(20px) saturate(180%)" }}>
-        <Link href="/" aria-label="AgentStore home" className="mb-3 rounded-md focus-visible:outline-2 focus-visible:outline-accent">
+        <Link href="/" aria-label="AgentStore home" className="mb-3 inline-flex min-h-11 min-w-11 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-accent">
           <AppLogo size={32} />
         </Link>
         <nav aria-label="Primary" className="flex flex-col items-center gap-2">
@@ -225,7 +227,7 @@ function Sidebar() {
           })}
         </nav>
         <div className="mt-auto">
-          <Link href="/workspace" aria-label={t("workspace")} className="block rounded-full focus-visible:outline-2 focus-visible:outline-accent">
+          <Link href="/workspace" aria-label={t("workspace")} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-accent">
             <ProfileAvatar size={36} />
           </Link>
         </div>
@@ -253,15 +255,23 @@ function TabBar() {
               href={item.href}
               aria-current={active ? "page" : undefined}
               onClick={() => {
-                if (active) window.scrollTo({ top: 0, behavior: "smooth" });
+                if (active) {
+                  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                  window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+                }
               }}
               className={cn(
-                "flex flex-1 flex-col items-center justify-center gap-0.5 focus-visible:outline-2 focus-visible:outline-accent",
+                "relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 focus-visible:outline-2 focus-visible:outline-accent",
                 active ? "text-accent-text" : "text-ink-2",
               )}
             >
+              {active ? (
+                <span aria-hidden className="absolute top-0 h-0.5 w-10 rounded-pill bg-accent" />
+              ) : null}
               <Icon size={24} weight={active ? "fill" : "regular"} aria-hidden />
-              <span className="type-caption font-medium">{t(item.key)}</span>
+              <span className={cn("type-caption", active ? "font-semibold" : "font-medium")}>
+                {t(item.key)}
+              </span>
             </Link>
           );
         })}
@@ -288,7 +298,7 @@ export function PageHeader({
   hideExpandedTitle?: boolean;
 }) {
   const [collapsed, setCollapsed] = React.useState(false);
-  const [wsOpen, setWsOpen] = React.useState(false);
+  const openPalette = React.useContext(OpenPaletteContext);
 
   React.useEffect(() => {
     const onScroll = () => setCollapsed(window.scrollY > 36);
@@ -297,65 +307,70 @@ export function PageHeader({
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  const expandedHidden = hideExpandedTitle && !collapsed;
+
   return (
-    <>
-      <header className="sticky top-0 z-sticky -mx-4 px-4 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
+    <header className="sticky top-0 z-sticky -mx-4 px-4 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
       <div
         className={cn(
-          "flex items-end justify-between gap-4 transition-colors duration-base",
+          "flex items-center justify-between gap-3 transition-colors duration-base",
           collapsed
             ? "border-b border-line bg-bar py-2 backdrop-blur-xl"
-            : "border-b border-transparent bg-transparent pt-2 pb-1",
+            : "border-b border-transparent bg-transparent pt-3 pb-2",
         )}
         style={collapsed ? { backdropFilter: "blur(20px) saturate(180%)" } : undefined}
       >
         <div className="min-w-0 flex-1">
           {contextLine && !collapsed ? (
-            <p className="type-caption eyebrow-caps text-ink-2">
-              {contextLine}
-            </p>
+            <p className="type-footnote text-ink-2">{contextLine}</p>
           ) : null}
           <h1
-            aria-hidden={hideExpandedTitle && !collapsed ? true : undefined}
+            aria-hidden={expandedHidden ? true : undefined}
             className={cn(
-              "truncate transition-all duration-base ease-standard motion-reduce:transition-none",
+              "transition-[font-size,line-height] duration-base ease-standard motion-reduce:transition-none",
               collapsed
-                ? "type-headline text-center"
-                : hideExpandedTitle
-                  ? "type-large-title text-left opacity-0"
+                ? "type-headline truncate text-left"
+                : expandedHidden
+                  ? "sr-only"
                   : "type-large-title text-left",
             )}
           >
             {title}
           </h1>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1">
           {trailing ?? (
             <>
-              <button
-                type="button"
-                onClick={() => setWsOpen(true)}
-                aria-label="Open workspace AK"
-                className="rounded-full focus-visible:outline-2 focus-visible:outline-accent md:hidden"
-              >
-                <ProfileAvatar size={36} />
-              </button>
+              {openPalette ? (
+                <button
+                  type="button"
+                  onClick={openPalette}
+                  aria-label="Quick search agents, teams, tools, and pages"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 text-ink-2 transition-colors duration-fast hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <MagnifyingGlass size={20} aria-hidden />
+                  <span className="type-subhead hidden sm:inline">Search</span>
+                  <kbd
+                    aria-hidden
+                    className="type-caption hidden rounded-md bg-surface-2 px-1.5 py-0.5 text-ink-2 lg:inline"
+                  >
+                    Ctrl K
+                  </kbd>
+                </button>
+              ) : null}
               <Link
                 href="/workspace"
-                aria-label="Workspace AK"
-                className="hidden rounded-full focus-visible:outline-2 focus-visible:outline-accent md:block"
+                aria-label="Your workspace"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-2 text-ink transition-colors duration-fast hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:px-3"
               >
                 <ProfileAvatar size={36} />
+                <span className="type-subhead hidden font-medium sm:inline">Workspace</span>
               </Link>
             </>
           )}
         </div>
       </div>
-      </header>
-      <Sheet open={wsOpen} onOpenChange={setWsOpen} title="Workspace">
-        <WorkspaceHub onNavigate={() => setWsOpen(false)} />
-      </Sheet>
-    </>
+    </header>
   );
 }
 
@@ -377,14 +392,14 @@ function OfflineBanner() {
   }, []);
   if (!offline) return null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-14 z-toast flex justify-center px-4" role="status">
-      <div className="pointer-events-auto flex items-center gap-2 rounded-pill bg-ink px-4 py-2 text-bg shadow-e3">
-        <WifiSlash size={16} aria-hidden />
-        <span className="type-subhead">You are offline. Reading still works; actions wait.</span>
+    <div className="pointer-events-none fixed inset-x-0 top-16 z-toast flex justify-center px-4" role="status">
+      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-pill bg-ink py-1 pr-1 pl-4 text-bg shadow-e3">
+        <WifiSlash size={16} aria-hidden className="shrink-0" />
+        <span className="type-subhead">You’re offline — reading still works.</span>
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="type-subhead font-semibold underline focus-visible:outline-2 focus-visible:outline-white"
+          className="type-subhead inline-flex min-h-11 items-center rounded-pill px-3 font-semibold underline focus-visible:outline-2 focus-visible:outline-white"
         >
           Retry
         </button>
@@ -396,6 +411,7 @@ function OfflineBanner() {
 /** App shell: sidebar (md+) / tab bar (mobile) around page content (§8.1–8.2). */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const openPalette = React.useCallback(() => setPaletteOpen(true), []);
   const router = useRouter();
 
   React.useEffect(() => {
@@ -451,14 +467,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-dvh bg-bg text-ink">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-toast focus:rounded-md focus:bg-surface focus:px-3 focus:py-2 focus:shadow-e2"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-toast focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-surface focus:px-3 focus:shadow-e2"
       >
         Skip to content
       </a>
       <Sidebar />
       <div className="md:pl-16 lg:pl-60">
         <div className="content-max mx-auto w-full px-4 pb-24 md:px-6 md:pb-16 lg:px-10">
-          {children}
+          <OpenPaletteContext.Provider value={openPalette}>
+            {children}
+          </OpenPaletteContext.Provider>
         </div>
       </div>
       <TabBar />

@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Warning } from "phosphor-react";
+import { UsersThree, Warning } from "phosphor-react";
 import { PageHeader } from "@/components/shell/AppShell";
 import { SectionHeader } from "@/components/patterns/SectionHeader";
 import { Shelf } from "@/components/patterns/Shelf";
@@ -59,6 +60,17 @@ export default function TeamsPage() {
           title="Teams could not load"
           body="Check your connection and try again."
           action={<Button variant="tonal" onClick={() => void teams.refetch()}>Retry</Button>}
+        />
+      ) : list.length === 0 ? (
+        <StateBlock
+          icon={<UsersThree size={64} weight="light" aria-hidden />}
+          title="No teams yet"
+          body="Teams that chain agents together will appear here. Browse agents to build your own workflow."
+          action={
+            <Button asChild variant="tonal">
+              <Link href="/agents">Browse agents</Link>
+            </Button>
+          }
         />
       ) : (
         <>

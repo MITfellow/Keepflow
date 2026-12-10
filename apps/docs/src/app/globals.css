@@ -7,6 +7,15 @@
   --inset: #f5f5f7;
   --line: #d2d2d7;
   --accent: #0066cc;
+  --accent-hover: #004f9f;
+  --method-get-bg: #e8f3fe;
+  --method-get-ink: #004f9f;
+  --method-post-bg: #e6f4ea;
+  --method-post-ink: #14632e;
+  --method-patch-bg: #fef3e2;
+  --method-patch-ink: #8a5a00;
+  --method-delete-bg: #fdecea;
+  --method-delete-ink: #8c1d18;
   --radius: 18px;
   --control-radius: 10px;
   --space-2: 8px;
@@ -14,6 +23,7 @@
   --space-4: 16px;
   --space-6: 24px;
   --space-8: 32px;
+  --space-16: 64px;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -47,6 +57,21 @@ a:hover {
   border-radius: 4px;
 }
 
+.skip-link {
+  position: absolute;
+  inset-inline-start: var(--space-4);
+  top: -72px;
+  z-index: 50;
+  background: var(--ink);
+  color: var(--paper);
+  padding: var(--space-3) var(--space-4);
+  border-radius: 0 0 var(--control-radius) var(--control-radius);
+}
+
+.skip-link:focus-visible {
+  top: 0;
+}
+
 .container {
   width: 100%;
   max-width: 1120px;
@@ -65,13 +90,17 @@ a:hover {
 .header-row {
   display: flex;
   align-items: center;
-  gap: var(--space-6);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
   min-height: 64px;
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   gap: var(--space-3);
   color: var(--ink);
   font-weight: 700;
@@ -104,15 +133,22 @@ a:hover {
 }
 
 .site-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-2);
   color: var(--ink-2);
   font-size: 15px;
 }
 
+/* Horizontal padding comes from .container — only vertical spacing here,
+   otherwise the shorthand would zero the container's side padding. */
 .docs-shell {
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
   gap: var(--space-8);
-  padding: var(--space-8) 0 64px;
+  padding-top: var(--space-8);
+  padding-bottom: var(--space-16);
   align-items: start;
 }
 
@@ -126,10 +162,24 @@ a:hover {
   gap: 2px;
 }
 
+.docs-nav-group {
+  margin-bottom: var(--space-4);
+}
+
+.docs-nav-heading {
+  margin: 0 0 var(--space-2);
+  padding: 0 var(--space-3);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .docs-side a {
   display: flex;
   align-items: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 var(--space-3);
   border-radius: var(--control-radius);
   color: var(--ink-2);
@@ -187,6 +237,7 @@ code {
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 1px 6px;
+  overflow-wrap: anywhere;
 }
 
 pre {
@@ -194,13 +245,17 @@ pre {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: var(--space-4);
+  max-width: 100%;
   overflow-x: auto;
 }
 
+/* Long commands wrap inside the block instead of forcing page scroll. */
 pre code {
   background: transparent;
   border: none;
   padding: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .api-table {
@@ -232,10 +287,10 @@ pre code {
   white-space: nowrap;
 }
 
-.method-get { background: #e8f3fe; color: #004f9f; }
-.method-post { background: #e6f4ea; color: #14632e; }
-.method-patch { background: #fef3e2; color: #8a5a00; }
-.method-delete { background: #fdecea; color: #8c1d18; }
+.method-get { background: var(--method-get-bg); color: var(--method-get-ink); }
+.method-post { background: var(--method-post-bg); color: var(--method-post-ink); }
+.method-patch { background: var(--method-patch-bg); color: var(--method-patch-ink); }
+.method-delete { background: var(--method-delete-bg); color: var(--method-delete-ink); }
 
 .status-note {
   border: 1px solid var(--line);
@@ -299,26 +354,126 @@ pre code {
 
 .footer-row nav {
   display: flex;
-  gap: var(--space-4);
+  gap: var(--space-2) var(--space-4);
   margin-left: auto;
   flex-wrap: wrap;
+}
+
+.footer-row nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+}
+
+/*
+ * API tables stack into labelled cards on narrow screens. Cells with a
+ * data-label attribute (the API reference rows) show that label above
+ * their value; two-column tables read fine unlabelled (param, then meaning).
+ */
+@media (max-width: 760px) {
+  .api-table,
+  .api-table tbody,
+  .api-table tr,
+  .api-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .api-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .api-table tr {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--paper);
+    padding: var(--space-3) var(--space-4);
+    margin: var(--space-3) 0;
+  }
+
+  .api-table td {
+    border-bottom: none;
+    padding: var(--space-2) 0;
+  }
+
+  .api-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 2px;
+  }
 }
 
 @media (max-width: 860px) {
   .docs-shell {
     grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+    padding-top: var(--space-6);
   }
 
+  /* Mobile nav becomes a bordered panel of grouped link columns —
+     no wrapping inline links squeezed against the prose. */
   .docs-side {
     position: static;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--inset);
+    padding: var(--space-4);
   }
 
   .docs-side nav {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: var(--space-4);
+  }
+
+  .docs-nav-group {
+    margin-bottom: 0;
+    min-width: 0;
+  }
+
+  .docs-side a {
+    background: var(--paper);
+    border: 1px solid transparent;
+  }
+
+  .docs-side a[aria-current="page"] {
+    background: var(--paper);
+    border: 1px solid var(--ink-3);
   }
 
   .card-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .container {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+
+  .site-nav {
+    margin-left: 0;
+  }
+
+  .footer-row nav {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
   }
 }

@@ -414,13 +414,13 @@ export default function QueuePage() {
               <tbody>
                 {items.map((item) => (
                   <tr key={item.versionId}>
-                    <td>
+                    <td data-label="Agent">
                       <code>{item.slug}</code>
                     </td>
-                    <td>{item.version}</td>
-                    <td>{item.publisherSlug ?? "—"}</td>
-                    <td>{formatSubmittedAge(item.submittedAt)}</td>
-                    <td>
+                    <td data-label="Version">{item.version}</td>
+                    <td data-label="Publisher">{item.publisherSlug ?? "—"}</td>
+                    <td data-label="Submitted">{formatSubmittedAge(item.submittedAt)}</td>
+                    <td data-label="Flags">
                       {item.widening ? (
                         <span className="badge badge-danger">Widening</span>
                       ) : null}{" "}
@@ -435,14 +435,14 @@ export default function QueuePage() {
                         ? "—"
                         : null}
                     </td>
-                    <td>
+                    <td data-label="Latest eval scores">
                       {formatEvalScores(item.latestEvalScores).length > 0
                         ? formatEvalScores(item.latestEvalScores)
                             .map((entry) => `${entry.suite}: ${entry.score}`)
                             .join("; ")
                         : "—"}
                     </td>
-                    <td>
+                    <td className="cell-action">
                       <button
                         type="button"
                         className="btn btn-secondary"
@@ -478,7 +478,7 @@ export default function QueuePage() {
               <h2 id="case-heading">
                 Case: <code>{selected.slug}</code> v{selected.version}
               </h2>
-              <p>
+              <p className="case-meta">
                 Publisher {selected.publisherSlug ?? "—"} · state{" "}
                 {selected.state} · {formatSubmittedAge(selected.submittedAt)}
                 {selected.submittedAt
@@ -629,22 +629,28 @@ export default function QueuePage() {
                     ? "Working…"
                     : "Request changes"}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={decisionBusy !== null}
-                  onClick={() => void handleDecision("reject")}
+                <span
+                  className="actions-group"
+                  role="group"
+                  aria-label="Destructive decisions"
                 >
-                  {decisionBusy === "reject" ? "Working…" : "Reject"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  disabled={decisionBusy !== null}
-                  onClick={() => void handleDecision("suspend")}
-                >
-                  {decisionBusy === "suspend" ? "Working…" : "Suspend"}
-                </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline"
+                    disabled={decisionBusy !== null}
+                    onClick={() => void handleDecision("reject")}
+                  >
+                    {decisionBusy === "reject" ? "Working…" : "Reject"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={decisionBusy !== null}
+                    onClick={() => void handleDecision("suspend")}
+                  >
+                    {decisionBusy === "suspend" ? "Working…" : "Suspend"}
+                  </button>
+                </span>
               </div>
 
               {decisionResult ? (

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { AppLogo } from "@/components/ui/AppLogo";
 import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/FormFields";
@@ -13,6 +14,7 @@ import { useToast } from "@/components/ui/Feedback";
  * auto-advancing boxes and paste support.
  */
 export default function ForgotPage() {
+  const ta = useTranslations("authPage");
   const router = useRouter();
   const { toast } = useToast();
   const [email, setEmail] = React.useState("");
@@ -53,6 +55,7 @@ export default function ForgotPage() {
   };
 
   const onDigit = (index: number, raw: string) => {
+    setError(null);
     const digits = raw.replace(/\D/g, "");
     if (!digits) {
       setCode((cur) => cur.map((d, i) => (i === index ? "" : d)));
@@ -79,34 +82,34 @@ export default function ForgotPage() {
   return (
     <div className="auth-col mx-auto flex w-full flex-col items-center px-4 pt-16 pb-16">
       <AppLogo size={56} />
-      <h1 className="type-large-title mt-5">Reset password</h1>
+      <h1 className="type-large-title mt-5 text-center">{ta("resetTitle")}</h1>
 
       {step === "email" ? (
         <>
           <p className="type-subhead mt-1 text-center text-ink-2">
-            We will email a six-digit code. It works whether or not the address has an account.
+            {ta("resetSub")}
           </p>
           <form onSubmit={requestCode} className="mt-8 flex w-full flex-col gap-4" noValidate>
             <TextField
-              label="Email"
+              label={ta("email")}
               type="email"
               autoComplete="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => { setEmail(e.target.value); setError(null); }}
               placeholder="you@example.com"
               error={error ?? undefined}
             />
             <Button type="submit" variant="primary" size="large" className="w-full" loading={busy}>
-              Send code
+              {ta("sendCode")}
             </Button>
           </form>
         </>
       ) : (
         <>
           <p className="type-subhead mt-1 text-center text-ink-2">
-            Enter the code sent to <span className="font-medium text-ink">{email}</span>
+            {ta("enterCode", { email })}
           </p>
-          <div className="mt-6 flex gap-2" role="group" aria-label="Six digit verification code">
+          <div className="mt-6 flex w-full max-w-sm gap-2" role="group" aria-label="Six digit verification code">
             {code.map((d, i) => (
               <input
                 key={i}
@@ -119,29 +122,30 @@ export default function ForgotPage() {
                 inputMode="numeric"
                 autoComplete={i === 0 ? "one-time-code" : "off"}
                 aria-label={`Digit ${i + 1}`}
-                className="type-title-2 h-14 w-12 rounded-md bg-surface-2 text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-accent"
+                aria-invalid={error ? true : undefined}
+                className="type-title-2 h-14 min-w-0 flex-1 rounded-md bg-surface-2 px-1 text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-accent aria-invalid:ring-2 aria-invalid:ring-danger"
               />
             ))}
           </div>
           {error ? (
-            <p role="alert" className="type-footnote mt-3 text-danger">{error}</p>
+            <p role="alert" className="type-footnote mt-3 text-center text-danger">{error}</p>
           ) : null}
           <Button variant="primary" size="large" className="mt-6 w-full" onClick={verify}>
-            Verify code
+            {ta("verifyCode")}
           </Button>
           <button
             type="button"
-            onClick={() => { setStep("email"); setCode(["", "", "", "", "", ""]); }}
-            className="type-subhead mt-4 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+            onClick={() => { setStep("email"); setCode(["", "", "", "", "", ""]); setError(null); }}
+            className="type-subhead mt-2 inline-flex min-h-11 items-center px-2 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
           >
-            Resend code
+            {ta("resendCode")}
           </button>
         </>
       )}
 
-      <p className="type-subhead mt-8 text-ink-2">
-        <a href="/sign-in" className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
-          Back to sign in
+      <p className="type-subhead mt-6 text-ink-2">
+        <a href="/sign-in" className="inline-flex min-h-11 items-center px-2 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+          {ta("backToSignIn")}
         </a>
       </p>
     </div>

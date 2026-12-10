@@ -25,11 +25,14 @@ export default function PaymentMethodsPage() {
   const methods = usePaymentMethods();
   const [addOpen, setAddOpen] = React.useState(false);
   const [adding, setAdding] = React.useState(false);
+  const [removeTarget, setRemoveTarget] = React.useState<{ id: string; brand: string; last4: string; isDefault?: boolean } | null>(null);
 
-  const remove = async (id: string) => {
+  const remove = async () => {
+    if (!removeTarget) return;
     try {
-      await api.deletePaymentMethod(id);
+      await api.deletePaymentMethod(removeTarget.id);
       void queryClient.invalidateQueries({ queryKey: ["paymentMethods"] });
+      setRemoveTarget(null);
       toast("Payment method removed.");
     } catch {
       toast("Could not remove. Please try again.", { kind: "error" });
@@ -93,8 +96,8 @@ export default function PaymentMethodsPage() {
                 <button
                   type="button"
                   aria-label={`Remove ${m.brand} ending ${m.last4}`}
-                  onClick={() => void remove(m.id)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+                  onClick={() => setRemoveTarget({ id: m.id, brand: m.brand, last4: m.last4, isDefault: m.isDefault })}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <Trash size={17} aria-hidden />
                 </button>
@@ -144,6 +147,32 @@ export default function PaymentMethodsPage() {
             </div>
           </div>
         </div>
+      </Sheet>
+
+      <Sheet
+        open={Boolean(removeTarget)}
+        onOpenChange={(o) => !o && setRemoveTarget(null)}
+        title="Remove this card?"
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="plain" onClick={() => setRemoveTarget(null)}>Keep card</Button>
+            <Button variant="destructive-plain" onClick={() => void remove()}>Remove card</Button>
+          </div>
+        }
+      >
+        <p className="type-body text-ink-2">
+          {removeTarget ? (
+            <>
+              <span className="font-medium text-ink">
+                {removeTarget.brand} •• {removeTarget.last4}
+              </span>{" "}
+              will be removed
+              {removeTarget.isDefault ? " — it is your default payment method" : ""}. It will no
+              longer be available for payments in this workspace. You can add a card again any
+              time.
+            </>
+          ) : null}
+        </p>
       </Sheet>
     </>
   );

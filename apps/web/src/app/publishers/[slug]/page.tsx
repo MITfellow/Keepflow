@@ -33,6 +33,7 @@ export default function PublisherPage() {
           <Skeleton className="h-9 w-1/3" />
           <Skeleton className="h-24 w-full rounded-lg" />
         </div>
+        <span role="status" className="sr-only">Loading publisher</span>
       </>
     );
   }
@@ -59,11 +60,11 @@ export default function PublisherPage() {
 
   return (
     <>
-      <PageHeader title={p.name} />
+      <PageHeader title={p.name} hideExpandedTitle />
       <header className="flex flex-col gap-4 md:flex-row md:items-start md:gap-6">
         <AgentAvatar agentId={p.slug} size={88} className="shrink-0" />
         <div className="min-w-0">
-          <h1 className="type-large-title flex flex-wrap items-center gap-2">
+          <h1 className="type-large-title flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
             {p.name}
             {p.verified ? (
               <TrustBadge
@@ -80,6 +81,7 @@ export default function PublisherPage() {
                 href={p.websiteUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                aria-label={`${tp("website")}: ${p.name}`}
                 className="type-subhead inline-flex items-center gap-1 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {tp("website")} <ArrowSquareOut size={14} aria-hidden />
@@ -93,7 +95,7 @@ export default function PublisherPage() {
         <StatsStrip
           cells={[
             { label: "Average rating", value: p.avgRating === null || p.avgRating === undefined ? "—" : p.avgRating.toFixed(1) },
-            { label: "Total runs", value: formatCount(p.totalRuns ?? 0), sub: formatNumber(p.totalRuns ?? 0) },
+            { label: "Total runs", value: formatCount(p.totalRuns ?? 0) },
             {
               label: "Trust score",
               value: p.trustScore === null || p.trustScore === undefined ? "—" : p.trustScore.toFixed(1),

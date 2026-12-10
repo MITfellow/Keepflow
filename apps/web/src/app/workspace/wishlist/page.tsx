@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { Heart, Warning } from "phosphor-react";
 import { useWishlist } from "@/lib/api/hooks";
@@ -43,6 +44,11 @@ export default function WishlistPage() {
           icon={<Heart size={64} weight="light" aria-hidden />}
           title="Nothing saved yet"
           body="Tap Add to Wishlist on any agent to keep it here for later."
+          action={
+            <Button asChild variant="tonal">
+              <Link href="/agents">Browse agents</Link>
+            </Button>
+          }
         />
       ) : (
         <div className="mt-2">

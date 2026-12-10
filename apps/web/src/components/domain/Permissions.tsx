@@ -98,7 +98,7 @@ export function PermissionRow({
     <div className="flex items-start gap-3 py-3">
       <Icon size={20} aria-hidden className="mt-0.5 shrink-0 text-ink-2" />
       <div className="min-w-0 flex-1">
-        <p className="type-headline">
+        <p className="type-headline break-words">
           {permission.scope}
           {permission.alwaysRequiresApproval ? (
             <span className="type-footnote ml-2 font-normal text-ink-2">Always asks you first</span>
@@ -106,7 +106,7 @@ export function PermissionRow({
         </p>
         <p className="type-subhead text-ink-2">{permission.justification}</p>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <code className="type-mono rounded-md bg-surface-2 px-1.5 py-0.5">{permission.resourcePattern}</code>
+          <code className="type-mono max-w-full rounded-md bg-surface-2 px-1.5 py-0.5 break-all">{permission.resourcePattern}</code>
         </div>
         {editable && isSpend && spendCapMinor !== undefined && onSpendCapChange && formatMoney ? (
           <div className="mt-2 max-w-sm">

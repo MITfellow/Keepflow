@@ -46,9 +46,9 @@ function RowsSkeleton() {
 
 function InlineError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
+    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
       <Warning size={20} className="shrink-0 text-warning" aria-hidden />
-      <p className="type-subhead flex-1 text-ink-2">
+      <p className="type-subhead min-w-0 flex-1 text-ink-2">
         This section could not load. The rest of the page is fine.
       </p>
       <Button variant="tonal" size="small" onClick={onRetry}>
@@ -111,7 +111,9 @@ export default function DiscoverPage() {
           <HeroSkeleton />
         ) : hero ? (
           <StoryCard story={hero} variant="hero" />
-        ) : null}
+        ) : (
+          <p className="type-subhead py-6 text-ink-2">No featured story today — browse the agents below.</p>
+        )}
       </section>
 
       {/* 2. Our Favorites */}
@@ -122,7 +124,11 @@ export default function DiscoverPage() {
         ) : agents.isError ? (
           <InlineError onRetry={() => agents.refetch()} />
         ) : (
-          <RowShelf label={d("ourFavorites")} agents={favorites} />
+          favorites.length > 0 ? (
+            <RowShelf label={d("ourFavorites")} agents={favorites} />
+          ) : (
+            <p className="type-subhead text-ink-2">No favorites yet.</p>
+          )
         )}
       </section>
 
@@ -132,11 +138,15 @@ export default function DiscoverPage() {
         {stories.isLoading ? (
           <RowsSkeleton />
         ) : (
-          <Shelf label={d("useCaseGuides")}>
-            {guides.map((s) => (
-              <StoryCard key={s.id} story={s} variant="compact" />
-            ))}
-          </Shelf>
+          guides.length > 0 ? (
+            <Shelf label={d("useCaseGuides")}>
+              {guides.map((s) => (
+                <StoryCard key={s.id} story={s} variant="compact" />
+              ))}
+            </Shelf>
+          ) : (
+            <p className="type-subhead text-ink-2">No guides yet.</p>
+          )
         )}
       </section>
 
@@ -148,11 +158,15 @@ export default function DiscoverPage() {
         ) : agents.isError ? (
           <InlineError onRetry={() => agents.refetch()} />
         ) : (
-          <Shelf label={d("nowTrending")}>
-            {trending.map((a) => (
-              <AgentCard key={a.id} agent={a} label="Trending" />
-            ))}
-          </Shelf>
+          trending.length > 0 ? (
+            <Shelf label={d("nowTrending")}>
+              {trending.map((a) => (
+                <AgentCard key={a.id} agent={a} label="Trending" />
+              ))}
+            </Shelf>
+          ) : (
+            <p className="type-subhead text-ink-2">No trending agents yet.</p>
+          )
         )}
       </section>
 
@@ -160,12 +174,20 @@ export default function DiscoverPage() {
       <section className="mt-12 md:mt-16" aria-label={d("collectionTitle")}>
         <div className="rounded-xl border border-line bg-surface p-5 md:p-8">
           <p className="type-caption eyebrow-caps text-ink-2">Collection</p>
-          <h2 className="type-title-1 mt-1">{d("collectionTitle")}</h2>
+          <h2 className="type-title-2 mt-2">{d("collectionTitle")}</h2>
           <p className="type-subhead mt-1 text-ink-2">{d("collectionSub")}</p>
           <div className="mt-4">
-            {collection.map((a, i) => (
-              <AgentRow key={a.id} agent={a} showHairline={i < collection.length - 1} />
-            ))}
+            {agents.isLoading ? (
+              <RowsSkeleton />
+            ) : agents.isError ? (
+              <InlineError onRetry={() => agents.refetch()} />
+            ) : collection.length > 0 ? (
+              collection.map((a, i) => (
+                <AgentRow key={a.id} agent={a} showHairline={i < collection.length - 1} />
+              ))
+            ) : (
+              <p className="type-subhead text-ink-2">No agents to feature yet.</p>
+            )}
           </div>
         </div>
       </section>
@@ -193,7 +215,11 @@ export default function DiscoverPage() {
           ) : agents.isError ? (
             <InlineError onRetry={() => agents.refetch()} />
           ) : (
-            <RowShelf label={shelf.title} agents={shelf.data} />
+            shelf.data.length > 0 ? (
+              <RowShelf label={shelf.title} agents={shelf.data} />
+            ) : (
+              <p className="type-subhead text-ink-2">Nothing here yet.</p>
+            )
           )}
         </section>
       ))}

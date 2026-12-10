@@ -80,7 +80,7 @@ export default function NotificationsPage() {
               {n.runId ? (
                 <Link
                   href={`/runs/${n.runId}`}
-                  className="type-subhead shrink-0 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+                  className="type-subhead inline-flex min-h-11 shrink-0 items-center px-2 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   Open
                 </Link>

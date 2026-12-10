@@ -129,7 +129,7 @@ export function WorkflowDiagram({ team }: { team: Team }) {
   };
 
   const ctrlBtn =
-    "flex h-9 w-9 items-center justify-center rounded-full bg-surface-2 text-ink transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent";
+    "flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-ink transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent";
 
   return (
     <div
@@ -230,7 +230,7 @@ export function WorkflowDiagram({ team }: { team: Team }) {
         </button>
       </div>
 
-      <p className={cn("type-footnote absolute bottom-3 left-3 text-ink-2")} aria-live="polite">
+      <p className={cn("type-footnote pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-10rem)] text-ink-2")} aria-live="polite">
         {selected ? `${bySlug.get(selected)?.name} · ${bySlug.get(selected)?.role}` : "Drag to pan. Arrow keys move between agents."}
       </p>
     </div>

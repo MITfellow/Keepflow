@@ -19,14 +19,20 @@ export function Switch({
   disabled?: boolean;
 }) {
   return (
+    // 44px hit area (min-h-11) around the unchanged 51x31 visual track.
     <RadixSwitch.Root
       checked={checked}
       onCheckedChange={onCheckedChange}
       disabled={disabled}
       aria-label={label}
-      className="switch-root relative shrink-0 rounded-pill bg-surface-3 transition-colors duration-base ease-standard data-[state=checked]:bg-accent disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      className="switch-root group relative inline-flex min-h-11 shrink-0 items-center justify-center rounded-pill disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
-      <RadixSwitch.Thumb className="switch-thumb block rounded-full bg-white shadow-e1 transition-transform duration-base ease-standard motion-reduce:transition-none" />
+      <span
+        style={{ height: 31, width: 51 }}
+        className="flex items-center rounded-pill bg-surface-3 transition-colors duration-base ease-standard group-data-[state=checked]:bg-accent"
+      >
+        <RadixSwitch.Thumb className="switch-thumb block rounded-full bg-white shadow-e1 transition-transform duration-base ease-standard motion-reduce:transition-none" />
+      </span>
     </RadixSwitch.Root>
   );
 }
@@ -70,7 +76,7 @@ export function Slider({
         step={step}
         disabled={disabled}
         aria-label={label}
-        className="relative flex h-7 w-full touch-none items-center select-none disabled:opacity-40"
+        className="relative flex min-h-11 w-full touch-none items-center select-none disabled:opacity-40"
       >
         <RadixSlider.Track className="relative h-1 flex-1 rounded-pill bg-surface-3">
           <RadixSlider.Range className="absolute h-full rounded-pill bg-accent" />
@@ -105,7 +111,7 @@ export function Chip({
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        "inline-flex h-9 items-center gap-1.5 rounded-pill px-4 type-subhead font-medium whitespace-nowrap transition-colors duration-fast ease-standard active:scale-97 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        "inline-flex min-h-11 items-center gap-1.5 rounded-pill px-4 type-subhead font-medium whitespace-nowrap transition-colors duration-fast ease-standard active:scale-97 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         selected ? "bg-ink text-bg" : "bg-surface-2 text-ink hover:bg-surface-3",
       )}
     >
@@ -149,7 +155,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="relative inline-flex h-8 items-center gap-0.5 rounded-pill bg-surface-2 p-0.5"
+      className="relative inline-flex max-w-full items-center gap-0.5 rounded-pill bg-surface-2 p-0.5"
     >
       {thumb ? (
         <span
@@ -171,7 +177,7 @@ export function SegmentedControl<T extends string>({
             aria-checked={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "relative z-10 inline-flex h-7 items-center rounded-pill px-3 type-subhead font-medium whitespace-nowrap transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent",
+              "relative z-10 inline-flex min-h-11 items-center rounded-pill px-3 type-subhead font-medium whitespace-nowrap transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent",
               active ? "text-ink" : "text-ink-2 hover:text-ink",
             )}
           >
@@ -196,6 +202,8 @@ export function Checkbox({
   disabled?: boolean;
 }) {
   return (
+    // 44px hit area around the unchanged 22px box; the negative margin
+    // keeps row label alignment essentially as before.
     <button
       type="button"
       role="checkbox"
@@ -203,14 +211,19 @@ export function Checkbox({
       aria-label={label}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
-      className={cn(
-        "checkbox-box flex shrink-0 items-center justify-center border transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40",
-        checked
-          ? "border-accent bg-accent text-white"
-          : "border-line-strong bg-surface text-transparent",
-      )}
+      className="relative -m-2.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40"
     >
-      <Check size={14} weight="bold" aria-hidden />
+      <span
+        aria-hidden
+        className={cn(
+          "checkbox-box flex items-center justify-center border transition-colors duration-fast",
+          checked
+            ? "border-accent bg-accent text-white"
+            : "border-line-strong bg-surface text-transparent",
+        )}
+      >
+        <Check size={14} weight="bold" aria-hidden />
+      </span>
     </button>
   );
 }

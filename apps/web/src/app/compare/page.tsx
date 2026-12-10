@@ -29,7 +29,15 @@ import { cn } from "@/lib/cn";
  */
 export default function ComparePage() {
   return (
-    <React.Suspense fallback={<p className="type-subhead text-ink-2">Loading compare…</p>}>
+    <React.Suspense
+      fallback={
+        <div aria-hidden className="mt-2 flex flex-col gap-3">
+          <Skeleton className="h-28 w-full rounded-xl" />
+          <Skeleton className="h-64 w-full rounded-xl" />
+          <span role="status" className="sr-only">Loading compare</span>
+        </div>
+      }
+    >
       <CompareInner />
     </React.Suspense>
   );
@@ -85,11 +93,11 @@ function CompareColumn({ slug }: { slug: string }) {
   }
   const a = agent.data;
   return (
-    <div className="flex flex-col items-center gap-2 px-4 py-2 text-center">
+    <div className="flex w-full min-w-0 flex-col items-center gap-2 px-4 py-2 text-center">
       <Link href={`/agents/${a.slug}`} className="rounded-xl focus-visible:outline-2 focus-visible:outline-accent" aria-label={a.name}>
         <AgentAvatar agentId={a.avatarSeed} size={64} />
       </Link>
-      <p className="type-headline">{a.name}</p>
+      <p className="type-headline line-clamp-2 [overflow-wrap:anywhere]">{a.name}</p>
       <AddButton
         agentId={a.id}
         idleLabel={idleLabelFor(a)}
@@ -154,9 +162,14 @@ function CompareTable({ slugs, onAddAnother }: { slugs: string[]; onAddAnother: 
   const allScopes = [...new Set(a.flatMap((x) => x.permissions.map((p) => p.scope)))].sort();
 
   return (
-    <div className="mt-2">
-      <div className="compare-scroll overflow-x-auto">
-        <table className="compare-table w-full border-collapse">
+    <>
+      <p className="type-footnote mt-2 text-ink-2">
+        Best value in each row is marked with a check. Success rates show their sample size (n).
+      </p>
+      <div className="mt-2">
+        <div className="compare-scroll overflow-x-auto">
+          <table className="compare-table w-full border-collapse">
+            <caption className="sr-only">Agents compared side by side</caption>
           <thead>
             <tr className="border-b border-line">
               <th scope="col" className="compare-first-col p-3 text-left type-subhead font-medium text-ink-2">
@@ -243,10 +256,11 @@ function CompareTable({ slugs, onAddAnother }: { slugs: string[]; onAddAnother: 
                 {a.length < 3 ? <td /> : null}
               </tr>
             ))}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -294,7 +308,13 @@ function AddAgentSheet({
           );
         })}
       </ul>
-      {agents.isLoading ? <p className="type-subhead mt-4 text-ink-2">Searching…</p> : null}
+      {agents.isLoading ? (
+        <p className="type-subhead mt-4 text-ink-2">Searching…</p>
+      ) : agents.isError ? (
+        <p className="type-subhead mt-4 text-ink-2">Could not search agents. Close this and try again.</p>
+      ) : (agents.data?.items.length ?? 0) === 0 ? (
+        <p className="type-subhead mt-4 text-ink-2">No agents match your search. Try a different name.</p>
+      ) : null}
     </Sheet>
   );
 }

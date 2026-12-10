@@ -424,7 +424,7 @@ export default function WebhooksPage() {
                 <li key={endpoint.id} className="engagement-webhook">
                   <div className="engagement-webhook-main">
                     <p className="engagement-webhook-url">
-                      <code>{endpoint.url ?? "—"}</code>
+                      <code className="ui-truncate" title={endpoint.url ?? undefined}>{endpoint.url ?? "—"}</code>
                     </p>
                     <p className="engagement-review-meta">
                       {typeof endpoint.enabled === "boolean" ? (

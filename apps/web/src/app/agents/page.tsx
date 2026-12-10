@@ -113,51 +113,64 @@ export default function AgentsPage() {
     { title: a("lowestCost"), href: "/agents/collections/cheapest", data: [...list].sort((x, y) => (x.costPerTaskMinor ?? 1e9) - (y.costPerTaskMinor ?? 1e9)).slice(0, 9) },
     { title: a("hiddenGems"), href: "/agents/collections/gems", data: list.filter((x) => x.ratingCount < 200 && x.rating !== null).sort(byRating).slice(0, 9) },
   ];
+  const visibleShelves = agents.isLoading ? shelves : shelves.filter((s) => s.data.length > 0);
 
   return (
     <>
       <PageHeader title={t("agents")} />
 
       {/* Hero carousel */}
-      <Shelf label="Featured agents">
-        {agents.isLoading
-          ? [0, 1, 2].map((i) => (
-              <Skeleton key={i} className="aspect-card-media w-80 shrink-0 rounded-xl md:w-96" />
-            ))
-          : list.slice(0, 5).map((agent) => (
-              <AgentCard key={agent.id} agent={agent} label="Featured" />
-            ))}
-      </Shelf>
+      {agents.isLoading || list.length > 0 ? (
+        <Shelf label="Featured agents">
+          {agents.isLoading
+            ? [0, 1, 2].map((i) => (
+                <Skeleton key={i} className="aspect-card-media w-80 shrink-0 rounded-xl md:w-96" />
+              ))
+            : list.slice(0, 5).map((agent) => (
+                <AgentCard key={agent.id} agent={agent} label="Featured" />
+              ))}
+        </Shelf>
+      ) : (
+        <p className="type-subhead text-ink-2">No agents yet.</p>
+      )}
 
       {/* Browse by use case — two chip rows */}
       <section className="mt-10" aria-label={a("browseUseCase")}>
         <h2 className="type-title-2">{a("browseUseCase")}</h2>
-        <div className="shelf-scroll -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
-          {categories.slice(0, 8).map((c) => (
-            <Link key={c} href={`/agents/categories/${encodeURIComponent(c.toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`} className="shrink-0">
-              <Chip selected={false}>{c}</Chip>
-            </Link>
-          ))}
-        </div>
-        <div className="shelf-scroll -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 pb-1 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
-          {categories.slice(8).map((c) => (
-            <Link key={c} href={`/agents/categories/${encodeURIComponent(c.toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`} className="shrink-0">
-              <Chip selected={false}>{c}</Chip>
-            </Link>
-          ))}
-        </div>
+        {categories.length > 0 ? (
+          <div className="shelf-scroll -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
+            {categories.slice(0, 8).map((c) => (
+              <Link key={c} href={`/agents/categories/${encodeURIComponent(c.toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`} className="shrink-0">
+                <Chip selected={false}>{c}</Chip>
+              </Link>
+            ))}
+          </div>
+        ) : null}
+        {categories.length > 8 ? (
+          <div className="shelf-scroll -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 pb-1 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
+            {categories.slice(8).map((c) => (
+              <Link key={c} href={`/agents/categories/${encodeURIComponent(c.toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`} className="shrink-0">
+                <Chip selected={false}>{c}</Chip>
+              </Link>
+            ))}
+          </div>
+        ) : null}
       </section>
 
       {/* Sticky filter bar */}
-      <div className="filter-sticky sticky z-sticky -mx-4 mt-8 bg-bg/80 px-4 py-3 backdrop-blur-xl md:-mx-6 md:px-6 lg:-mx-10 lg:px-10" style={{ backdropFilter: "blur(20px) saturate(180%)" }}>
-        <div className="shelf-scroll flex gap-2 overflow-x-auto pb-0.5" role="group" aria-label="Agent filters">
-          {visibleFilters.map((f) => (
-            <Chip key={f.key} selected={active.has(f.key)} onSelect={() => toggle(f.key)}>
-              {ta(f.labelKey)}
-            </Chip>
-          ))}
+      {visibleFilters.length > 0 ? (
+        <div className="filter-sticky sticky z-sticky -mx-4 mt-8 bg-bg/80 px-4 py-3 backdrop-blur-xl md:-mx-6 md:px-6 lg:-mx-10 lg:px-10" style={{ backdropFilter: "blur(20px) saturate(180%)" }}>
+          <div className="shelf-scroll flex gap-2 overflow-x-auto pb-0.5" role="group" aria-label="Agent filters">
+            {visibleFilters.map((f) => (
+              <span key={f.key} className="shrink-0">
+                <Chip selected={active.has(f.key)} onSelect={() => toggle(f.key)}>
+                  {ta(f.labelKey)}
+                </Chip>
+              </span>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {agents.isError ? (
         <StateBlock
@@ -168,7 +181,7 @@ export default function AgentsPage() {
         />
       ) : filtering ? (
         <section aria-label="Filtered agents" className="mt-6">
-          <p className="type-subhead text-ink-2">
+          <p className="type-subhead text-ink-2 tabular-nums">
             {ta("agentsCount", { count: filtered.length })}
           </p>
           {filtered.length === 0 ? (
@@ -188,7 +201,7 @@ export default function AgentsPage() {
         </section>
       ) : (
         <>
-          {shelves.map((shelf, i) => (
+          {visibleShelves.map((shelf, i) => (
             <section key={shelf.title} className="mt-10" aria-label={shelf.title}>
               <SectionHeader title={shelf.title} seeAllHref={shelf.href} first={i === 0} />
               {agents.isLoading ? (

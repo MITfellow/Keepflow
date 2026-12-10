@@ -54,6 +54,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             title="Google Tag Manager"
           />
         </noscript>
+        <a className="skip-link" href="#main">
+          Skip to main content
+        </a>
         <header className="site-header">
           <div className="container header-row">
             <a className="brand" href="/" aria-label="AgentStore Docs home">
@@ -71,7 +74,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <aside className="docs-side">
             <DocsNav />
           </aside>
-          <main className="docs-main">{children}</main>
+          <main className="docs-main" id="main" tabIndex={-1}>
+            {children}
+          </main>
         </div>
         <footer className="site-footer">
           <div className="container footer-row">

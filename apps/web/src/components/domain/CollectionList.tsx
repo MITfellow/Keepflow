@@ -91,7 +91,7 @@ export function CollectionList({
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value as SortKey)}
-            className="h-9 appearance-none rounded-pill bg-surface-2 pr-9 pl-4 type-subhead font-medium text-ink focus:outline-none focus:ring-2 focus:ring-accent"
+            className="min-h-11 appearance-none rounded-pill bg-surface-2 pr-9 pl-4 type-subhead font-medium text-ink focus:outline-none focus:ring-2 focus:ring-accent"
           >
             {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
               <option key={k} value={k}>

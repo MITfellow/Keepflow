@@ -57,10 +57,10 @@ export default function AuditPage() {
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content align="end" sideOffset={6} className="z-dropdown w-40 rounded-md bg-surface p-1.5 shadow-e2">
-              <DropdownMenu.Item className="flex h-9 items-center rounded-md px-3 type-subhead outline-none data-[highlighted]:bg-surface-2" onSelect={() => exportAs("csv")}>
+              <DropdownMenu.Item className="flex min-h-11 items-center rounded-md px-3 type-subhead outline-none data-[highlighted]:bg-surface-2" onSelect={() => exportAs("csv")}>
                 CSV
               </DropdownMenu.Item>
-              <DropdownMenu.Item className="flex h-9 items-center rounded-md px-3 type-subhead outline-none data-[highlighted]:bg-surface-2" onSelect={() => exportAs("json")}>
+              <DropdownMenu.Item className="flex min-h-11 items-center rounded-md px-3 type-subhead outline-none data-[highlighted]:bg-surface-2" onSelect={() => exportAs("json")}>
                 JSON
               </DropdownMenu.Item>
             </DropdownMenu.Content>
@@ -109,6 +109,9 @@ export default function AuditPage() {
                     {e.actor} · {e.action}
                   </span>
                   <span className="type-footnote block truncate text-ink-2">{e.detail}</span>
+                  <span className="type-footnote block text-ink-2 tabular-nums md:hidden">
+                    {formatExactDate(e.at)}
+                  </span>
                 </span>
                 <CaretDown
                   size={16}

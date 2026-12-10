@@ -122,7 +122,7 @@ function StepTreeView({ nodes, depth }: { nodes: SuiStepNode[]; depth: number })
       className={
         depth === 0
           ? "flex flex-col gap-3"
-          : "mt-2 flex flex-col gap-2 border-l border-line pl-4"
+          : "mt-2 flex flex-col gap-2 border-l border-line pl-3 sm:pl-4"
       }
     >
       {nodes.map((node) => {
@@ -130,18 +130,18 @@ function StepTreeView({ nodes, depth }: { nodes: SuiStepNode[]; depth: number })
         return (
           <li key={node.id} className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span className="type-headline">{node.title}</span>
+              <span className="type-headline min-w-0 break-words">{node.title}</span>
               <StatusBadge label={meta.label} tone={meta.tone} />
               {node.durationMs !== undefined ? (
-                <span className="type-footnote tabular-nums text-ink-2">
+                <span className="type-footnote shrink-0 tabular-nums text-ink-2">
                   {formatDuration(node.durationMs)}
                 </span>
               ) : null}
               {node.stepPath ? (
-                <span className="type-caption text-ink-2">{node.stepPath}</span>
+                <span className="type-caption break-all text-ink-2">{node.stepPath}</span>
               ) : null}
             </div>
-            {node.detail ? <p className="type-footnote mt-0.5 text-ink-2">{node.detail}</p> : null}
+            {node.detail ? <p className="type-footnote mt-0.5 break-words text-ink-2">{node.detail}</p> : null}
             {node.progress !== undefined ? (
               <div className="mt-1 max-w-sm">
                 <AgentProgressBar value={node.progress} label={`Progress: ${node.title}`} />
@@ -149,7 +149,7 @@ function StepTreeView({ nodes, depth }: { nodes: SuiStepNode[]; depth: number })
             ) : null}
             {node.details && node.details.length > 0 ? (
               <details className="mt-1">
-                <summary className="type-subhead cursor-pointer text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+                <summary className="type-subhead inline-flex min-h-11 cursor-pointer items-center px-1 text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
                   Details
                 </summary>
                 <ul className="mt-1 flex list-disc flex-col gap-1 pl-5">
@@ -206,9 +206,9 @@ function BudgetMeter({
           <h3 className="type-subhead font-medium">Where the cost came from</h3>
           <ul className="mt-1 flex flex-col gap-1">
             {breakdown.map((entry, index) => (
-              <li key={index} className="type-subhead flex flex-wrap gap-x-2 text-ink-2">
-                <span>{entry.label}</span>
-                <span className="tabular-nums">{formatMoney(entry.amountMinor, currency)}</span>
+              <li key={index} className="type-subhead flex max-w-sm items-baseline justify-between gap-3 text-ink-2">
+                <span className="min-w-0 break-words">{entry.label}</span>
+                <span className="shrink-0 tabular-nums">{formatMoney(entry.amountMinor, currency)}</span>
               </li>
             ))}
           </ul>
@@ -527,20 +527,25 @@ export function RunConsoleSui({
             expiresAt={pending.expiresAt}
             onApproval={(approvalId, decision) => handleApproval(approvalId, decision)}
           />
+          <p className="type-footnote mt-2 text-ink-2">
+            Approving lets the run continue with exactly this action. Denying stops here —
+            nothing is sent or spent on this step.
+          </p>
           {Object.keys(pending.details).length > 0 ? (
-            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1">
+            <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
               {Object.entries(pending.details).map(([keyName, value]) => (
                 <div key={keyName} className="flex min-w-0 gap-2">
-                  <dt className="type-footnote text-ink-2">{keyName}</dt>
-                  <dd className="type-footnote min-w-0 truncate font-medium">{value}</dd>
+                  <dt className="type-footnote shrink-0 text-ink-2">{keyName}</dt>
+                  <dd className="type-footnote min-w-0 font-medium break-words sm:truncate" title={value}>{value}</dd>
                 </div>
               ))}
             </dl>
           ) : null}
         </div>
       ) : showApprovalBanner ? (
-        <div role="status" className={bannerClass}>
+        <div role="status" className={`${bannerClass} border-l-4 border-l-warning`}>
           <p className="type-headline">Waiting for your approval</p>
+          <p className="type-body text-ink-2">The run is paused until you decide.</p>
         </div>
       ) : null}
 
@@ -576,7 +581,7 @@ export function RunConsoleSui({
           {effective.output ? (
             <div className="mt-4" aria-label="Live output">
               <h3 className="type-title-3">Live output</h3>
-              <p className="type-body mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap">
+              <p className="type-body mt-2 max-h-80 overflow-y-auto break-words whitespace-pre-wrap">
                 {effective.output}
               </p>
             </div>

@@ -1027,7 +1027,7 @@ export default function EvalsPage() {
 
         {runs.length > 0 ? (
           <div className="eval-table-wrap">
-            <table className="eval-table">
+            <table className="eval-table eval-table--stack">
               <caption>Evaluation runs for {selectedSlug}</caption>
               <thead>
                 <tr>
@@ -1044,20 +1044,20 @@ export default function EvalsPage() {
                   const reproducibility = reproducibilityInfo(run.reproducibility);
                   return (
                     <tr key={run.id}>
-                      <td>
+                      <td data-label="Suite">
                         <code>{run.suiteSlug}</code>
                       </td>
-                      <td>
+                      <td data-label="Score">
                         <span className="eval-score">
                           {formatScore(run.score)}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="Sample">
                         {typeof run.sampleSize === "number"
                           ? run.sampleSize
                           : "—"}
                       </td>
-                      <td>
+                      <td data-label="Reproducibility">
                         <Badge tone={reproducibility.tone}>
                           {reproducibility.label}
                         </Badge>
@@ -1068,10 +1068,10 @@ export default function EvalsPage() {
                           </div>
                         ) : null}
                       </td>
-                      <td>
+                      <td data-label="Version">
                         {run.version ? <code>{run.version}</code> : "—"}
                       </td>
-                      <td>{formatDateTime(run.createdAt)}</td>
+                      <td data-label="Date">{formatDateTime(run.createdAt)}</td>
                     </tr>
                   );
                 })}

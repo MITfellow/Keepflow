@@ -2,9 +2,13 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
+import { Warning, Wrench } from "phosphor-react";
 import { PageHeader } from "@/components/shell/AppShell";
 import { SegmentedControl } from "@/components/ui/Controls";
+import { Button } from "@/components/ui/Button";
+import { Sheet } from "@/components/ui/Sheet";
 import { Skeleton } from "@/components/ui/Progress";
+import { StateBlock, useToast } from "@/components/ui/Feedback";
 import { ToolRow, toolTypeLabel } from "@/components/domain/ToolRow";
 import dynamic from "next/dynamic";
 
@@ -31,23 +35,27 @@ const TYPE_FILTERS: Array<{ value: ToolType | "all"; label: string }> = [
 export default function ToolsPage() {
   const t = useTranslations("nav");
   const tt = useTranslations("toolsPage");
+  const { toast } = useToast();
   const queryClient = useQueryClient();
   const [type, setType] = React.useState<ToolType | "all">("all");
   const [connectTool, setConnectTool] = React.useState<Tool | null>(null);
+  const [disconnectTool, setDisconnectTool] = React.useState<Tool | null>(null);
   const tools = useTools(type === "all" ? undefined : type);
   const items = tools.data?.items ?? [];
 
-  const disconnect = (tool: Tool) => {
-    void api
-      .connectTool(tool.slug)
-      .then(() => queryClient.invalidateQueries({ queryKey: ["tools"] }))
-      .catch(() => undefined);
-    // Mock disconnect: refetch after marking via connect endpoint counterpart.
-    // Real mode goes through the gated client helper (honest errors, no blind invalidation).
-    void api
-      .disconnectConnection(tool.id)
-      .then(() => queryClient.invalidateQueries({ queryKey: ["tools"] }))
-      .catch(() => undefined);
+  // Single disconnect call. (Previously this also fired connectTool in
+  // parallel, racing the disconnect and briefly reconnecting the tool.)
+  const disconnect = async () => {
+    if (!disconnectTool) return;
+    const tool = disconnectTool;
+    try {
+      await api.disconnectConnection(tool.id);
+      void queryClient.invalidateQueries({ queryKey: ["tools"] });
+      setDisconnectTool(null);
+      toast(`${tool.name} disconnected. Agents can no longer use it until you connect it again.`);
+    } catch {
+      toast("Could not disconnect. Please try again.", { kind: "error" });
+    }
   };
 
   return (
@@ -79,6 +87,28 @@ export default function ToolsPage() {
             </div>
           ))}
         </div>
+      ) : tools.isError ? (
+        <StateBlock
+          icon={<Warning size={64} weight="light" aria-hidden />}
+          title="Tools could not load"
+          body="Check your connection and try again."
+          action={<Button variant="tonal" onClick={() => void tools.refetch()}>Retry</Button>}
+        />
+      ) : items.length === 0 ? (
+        <StateBlock
+          icon={<Wrench size={64} weight="light" aria-hidden />}
+          title="No tools here"
+          body={
+            type === "all"
+              ? "No tools are available right now. Check back soon."
+              : "No tools in this category. Try a different category."
+          }
+          action={
+            type !== "all" ? (
+              <Button variant="tonal" onClick={() => setType("all")}>Show all tools</Button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="mt-4 grid gap-x-10 md:grid-cols-2">
           {items.map((tool) => (
@@ -87,7 +117,7 @@ export default function ToolsPage() {
               <ToolRow
                 tool={tool}
                 onConnect={(tl) => setConnectTool(tl)}
-                onDisconnect={disconnect}
+                onDisconnect={(tl) => setDisconnectTool(tl)}
               />
             </div>
           ))}
@@ -100,6 +130,24 @@ export default function ToolsPage() {
         onClose={() => setConnectTool(null)}
         onConnected={() => void queryClient.invalidateQueries({ queryKey: ["tools"] })}
       />
+
+      <Sheet
+        open={Boolean(disconnectTool)}
+        onOpenChange={(o) => !o && setDisconnectTool(null)}
+        title={disconnectTool ? `Disconnect ${disconnectTool.name}?` : "Disconnect"}
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="plain" onClick={() => setDisconnectTool(null)}>Keep connected</Button>
+            <Button variant="destructive-plain" onClick={() => void disconnect()}>Disconnect</Button>
+          </div>
+        }
+      >
+        <p className="type-body text-ink-2">
+          {disconnectTool?.name} will be disconnected from your workspace. Agents will no
+          longer be able to use it until you connect it again. Nothing is deleted — your
+          settings for it stay.
+        </p>
+      </Sheet>
     </>
   );
 }

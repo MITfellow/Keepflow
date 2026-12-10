@@ -3,7 +3,8 @@
 import * as React from "react";
 import { useParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { ShareNetwork, X } from "phosphor-react";
+import Link from "next/link";
+import { ShareNetwork, Warning, X } from "phosphor-react";
 import { useStory, useStories } from "@/lib/api/hooks";
 import { useAgent } from "@/lib/api/hooks";
 import { AgentArt, useStoryTone } from "@/components/domain/AgentArt";
@@ -17,7 +18,7 @@ const StoryCard = dynamic(
 import { SectionHeader } from "@/components/patterns/SectionHeader";
 import { Shelf } from "@/components/patterns/Shelf";
 import { Skeleton } from "@/components/ui/Progress";
-import { useToast } from "@/components/ui/Feedback";
+import { StateBlock, useToast } from "@/components/ui/Feedback";
 import { Button } from "@/components/ui/Button";
 import { formatExactDate } from "@/lib/format";
 
@@ -50,6 +51,26 @@ export default function StoryPage() {
     if (window.history.length > 1) router.back();
     else router.push("/");
   };
+
+  if (story.isError || (!story.isLoading && !story.data)) {
+    return (
+      <StateBlock
+        icon={<Warning size={64} weight="light" aria-hidden />}
+        title="Story could not load"
+        body="It may have been removed, or the link is wrong. Browse the store to find something similar."
+        action={
+          <span className="flex flex-wrap justify-center gap-2">
+            <Button asChild variant="tonal">
+              <Link href="/">Back to Discover</Link>
+            </Button>
+            <Button asChild variant="secondary">
+              <Link href="/agents">Browse agents</Link>
+            </Button>
+          </span>
+        }
+      />
+    );
+  }
 
   if (!story.data) {
     return (
@@ -115,7 +136,7 @@ export default function StoryPage() {
               <p className="type-longform">{para}</p>
               {i === 1 && s.pullQuote ? (
                 <blockquote className="border-t border-line pt-6">
-                  <p className="type-title-1 font-semibold">{s.pullQuote}</p>
+                  <p className="type-title-2 font-semibold">{s.pullQuote}</p>
                 </blockquote>
               ) : null}
               {i === Math.floor(body.length / 2) && (s.agentSlugs?.length ?? 0) > 0 ? (

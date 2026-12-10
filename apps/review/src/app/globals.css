@@ -7,6 +7,9 @@
   --bg-grouped: #f5f5f7;
   --surface: #ffffff;
   --line: #d2d2d7;
+  --line-strong: #86868b;
+  --danger: #b3261e;
+  --danger-hover: #8c1d18;
   --text: #1d1d1f;
   --text-2: #6e6e73;
   --accent: #0066cc;
@@ -186,7 +189,16 @@ a:hover {
 
 .panel p {
   margin: 0 0 var(--space-3);
-  color: var(--text-2);
+  color: var(--text);
+}
+
+/* Live-region lines: no phantom gap while empty, no jump when text lands. */
+.page [role="status"] {
+  margin: 0 0 var(--space-3);
+}
+
+.page [role="status"]:empty {
+  display: none;
 }
 
 .panel p:last-child {
@@ -258,7 +270,7 @@ a:hover {
 .select {
   min-height: 44px;
   width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--control-radius);
   background: var(--surface);
   color: var(--text);
@@ -286,8 +298,36 @@ a:hover {
 }
 
 .btn-danger {
-  background: var(--text);
+  background: var(--danger);
   color: var(--surface);
+  border-color: var(--danger);
+}
+
+.btn-danger:hover {
+  background: var(--danger-hover);
+  border-color: var(--danger-hover);
+}
+
+.btn-danger-outline {
+  background: var(--surface);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn-danger-outline:hover {
+  background: var(--bg-grouped);
+  border-color: var(--danger-hover);
+  color: var(--danger-hover);
+}
+
+/* Destructive decisions grouped apart from the primary approve action. */
+.actions-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-left: auto;
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--line-strong);
 }
 
 .alert {
@@ -316,21 +356,27 @@ a:hover {
 }
 
 .badge-danger {
-  background: var(--text);
+  background: var(--danger);
   color: var(--surface);
-  border-color: var(--text);
+  border-color: var(--danger);
 }
 
 .badge-warn {
-  background: var(--bg-grouped);
+  background: var(--surface);
   color: var(--text);
-  border-color: var(--text-2);
+  border-color: var(--text);
 }
 
 .queue-table {
   width: 100%;
   border-collapse: collapse;
   margin-top: var(--space-4);
+}
+
+.queue-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: var(--space-2);
 }
 
 .queue-table th,
@@ -351,6 +397,45 @@ a:hover {
   margin-top: var(--space-6);
 }
 
+.case-panel h3 {
+  margin: var(--space-6) 0 var(--space-3);
+  font-size: 1.0625rem;
+  letter-spacing: -0.01em;
+}
+
+.case-panel h3:first-of-type {
+  margin-top: var(--space-4);
+}
+
+.case-meta {
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+/* Manifest summary as a labelled grid — at 375px it collapses to one column. */
+.case-panel dl {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.case-panel dt {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.case-panel dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.case-panel dd ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
 .thread-list {
   display: grid;
   gap: var(--space-3);
@@ -361,10 +446,24 @@ a:hover {
 
 .thread-item {
   border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
   border-radius: var(--control-radius);
   background: var(--surface);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-4);
   overflow-wrap: anywhere;
+}
+
+.thread-item p {
+  margin: 0 0 var(--space-2);
+  white-space: pre-wrap;
+}
+
+.thread-item p:last-child {
+  margin-bottom: 0;
+}
+
+.thread-item .hint {
+  font-size: 13px;
 }
 
 .hint {
@@ -372,9 +471,124 @@ a:hover {
   font-size: 14px;
 }
 
-@media (max-width: 640px) {
-  .site-nav {
+/*
+ * Queue tables stack into labelled cards on narrow screens.
+ * Cells carry data-label attributes; action/field cells (cell-action /
+ * cell-field) keep their own controls without a duplicated label column.
+ */
+@media (max-width: 760px) {
+  .queue-table {
+    display: block;
+  }
+
+  .queue-table caption {
+    display: block;
+  }
+
+  .queue-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .queue-table tbody,
+  .queue-table tr,
+  .queue-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .queue-table tr {
+    border: 1px solid var(--line);
+    border-radius: var(--control-radius);
+    background: var(--surface);
+    padding: var(--space-2) var(--space-4);
+    margin-top: var(--space-3);
+  }
+
+  .queue-table td {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--space-3);
+    align-items: start;
+    border-bottom: none;
+    padding: var(--space-2) 0;
+  }
+
+  .queue-table td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+
+  .queue-table td.cell-action,
+  .queue-table td.cell-field {
+    display: block;
+  }
+
+  .queue-table td.cell-field label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: var(--space-2);
+  }
+
+  .queue-table td.cell-action .btn {
+    width: 100%;
+  }
+
+  .case-panel dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .case-panel dd {
+    margin-bottom: var(--space-3);
+  }
+
+  .actions-group {
     margin-left: 0;
+    padding-left: 0;
+    border-left: none;
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .container {
+    padding: 0 var(--space-4);
+  }
+
+  .page {
+    padding: var(--space-6) var(--space-4);
+  }
+
+  .header-row {
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .sign-in-link {
+    margin-left: auto;
+  }
+
+  .site-nav {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: var(--space-2);
+  }
+
+  .site-nav a {
+    flex: none;
+  }
+
+  .panel {
+    padding: var(--space-4);
   }
 }
 
@@ -382,4 +596,59 @@ a:hover {
   html {
     scroll-behavior: auto;
   }
+}
+
+/* Auth coherence: one-account note + hardware-key explainer (token-only) */
+.auth-account-note {
+  color: var(--text-2);
+  max-width: 62ch;
+}
+
+.auth-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-6);
+  margin-top: var(--space-4);
+}
+
+.auth-panel h3 {
+  margin: 0 0 var(--space-3);
+  font-size: 1.125rem;
+}
+
+.auth-steps {
+  margin: 0 0 var(--space-4);
+  padding-left: var(--space-6);
+  display: grid;
+  gap: var(--space-2);
+  color: var(--text);
+}
+
+.auth-alert {
+  margin-top: var(--space-4);
+}
+
+.auth-panel p {
+  max-width: 62ch;
+}
+
+.auth-panel h3:focus-visible {
+  outline-offset: 4px;
+}
+
+.operator-section {
+  margin-top: var(--space-8);
+}
+
+.operator-section h2 {
+  margin: 0 0 var(--space-3);
+  font-size: 1.25rem;
+}
+
+.operator-section ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-6);
 }

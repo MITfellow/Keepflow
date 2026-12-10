@@ -175,10 +175,10 @@ export default function ReportsPage() {
                   const draft = draftStatuses[report.id] ?? current;
                   return (
                     <tr key={report.id}>
-                      <td>{report.agentSlug ?? report.slug ?? "—"}</td>
-                      <td>{report.reason ?? "—"}</td>
-                      <td>{report.details ?? "—"}</td>
-                      <td>
+                      <td data-label="Agent">{report.agentSlug ?? report.slug ?? "—"}</td>
+                      <td data-label="Reason">{report.reason ?? "—"}</td>
+                      <td data-label="Details">{report.details ?? "—"}</td>
+                      <td className="cell-field">
                         <label htmlFor={`report-status-${report.id}`}>
                           Status for report {report.id}
                         </label>{" "}
@@ -200,12 +200,12 @@ export default function ReportsPage() {
                           ))}
                         </select>
                       </td>
-                      <td>
+                      <td data-label="Reported">
                         {report.createdAt
                           ? new Date(report.createdAt).toLocaleString()
                           : "—"}
                       </td>
-                      <td>
+                      <td className="cell-action">
                         <button
                           type="button"
                           className="btn btn-secondary"

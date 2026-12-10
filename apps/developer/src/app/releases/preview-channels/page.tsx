@@ -444,15 +444,20 @@ export default function PreviewChannelsPage() {
       render: (row) => {
         const selected = row.id === selectedChannelId;
         return (
-          <button
-            type="button"
-            className="release-row-button"
-            aria-current={selected ? true : undefined}
-            onClick={() => selectChannel(row)}
-          >
-            {channelLabel(row)}
-            {selected ? <span className="visually-hidden"> (selected)</span> : null}
-          </button>
+          <>
+            <span className="table-cell-label" aria-hidden="true">
+              Name
+            </span>
+            <button
+              type="button"
+              className="release-row-button"
+              aria-current={selected ? true : undefined}
+              onClick={() => selectChannel(row)}
+            >
+              {channelLabel(row)}
+              {selected ? <span className="visually-hidden"> (selected)</span> : null}
+            </button>
+          </>
         );
       },
     },
@@ -460,24 +465,41 @@ export default function PreviewChannelsPage() {
       id: "agentVersion",
       header: "Agent and version",
       render: (row) => (
-        <code>
-          {row.agentSlug}@{row.version}
-        </code>
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Agent and version
+          </span>
+          <code>
+            {row.agentSlug}@{row.version}
+          </code>
+        </>
       ),
     },
     {
       id: "status",
       header: "Status",
       render: (row) => (
-        <Badge tone={toneForChannelStatus(row.status)}>
-          {stateLabel(row.status)}
-        </Badge>
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Status
+          </span>
+          <Badge tone={toneForChannelStatus(row.status)}>
+            {stateLabel(row.status)}
+          </Badge>
+        </>
       ),
     },
     {
       id: "createdAt",
       header: "Created",
-      render: (row) => formatDateTime(row.createdAt),
+      render: (row) => (
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Created
+          </span>
+          <span>{formatDateTime(row.createdAt)}</span>
+        </>
+      ),
     },
   ];
 
@@ -485,28 +507,48 @@ export default function PreviewChannelsPage() {
     {
       id: "email",
       header: "Email",
-      render: (row) => <span className="preview-email">{row.email}</span>,
+      render: (row) => (
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Email
+          </span>
+          <span className="preview-email">{row.email}</span>
+        </>
+      ),
     },
     {
       id: "expiresAt",
       header: "Expires",
-      render: (row) => formatDateTime(row.expiresAt),
+      render: (row) => (
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Expires
+          </span>
+          <span>{formatDateTime(row.expiresAt)}</span>
+        </>
+      ),
     },
     {
       id: "redeemedAt",
       header: "Redeemed",
-      render: (row) =>
-        row.redeemedAt ? (
-          <span title={row.redeemedAt}>
-            <span aria-hidden>✓</span>
-            <span className="visually-hidden">Redeemed</span>
+      render: (row) => (
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Redeemed
           </span>
-        ) : (
-          <span>
-            <span aria-hidden>—</span>
-            <span className="visually-hidden">Not redeemed</span>
-          </span>
-        ),
+          {row.redeemedAt ? (
+            <span title={row.redeemedAt}>
+              <span aria-hidden>✓</span>
+              <span className="visually-hidden">Redeemed</span>
+            </span>
+          ) : (
+            <span>
+              <span aria-hidden>—</span>
+              <span className="visually-hidden">Not redeemed</span>
+            </span>
+          )}
+        </>
+      ),
     },
   ];
 
@@ -817,6 +859,7 @@ export default function PreviewChannelsPage() {
             getRowId={(row) => row.id}
             caption="Preview channels"
             ariaLabel="Preview channels"
+            className="stack-table"
             empty={
               <p>
                 No preview channels yet. Create one above to invite testers
@@ -1046,6 +1089,7 @@ export default function PreviewChannelsPage() {
                 getRowId={(row) => row.id}
                 caption="Preview channel invites"
                 ariaLabel="Preview channel invites"
+                className="stack-table"
                 empty={<p>No invites yet for this channel.</p>}
               />
             ) : null}

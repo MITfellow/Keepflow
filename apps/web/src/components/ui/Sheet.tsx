@@ -175,7 +175,11 @@ export function SheetTrigger({
   children: React.ReactNode;
 }) {
   return (
-    <button type="button" onClick={onOpen}>
+    <button
+      type="button"
+      onClick={onOpen}
+      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-accent"
+    >
       {children}
     </button>
   );

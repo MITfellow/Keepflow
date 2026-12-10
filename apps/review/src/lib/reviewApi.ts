@@ -617,6 +617,31 @@ function hardwareErrorFrom(error: unknown): HardwareKeyError {
   );
 }
 
+export const HARDWARE_KEY_PROMPT_CANCELLED_MESSAGE =
+  "No response — the prompt was cancelled or timed out. You can try again.";
+
+/**
+ * Plain-language mapping for a dismissed browser authenticator prompt
+ * (NotAllowedError from `navigator.credentials.create/get`, surfaced by
+ * `hardwareErrorFrom` as a "cancelled" `hardware_key_unavailable`).
+ * Returns undefined for every other failure — in particular for server
+ * refusals such as `hardware_key_invalid` (a `ReviewApiError`), which
+ * callers must keep showing verbatim and distinct from a prompt cancel.
+ */
+export function hardwareKeyPromptMessage(error: unknown): string | undefined {
+  if (error instanceof DOMException && error.name === "NotAllowedError") {
+    return HARDWARE_KEY_PROMPT_CANCELLED_MESSAGE;
+  }
+  if (
+    error instanceof HardwareKeyError &&
+    error.code === "hardware_key_unavailable" &&
+    /cancelled|timed out/i.test(error.message)
+  ) {
+    return HARDWARE_KEY_PROMPT_CANCELLED_MESSAGE;
+  }
+  return undefined;
+}
+
 /**
  * Step-up assertion for a reviewer mutation: ask the service for a fresh
  * challenge, prompt for a hardware-key signature, and return the

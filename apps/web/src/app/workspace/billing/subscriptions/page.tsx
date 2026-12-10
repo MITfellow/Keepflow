@@ -187,7 +187,7 @@ export default function SubscriptionsPage() {
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="plain" onClick={() => setConfirmCancel(false)}>Keep it</Button>
-            <Button variant="primary" onClick={() => void cancel()}>Cancel subscription</Button>
+            <Button variant="destructive-plain" onClick={() => void cancel()}>Cancel subscription</Button>
           </div>
         }
       >

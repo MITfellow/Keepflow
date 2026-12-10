@@ -82,7 +82,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <span>© 2026 AgentStore. Early preview — new features ship milestone by milestone.</span>
             <nav aria-label="Footer">
               <a href="#product">Product</a>
+              <a href="#how">How it works</a>
+              <a href="#agents">Agents</a>
               <a href="#pricing">Pricing</a>
+              <a href="#faq">Questions</a>
               <a href={DOCS_URL}>Developer docs</a>
               <a href={APP_URL}>Open the store</a>
             </nav>

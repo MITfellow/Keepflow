@@ -295,7 +295,7 @@ export default function PayoutsPage() {
             </p>
           ) : (
             <div className="finance-table-wrap">
-              <table className="finance-table">
+              <table className="finance-table finance-table--stack">
                 <caption>Your payouts</caption>
                 <thead>
                   <tr>
@@ -313,10 +313,10 @@ export default function PayoutsPage() {
                 <tbody>
                   {payouts.map((payout) => (
                     <tr key={payout.id}>
-                      <td className="finance-money">
+                      <td data-label="Amount" className="finance-money">
                         {formatMoneyMinor(payout.amountMinor, payout.currency)}
                       </td>
-                      <td>
+                      <td data-label="Provider">
                         <span className="finance-badge-row">
                           <Badge tone="warning">Test mode</Badge>
                           {payout.providerLabel ?? payout.provider ? (
@@ -324,21 +324,21 @@ export default function PayoutsPage() {
                           ) : null}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="Status">
                         <Badge tone={statusTone(payout.status)}>
                           {stateLabel(payout.status)}
                         </Badge>
                       </td>
-                      <td>
+                      <td data-label="Statement">
                         {payout.statementId ? (
-                          <code>{payout.statementId}</code>
+                          <code className="ui-truncate" title={payout.statementId}>{payout.statementId}</code>
                         ) : (
                           "—"
                         )}
                       </td>
-                      <td>{payout.providerRef ?? "—"}</td>
-                      <td>{formatFinanceDateTime(payout.createdAt)}</td>
-                      <td>{formatFinanceDateTime(payout.paidAt)}</td>
+                      <td data-label="Provider reference">{payout.providerRef ?? "—"}</td>
+                      <td data-label="Created">{formatFinanceDateTime(payout.createdAt)}</td>
+                      <td data-label="Paid">{formatFinanceDateTime(payout.paidAt)}</td>
                     </tr>
                   ))}
                 </tbody>

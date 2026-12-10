@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/shell/AppShell";
 import { SegmentedControl } from "@/components/ui/Controls";
 import { Skeleton } from "@/components/ui/Progress";
 import { StateBlock } from "@/components/ui/Feedback";
+import { Button } from "@/components/ui/Button";
 import { AgentRow } from "@/components/domain/AgentRow";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { useCharts, useTeams, useTools } from "@/lib/api/hooks";
@@ -78,27 +79,31 @@ export default function ChartsPage() {
   return (
     <>
       <PageHeader title={tc("topCharts")} />
-      <div className="flex flex-wrap items-center gap-3">
-        <SegmentedControl
-          label="Chart"
-          options={KINDS}
-          value={kind}
-          onChange={(v) => setKind(v as ChartKind)}
-        />
-        <SegmentedControl
-          label="Kind"
-          options={[
-            { value: "agents", label: "Agents" },
-            { value: "teams", label: "Teams" },
-            { value: "tools", label: "Tools" },
-          ]}
-          value={entity}
-          onChange={(v) => setEntity(v as Entity)}
-        />
+      <div className="shelf-scroll -mx-4 flex items-center gap-3 overflow-x-auto px-4 pb-1 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
+        <div className="shrink-0">
+          <SegmentedControl
+            label="Chart"
+            options={KINDS}
+            value={kind}
+            onChange={(v) => setKind(v as ChartKind)}
+          />
+        </div>
+        <div className="shrink-0">
+          <SegmentedControl
+            label="Kind"
+            options={[
+              { value: "agents", label: "Agents" },
+              { value: "teams", label: "Teams" },
+              { value: "tools", label: "Tools" },
+            ]}
+            value={entity}
+            onChange={(v) => setEntity(v as Entity)}
+          />
+        </div>
       </div>
-      <p className="type-footnote mt-3 text-ink-2">
+      <p className="type-footnote mt-3 text-ink-2 tabular-nums">
         {entity === "agents"
-          ? `${formatNumber(agentItems.length)} agents · updated today`
+          ? `${formatNumber(agentItems.length)} agents · ${KINDS.find((k) => k.value === kind)?.label ?? kind} · updated today`
           : entity === "teams"
             ? `${formatNumber(teamItems.length)} teams · by rating`
             : `${formatNumber(toolItems.length)} tools · by agents using them`}
@@ -123,10 +128,17 @@ export default function ChartsPage() {
           title="Chart could not load"
           body="Check your connection and try again."
           action={
-            <button type="button" onClick={() => void (entity === "agents" ? charts.refetch() : entity === "teams" ? teams.refetch() : tools.refetch())} className="type-subhead font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+            <Button variant="tonal" size="small" onClick={() => void (entity === "agents" ? charts.refetch() : entity === "teams" ? teams.refetch() : tools.refetch())}>
               Retry
-            </button>
+            </Button>
           }
+        />
+      ) : (entity === "agents" ? agentItems : entity === "teams" ? teamItems : toolItems).length === 0 ? (
+        <StateBlock
+          icon={<Warning size={64} weight="light" aria-hidden />}
+          title="Nothing to chart yet"
+          body="No published entries match this chart right now."
+          action={<Button asChild variant="tonal"><Link href="/agents">Browse agents</Link></Button>}
         />
       ) : entity === "agents" ? (
         <ol className="mt-4 flex flex-col">
@@ -136,7 +148,7 @@ export default function ChartsPage() {
               <div className="min-w-0 flex-1">
                 <AgentRow agent={agent} showHairline={false} />
               </div>
-              <RankDelta delta={agent.rankDelta} />
+              <span className="shrink-0"><RankDelta delta={agent.rankDelta} /></span>
             </li>
           ))}
         </ol>
@@ -154,7 +166,7 @@ export default function ChartsPage() {
                 <span className="type-headline block truncate">{team.name}</span>
                 <span className="type-footnote block truncate text-ink-2">{team.summary}</span>
               </Link>
-              <RankDelta delta={team.rankDelta} />
+              <span className="shrink-0"><RankDelta delta={team.rankDelta} /></span>
             </li>
           ))}
         </ol>
@@ -170,11 +182,18 @@ export default function ChartsPage() {
                 <span className="type-headline block truncate">{tool.name}</span>
                 <span className="type-footnote block truncate text-ink-2">{tool.tagline}</span>
               </Link>
-              <RankDelta delta={tool.rankDelta} />
+              <span className="shrink-0"><RankDelta delta={tool.rankDelta} /></span>
             </li>
           ))}
         </ol>
       )}
+      {!loading && !error && (entity === "agents" ? agentItems : entity === "teams" ? teamItems : toolItems).length > 0 ? (
+        <p className="type-footnote mt-4 text-ink-2 tabular-nums">
+          Showing{" "}
+          {Math.min(visible, (entity === "agents" ? agentItems : entity === "teams" ? teamItems : toolItems).length)}{" "}
+          of {(entity === "agents" ? agentItems : entity === "teams" ? teamItems : toolItems).length}
+        </p>
+      ) : null}
       <div ref={sentinelRef} aria-hidden className="h-px" />
       <span className="sr-only">{t("agents")}</span>
     </>

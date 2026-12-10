@@ -502,7 +502,10 @@ export function AgentEditor({ slug }: { slug: string }) {
       ) : detail ? (
         <p>No editable draft was returned for this agent.</p>
       ) : null}
-      <p className="save-status" role="status">
+      <p
+        className={`save-status editor-save-status editor-save-status--${saveStatus}`}
+        role="status"
+      >
         {saveStatusText}
       </p>
 
@@ -624,7 +627,10 @@ export function AgentEditor({ slug }: { slug: string }) {
 
       {detail ? (
         <div className="editor-layout">
-          <section className="panel" aria-labelledby="editor-form-title">
+          <section
+            className="panel editor-form-panel"
+            aria-labelledby="editor-form-title"
+          >
             <h2 id="editor-form-title">Listing draft</h2>
             <form
               className="form-stack editor-form"
@@ -788,7 +794,7 @@ export function AgentEditor({ slug }: { slug: string }) {
 
             <h2>Versions</h2>
             {detail.versions.length > 0 ? (
-              <ul>
+              <ul className="editor-version-list">
                 {detail.versions.map((entry) => (
                   <li key={entry.version}>
                     <code>{entry.version}</code> — {stateLabel(entry.state)} ·
@@ -801,8 +807,11 @@ export function AgentEditor({ slug }: { slug: string }) {
             )}
           </section>
 
-          <div>
-            <section className="panel" aria-labelledby="editor-json-title">
+          <div className="editor-side">
+            <section
+              className="panel editor-json-panel"
+              aria-labelledby="editor-json-title"
+            >
               <h2 id="editor-json-title">Raw JSON</h2>
               <p className="field-note">
                 The whole manifest. Edits here are parsed when you leave the
@@ -822,7 +831,10 @@ export function AgentEditor({ slug }: { slug: string }) {
               />
             </section>
 
-            <section className="panel" aria-labelledby="preview-panel-title">
+            <section
+              className="panel editor-preview-panel"
+              aria-labelledby="preview-panel-title"
+            >
               <h2 id="preview-panel-title">Preview link</h2>
               <p className="field-note">
                 Creates a short-lived link (up to 15 minutes) showing this
@@ -843,7 +855,8 @@ export function AgentEditor({ slug }: { slug: string }) {
               {tokenInfo && previewPath ? (
                 <>
                   <p>
-                    Preview link (expires {tokenInfo.expiresAt}):
+                    Preview link (expires{" "}
+                    {formatUpdated(tokenInfo.expiresAt)}):
                   </p>
                   <p className="record-block">
                     <a className="preview-link" href={previewPath}>
@@ -888,7 +901,10 @@ export function AgentEditor({ slug }: { slug: string }) {
               )}
             </section>
 
-            <section className="panel" aria-labelledby="editor-state-title">
+            <section
+              className="panel editor-current-panel"
+              aria-labelledby="editor-state-title"
+            >
               <h2 id="editor-state-title">Current manifest</h2>
               <span className="visually-hidden">
                 Manifest values are shown in the form and JSON panels above.

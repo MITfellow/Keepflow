@@ -11,7 +11,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { Badge, type StatusTone } from "@agentstore/ui";
+import { Badge, Button, type StatusTone } from "@agentstore/ui";
 import type { OpenApiOperation } from "@/lib/openapi";
 
 export interface ApiExplorerProps {
@@ -91,6 +91,18 @@ export function ApiExplorer({
           Showing {visibleCount} of {operations.length} operations across{" "}
           {pathCount} paths in the Developer Portal API.
         </p>
+        {query.length > 0 ? (
+          <div className="release-actions-row">
+            <Button
+              type="button"
+              variant="secondary"
+              size="large"
+              onClick={() => setSearch("")}
+            >
+              Clear search
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       {visibleCount === 0 ? (

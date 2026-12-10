@@ -48,7 +48,9 @@ export default async function RootLayout({
               <TooltipProvider>
                 <ToastProvider>
                   <AppShell>
-                    <main id="main">{children}</main>
+                    <main id="main" tabIndex={-1} className="outline-none">
+                      {children}
+                    </main>
                   </AppShell>
                 </ToastProvider>
               </TooltipProvider>

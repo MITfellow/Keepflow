@@ -32,16 +32,17 @@ const variants: Record<ButtonVariant, string> = {
   icon: "bg-surface-2 text-ink hover:bg-surface-3 rounded-full p-0",
 };
 
+// All sizes keep a 44px minimum touch target; small/medium differ by padding only.
 const sizes: Record<ButtonSize, string> = {
-  small: "h-7 px-3 type-subhead",
-  medium: "h-9 px-4 type-subhead",
-  large: "h-12 px-6 type-headline",
+  small: "min-h-11 px-3 type-subhead",
+  medium: "min-h-11 px-4 type-subhead",
+  large: "min-h-12 px-6 type-headline",
 };
 
 const iconSizes: Record<ButtonSize, string> = {
-  small: "h-9 w-9",
-  medium: "h-9 w-9",
-  large: "h-11 w-11",
+  small: "h-11 w-11 min-h-11 min-w-11",
+  medium: "h-11 w-11 min-h-11 min-w-11",
+  large: "h-11 w-11 min-h-11 min-w-11",
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -67,6 +68,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           base,
           variants[variant],
           variant === "icon" ? iconSizes[size] : sizes[size],
+          // Slot (link) children get no native disabled attr, so block taps here.
+          isDisabled && "pointer-events-none",
           className,
         )}
         disabled={asChild ? undefined : isDisabled}
@@ -86,7 +89,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
               aria-hidden
               className="absolute inset-0 flex items-center justify-center"
             >
-              <span className="block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              <span className="block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
             </span>
           </>
         ) : (

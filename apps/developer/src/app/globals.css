@@ -1945,3 +1945,683 @@ a:hover {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* ---- UI polish: developer owned areas (append-only, token colours) ---- */
+
+/* Panel/banner rhythm: the last child should not add a trailing margin. */
+.panel > :last-child,
+.empty-state > :last-child,
+.banner > :last-child,
+.notice > :last-child {
+  margin-bottom: 0;
+}
+
+.panel li {
+  overflow-wrap: anywhere;
+}
+
+/* Sidebar active states (SidebarNav sets aria-current on the exact page). */
+.nav-group-label.is-active,
+.nav-link.is-active {
+  background: var(--accent-tint);
+  color: var(--text);
+  font-weight: 700;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.nav-group-label.is-section-active,
+.nav-link.is-section-active {
+  color: var(--accent-text);
+}
+
+/* Overview: first checklist step is the obvious next action. */
+.checklist li.is-next {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding-inline: var(--space-3);
+}
+
+.checklist li > span {
+  min-width: 0;
+}
+
+.next-step-tag {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Editor autosave status: bordered bar, colour reinforces the words. */
+.editor-save-status {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--text-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+  padding: var(--space-3) var(--space-4);
+}
+
+.editor-save-status--saved {
+  border-left-color: var(--success);
+}
+
+.editor-save-status--saving {
+  border-left-color: var(--accent);
+}
+
+.editor-save-status--unsaved {
+  border-left-color: var(--warning);
+}
+
+.editor-save-status--conflict {
+  border-left-color: var(--danger);
+}
+
+.editor-side {
+  min-width: 0;
+}
+
+.editor-version-list {
+  margin: 0 0 var(--space-4);
+  padding-left: var(--space-6);
+}
+
+.editor-version-list li {
+  margin-bottom: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.json-textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+
+/* Issue lists inside banners: tighter, wrapped, readable code paths. */
+.banner .field-issues {
+  margin: var(--space-3) 0 0;
+}
+
+.field-issues li {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.field-issues code {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  padding: 0 var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+/* Join step indicator: current / done / upcoming must read at a glance. */
+.step-progress-item {
+  min-height: var(--row-height);
+}
+
+.step-progress-item.is-current {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.step-progress-item.is-done {
+  background: var(--surface);
+  border-color: var(--success);
+  color: var(--text);
+}
+
+.step-progress-item.is-upcoming {
+  border-style: dashed;
+}
+
+/* TOTP QR card: centred scan target, calm on narrow screens. */
+.totp-qr-card {
+  display: flex;
+  justify-content: center;
+}
+
+.totp-qr {
+  margin: 0 auto;
+}
+
+/* Settings subnav current page + member rows that can wrap/revoke inline. */
+.settings-subnav a[aria-current="page"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+.members-list li {
+  flex-wrap: wrap;
+}
+
+.members-list li > span:first-child {
+  min-width: 0;
+}
+
+.members-revoke-confirm {
+  flex: 1 1 100%;
+  margin-top: var(--space-3);
+}
+
+/* Releases: visible upload percentage above the bar. */
+.release-progress-note {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Stacked data tables on small screens (page.tsx cells carry labels). */
+.table-cell-label {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  /* Editor single column: form, then preview, then raw JSON, then summary. */
+  .editor-layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .editor-side {
+    display: contents;
+  }
+
+  .editor-form-panel {
+    order: 1;
+  }
+
+  .editor-preview-panel {
+    order: 2;
+  }
+
+  .editor-json-panel {
+    order: 3;
+  }
+
+  .editor-current-panel {
+    order: 4;
+  }
+
+  .editor-layout .panel {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #manifest-json {
+    height: 52vh;
+    min-height: 280px;
+  }
+}
+
+@media (max-width: 767px) {
+  .ui-table-wrap.stack-table {
+    overflow-x: visible;
+  }
+
+  .stack-table .ui-table,
+  .stack-table .ui-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .stack-table .ui-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .stack-table .ui-table tbody tr {
+    display: block;
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stack-table .ui-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .stack-table .ui-table td {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    border-bottom: 0;
+    padding: var(--space-2) 0;
+    min-width: 0;
+  }
+
+  .stack-table .ui-table td > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .table-cell-label {
+    display: block;
+    flex: 0 0 32%;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  .stack-table .release-row-button {
+    padding-left: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  /* Topbar wraps cleanly at 375px: actions take their own row. */
+  .topbar {
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .breadcrumbs {
+    min-width: 0;
+  }
+
+  .breadcrumbs a {
+    white-space: nowrap;
+  }
+
+  .topbar-actions {
+    gap: var(--space-2);
+    margin-left: 0;
+  }
+
+  .topbar-button {
+    padding: 0 var(--space-3);
+    white-space: nowrap;
+  }
+
+  .chip {
+    padding: 0 var(--space-2);
+  }
+
+  /* Action rows: buttons grow to a comfortable tap width, reasons wrap. */
+  .join-actions .button,
+  .join-actions .ui-btn,
+  .release-actions-row .ui-btn {
+    flex: 1 1 150px;
+  }
+
+  .join-actions .action-reason,
+  .release-actions-row .field-note {
+    flex: 1 1 100%;
+    margin-top: 0;
+  }
+
+  .members-list li > span:first-child {
+    flex: 1 1 200px;
+    overflow-wrap: anywhere;
+  }
+
+  .members-list .step-text {
+    overflow-wrap: anywhere;
+  }
+
+  .settings-subnav a,
+  .settings-subnav span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+
+  .totp-qr-card {
+    padding: var(--space-4);
+  }
+
+  .agents-header .button {
+    flex: 1 1 auto;
+  }
+}
+
+/* ---- UI polish pass: hub cards, catalogue lists, stacked tables,
+   code wrapping, thread readability (token-only; appended at EOF) ---- */
+.build-grid {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: var(--space-4);
+  margin: 0 0 var(--space-6);
+  padding: 0;
+}
+
+.build-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+  min-width: 0;
+}
+
+.build-card h2,
+.build-card h3 {
+  font-size: 20px;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.build-card h2 a,
+.build-card h3 a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--row-height);
+  color: var(--text);
+}
+
+.build-card p {
+  color: var(--text-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.build-card .field-note {
+  margin: auto 0 0;
+  padding-top: var(--space-3);
+}
+
+.catalog-list {
+  list-style: none;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.catalog-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  min-height: var(--row-height);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+.catalog-row:first-child {
+  border-top: 0;
+}
+
+.catalog-main {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.catalog-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.catalog-title a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--row-height);
+  color: var(--text);
+}
+
+.catalog-meta {
+  color: var(--text-2);
+  font-size: 14px;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.catalog-badges {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ui-truncate {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.token-scope-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 62ch;
+}
+
+.token-scope-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-height: var(--row-height);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.token-scope-option:first-child {
+  border-top: 0;
+}
+
+.token-scope-option input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: var(--space-1) 0 0;
+  flex: none;
+}
+
+.token-scope-option .token-scope-code {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.token-scope-option .token-scope-help {
+  display: block;
+  color: var(--text-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* Own support messages read as a thread from the organisation side. */
+.engagement-message--own {
+  border-left: 3px solid var(--success);
+  padding-left: var(--space-4);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+.engagement-review h3 {
+  font-size: var(--density-body-size);
+  line-height: var(--density-body-leading);
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+/* Code examples wrap instead of forcing page-level horizontal scroll. */
+.sdk-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.studio-detail-pre,
+.studio-event-payload-pre {
+  max-width: 100%;
+}
+
+/* API Explorer: method badge keeps one aligned column; summary wraps
+   onto its own line on narrow screens instead of squeezing the path. */
+.sdk-api-row {
+  align-items: center;
+}
+
+.sdk-method {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--row-height);
+}
+
+.sdk-method .ui-badge {
+  min-width: 64px;
+  justify-content: center;
+  text-align: center;
+}
+
+.sdk-path {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+@media (max-width: 640px) {
+  .sdk-summary {
+    flex-basis: 100%;
+  }
+
+  .sdk-search input[type="search"] {
+    width: 100%;
+  }
+
+  /* Compact tables before the stacked-card switch below. */
+  .finance-table th,
+  .finance-table td,
+  .engagement-table th,
+  .engagement-table td,
+  .eval-table th,
+  .eval-table td {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .finance-table thead th,
+  .engagement-table thead th,
+  .eval-table thead th {
+    white-space: normal;
+  }
+
+  /* Stacked tables: each row becomes a card, cells become
+     label/value lines. Labels come from data-label on each <td>;
+     the <thead> stays available to assistive technology. */
+  .finance-table-wrap:has(.finance-table--stack),
+  .engagement-table-wrap:has(.engagement-table--stack),
+  .eval-table-wrap:has(.eval-table--stack) {
+    border: 0;
+    overflow-x: visible;
+  }
+
+  .finance-table--stack,
+  .engagement-table--stack,
+  .eval-table--stack,
+  .finance-table--stack tbody,
+  .engagement-table--stack tbody,
+  .eval-table--stack tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .finance-table--stack thead,
+  .engagement-table--stack thead,
+  .eval-table--stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .finance-table--stack caption,
+  .engagement-table--stack caption,
+  .eval-table--stack caption {
+    display: block;
+    padding: var(--space-3) 0;
+  }
+
+  .finance-table--stack tr,
+  .engagement-table--stack tr,
+  .eval-table--stack tr {
+    display: block;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    margin: 0 0 var(--space-3);
+    padding: var(--space-2) 0;
+    background: var(--surface);
+  }
+
+  .finance-table--stack td,
+  .engagement-table--stack td,
+  .eval-table--stack td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+    border-top: 1px solid var(--line);
+    min-width: 0;
+  }
+
+  .finance-table--stack td:first-child,
+  .engagement-table--stack td:first-child,
+  .eval-table--stack td:first-child {
+    border-top: 0;
+    font-weight: 600;
+  }
+
+  .finance-table--stack td::before,
+  .engagement-table--stack td::before,
+  .eval-table--stack td::before {
+    content: attr(data-label);
+    flex: none;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+
+  .finance-table--stack td:first-child::before,
+  .engagement-table--stack td:first-child::before,
+  .eval-table--stack td:first-child::before {
+    content: none;
+  }
+
+  .finance-table--stack .finance-money {
+    justify-content: flex-end;
+    text-align: right;
+  }
+
+  .finance-table--stack td[data-label="Actions"],
+  .finance-table--stack td[data-label="Action"],
+  .engagement-table--stack td[data-label="Conversation"] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .finance-table--stack td[data-label="Actions"] .ui-btn,
+  .finance-table--stack td[data-label="Action"] .ui-btn,
+  .engagement-table--stack td[data-label="Conversation"] .ui-btn {
+    width: 100%;
+  }
+}

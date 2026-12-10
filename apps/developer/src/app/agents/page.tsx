@@ -62,40 +62,71 @@ const COLUMNS: DataTableColumn<OrgAgentSummary>[] = [
     id: "name",
     header: "Name",
     render: (row) => (
-      <span>
-        <a
-          className="agent-list-link"
-          href={`/agents/${encodeURIComponent(row.slug)}`}
-        >
-          {row.name}
-        </a>
-        {row.tagline ? (
-          <span className="agent-tagline"> — {row.tagline}</span>
-        ) : null}
-      </span>
+      <>
+        <span className="table-cell-label" aria-hidden="true">
+          Name
+        </span>
+        <span>
+          <a
+            className="agent-list-link"
+            href={`/agents/${encodeURIComponent(row.slug)}`}
+          >
+            {row.name}
+          </a>
+          {row.tagline ? (
+            <span className="agent-tagline"> — {row.tagline}</span>
+          ) : null}
+        </span>
+      </>
     ),
   },
   {
     id: "slug",
     header: "Slug",
-    render: (row) => <code>{row.slug}</code>,
+    render: (row) => (
+      <>
+        <span className="table-cell-label" aria-hidden="true">
+          Slug
+        </span>
+        <code>{row.slug}</code>
+      </>
+    ),
   },
   {
     id: "state",
     header: "State",
     render: (row) => (
-      <Badge tone={toneForState(row.state)}>{stateLabel(row.state)}</Badge>
+      <>
+        <span className="table-cell-label" aria-hidden="true">
+          State
+        </span>
+        <Badge tone={toneForState(row.state)}>{stateLabel(row.state)}</Badge>
+      </>
     ),
   },
   {
     id: "version",
     header: "Version",
-    render: (row) => row.version || "—",
+    render: (row) => (
+      <>
+        <span className="table-cell-label" aria-hidden="true">
+          Version
+        </span>
+        <span>{row.version || "—"}</span>
+      </>
+    ),
   },
   {
     id: "updatedAt",
     header: "Updated",
-    render: (row) => formatUpdated(row.updatedAt),
+    render: (row) => (
+      <>
+        <span className="table-cell-label" aria-hidden="true">
+          Updated
+        </span>
+        <span>{formatUpdated(row.updatedAt)}</span>
+      </>
+    ),
   },
 ];
 
@@ -230,6 +261,7 @@ export default function AgentsPage() {
             getRowId={(row) => row.slug}
             caption="Organization agents"
             ariaLabel="Organization agents"
+            className="stack-table"
           />
           {hasMore ? (
             <p className="field-note">

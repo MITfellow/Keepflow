@@ -131,11 +131,15 @@ export default function AppealsPage() {
             <tbody>
               {items.map((item) => (
                 <tr key={item.id}>
-                  <td>{item.agentSlug ?? "—"}</td>
-                  <td>{item.orgId ?? "—"}</td>
-                  <td>{item.body ?? item.reason ?? "—"}</td>
-                  <td>{item.status ?? item.outcome ?? "open"}</td>
-                  <td>
+                  <td data-label="Agent">{item.agentSlug ?? "—"}</td>
+                  <td data-label="Organization">{item.orgId ?? "—"}</td>
+                  <td data-label="Appeal">{item.body ?? item.reason ?? "—"}</td>
+                  <td data-label="Status">
+                    <span className="badge">
+                      {item.status ?? item.outcome ?? "open"}
+                    </span>
+                  </td>
+                  <td className="cell-action">
                     <button
                       type="button"
                       className="btn btn-secondary"

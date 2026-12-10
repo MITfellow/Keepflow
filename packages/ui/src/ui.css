@@ -900,6 +900,16 @@
   outline-offset: 2px;
 }
 
+/* ---------- QrCode (auth setup; white rect in SVG keeps it scannable) ---------- */
+
+.ui-qrcode {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 220px;
+  height: auto;
+}
+
 /* ---------- Reduced motion (interaction and UI §1.3) ---------- */
 
 @media (prefers-reduced-motion: reduce) {

@@ -691,43 +691,72 @@ export default function ReleasesPage() {
       render: (row) => {
         const selected = row.id === selectedReleaseId;
         return (
-          <button
-            type="button"
-            className="release-row-button"
-            aria-current={selected ? true : undefined}
-            onClick={() => setSelectedReleaseId(row.id)}
-          >
-            {row.slug}
-            {selected ? <span className="visually-hidden"> (selected)</span> : null}
-          </button>
+          <>
+            <span className="table-cell-label" aria-hidden="true">
+              Slug
+            </span>
+            <button
+              type="button"
+              className="release-row-button"
+              aria-current={selected ? true : undefined}
+              onClick={() => setSelectedReleaseId(row.id)}
+            >
+              {row.slug}
+              {selected ? <span className="visually-hidden"> (selected)</span> : null}
+            </button>
+          </>
         );
       },
     },
     {
       id: "version",
       header: "Version",
-      render: (row) => row.version || "—",
+      render: (row) => (
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Version
+          </span>
+          <span>{row.version || "—"}</span>
+        </>
+      ),
     },
     {
       id: "state",
       header: "State",
       render: (row) => (
-        <Badge tone={toneForState(row.state)}>{stateLabel(row.state)}</Badge>
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            State
+          </span>
+          <Badge tone={toneForState(row.state)}>{stateLabel(row.state)}</Badge>
+        </>
       ),
     },
     {
       id: "contentHash",
       header: "Content hash",
       render: (row) => (
-        <code className="release-hash" title={row.contentHash || undefined}>
-          {shortHash(row.contentHash)}
-        </code>
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Content hash
+          </span>
+          <code className="release-hash" title={row.contentHash || undefined}>
+            {shortHash(row.contentHash)}
+          </code>
+        </>
       ),
     },
     {
       id: "updatedAt",
       header: "Updated",
-      render: (row) => formatDateTime(row.updatedAt ?? row.createdAt),
+      render: (row) => (
+        <>
+          <span className="table-cell-label" aria-hidden="true">
+            Updated
+          </span>
+          <span>{formatDateTime(row.updatedAt ?? row.createdAt)}</span>
+        </>
+      ),
     },
   ];
 
@@ -955,15 +984,23 @@ export default function ReleasesPage() {
           ) : null}
 
           {partCount > 0 ? (
-            <ProgressBar
-              value={uploadPercent}
-              label={`Upload progress, ${uploadedParts.length} of ${partCount} parts`}
-            />
+            <>
+              <p className="field-note release-progress-note">
+                Uploaded {uploadedParts.length} of {partCount} parts (
+                {uploadPercent}%)
+              </p>
+              <ProgressBar
+                value={uploadPercent}
+                label={`Upload progress, ${uploadedParts.length} of ${partCount} parts`}
+              />
+            </>
           ) : null}
 
-          <p role="status" aria-live="polite" className="save-status">
-            {uploadStatusText}
-          </p>
+          {uploadStatusText ? (
+            <p role="status" aria-live="polite" className="save-status">
+              {uploadStatusText}
+            </p>
+          ) : null}
 
           {uploadSession?.id ? (
             <p className="field-note">
@@ -1155,6 +1192,7 @@ export default function ReleasesPage() {
             getRowId={(row) => row.id}
             caption="Organization releases"
             ariaLabel="Organization releases"
+            className="stack-table"
             empty={
               <p>No releases yet. Submit a signed release above to see it here.</p>
             }

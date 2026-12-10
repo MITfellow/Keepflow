@@ -55,6 +55,7 @@ function isPending(invite: InvitationItem): boolean {
 
 export function MembersClient() {
   const [orgId, setOrgId] = useState<string | null>(null);
+  const [orgChecked, setOrgChecked] = useState(false);
   const [members, setMembers] = useState<MemberItem[] | null>(null);
   const [invitations, setInvitations] = useState<InvitationItem[] | null>(
     null,
@@ -71,6 +72,7 @@ export function MembersClient() {
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteNotice, setInviteNotice] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokeConfirmId, setRevokeConfirmId] = useState<string | null>(null);
 
   const load = useCallback(async (id: string) => {
     setLoading(true);
@@ -107,6 +109,7 @@ export function MembersClient() {
   useEffect(() => {
     const stored = readStoredOrgId();
     setOrgId(stored);
+    setOrgChecked(true);
     if (stored) {
       void load(stored);
     }
@@ -194,6 +197,7 @@ export function MembersClient() {
       setInvitations((prev) =>
         (prev ?? []).filter((entry) => entry.id !== invite.id),
       );
+      setRevokeConfirmId(null);
       setInviteNotice("Invitation revoked.");
     } catch (error) {
       if (isUnavailableError(error)) {
@@ -206,6 +210,15 @@ export function MembersClient() {
     } finally {
       setRevokingId(null);
     }
+  }
+
+  if (!orgChecked) {
+    return (
+      <>
+        <h1>Members</h1>
+        <p role="status">Loading members…</p>
+      </>
+    );
   }
 
   if (!orgId) {
@@ -230,6 +243,19 @@ export function MembersClient() {
   return (
     <>
       <h1>Members</h1>
+
+      <nav aria-label="Organization settings">
+        <ul className="settings-subnav">
+          <li>
+            <a href="/settings">General</a>
+          </li>
+          <li>
+            <a href="/settings/members" aria-current="page">
+              Members
+            </a>
+          </li>
+        </ul>
+      </nav>
 
       {unavailable ? (
         <div className="banner banner-danger" role="alert">
@@ -333,27 +359,64 @@ export function MembersClient() {
           <p>No pending invitations.</p>
         ) : (
           <ul className="members-list">
-            {pending.map((invite) => (
-              <li key={invite.id}>
-                <span>
-                  <strong>{invite.email ?? invite.id}</strong>
-                  <span className="step-text">
-                    Role: {invite.role ?? "not listed"}
-                    {invite.expiresAt ? ` · Expires ${invite.expiresAt}` : ""}
+            {pending.map((invite) => {
+              const confirming = revokeConfirmId === invite.id;
+              return (
+                <li key={invite.id}>
+                  <span className="members-list-main">
+                    <strong>{invite.email ?? invite.id}</strong>
+                    <span className="step-text">
+                      Role: {invite.role ?? "not listed"}
+                      {invite.expiresAt ? ` · Expires ${invite.expiresAt}` : ""}
+                    </span>
                   </span>
-                </span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="large"
-                  loading={revokingId === invite.id}
-                  aria-label={`Revoke invitation for ${invite.email ?? invite.id}`}
-                  onClick={() => void revokeInvitation(invite)}
-                >
-                  Revoke
-                </Button>
-              </li>
-            ))}
+                  {confirming ? (
+                    <div
+                      className="release-inline-confirm members-revoke-confirm"
+                      role="alert"
+                    >
+                      <p>
+                        Revoke the invitation for{" "}
+                        {invite.email ?? invite.id}? They will no longer be
+                        able to join with this invitation. This cannot be
+                        undone.
+                      </p>
+                      <div className="release-actions-row">
+                        <Button
+                          type="button"
+                          variant="danger"
+                          size="large"
+                          loading={revokingId === invite.id}
+                          onClick={() => void revokeInvitation(invite)}
+                        >
+                          Confirm revoke
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="large"
+                          disabled={revokingId === invite.id}
+                          onClick={() => setRevokeConfirmId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="large"
+                      loading={revokingId === invite.id}
+                      aria-label={`Revoke invitation for ${invite.email ?? invite.id}`}
+                      onClick={() => setRevokeConfirmId(invite.id)}
+                    >
+                      Revoke
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

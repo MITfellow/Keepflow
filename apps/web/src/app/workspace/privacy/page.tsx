@@ -64,7 +64,7 @@ export default function PrivacyPage() {
       </p>
 
       <div className="mt-8 flex max-w-xl flex-col divide-y divide-line rounded-xl border border-line">
-        <div className="flex items-center gap-3 px-4 py-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-4">
           <span className="min-w-0 flex-1">
             <span className="type-headline block">Export my data</span>
             <span className="type-footnote block text-ink-2">
@@ -75,7 +75,7 @@ export default function PrivacyPage() {
             <DownloadSimple size={15} aria-hidden /> Export
           </Button>
         </div>
-        <div className="flex items-center gap-3 px-4 py-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-4">
           <span className="min-w-0 flex-1">
             <span className="type-headline block">Delete run history</span>
             <span className="type-footnote block text-ink-2">
@@ -106,7 +106,7 @@ export default function PrivacyPage() {
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="plain" onClick={() => setHistoryOpen(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => void deleteHistory()}>Delete history</Button>
+            <Button variant="destructive-plain" onClick={() => void deleteHistory()}>Delete history</Button>
           </div>
         }
       >
@@ -124,7 +124,7 @@ export default function PrivacyPage() {
           <div className="flex justify-end gap-2">
             <Button variant="plain" onClick={() => setDeleteOpen(false)}>Cancel</Button>
             <Button
-              variant="primary"
+              variant="destructive-plain"
               disabled={confirmWord.trim().toUpperCase() !== "DELETE"}
               onClick={() => void deleteAccount()}
             >

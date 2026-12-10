@@ -49,6 +49,11 @@ export default function ApprovalsPage() {
           icon={<ListChecks size={64} weight="light" aria-hidden />}
           title="Nothing waiting"
           body="When an agent needs your approval, it appears here — and in the run itself."
+          action={
+            <Button asChild variant="tonal">
+              <Link href="/workspace/runs">Open runs</Link>
+            </Button>
+          }
         />
       ) : (
         <div className="console-col mx-auto flex flex-col gap-4">
@@ -65,9 +70,9 @@ export default function ApprovalsPage() {
                 }}
                 onDecide={(d) => void decide(a.id, d)}
               />
-              <p className="type-footnote mt-1.5 px-1 text-ink-2">
+              <p className="type-footnote mt-1.5 flex flex-wrap items-center gap-x-1 px-1 text-ink-2">
                 Asked {formatExactDate(a.expiresAt)} ·{" "}
-                <Link href={`/runs/${a.runId}`} className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+                <Link href={`/runs/${a.runId}`} className="inline-flex min-h-11 items-center px-1 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
                   Open the run
                 </Link>
               </p>

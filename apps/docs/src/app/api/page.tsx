@@ -142,14 +142,14 @@ export default function ApiPage() {
         <tbody>
           {ROWS.map((r) => (
             <tr key={`${r.method} ${r.path}`}>
-              <td>
+              <td data-label="Method">
                 <span className={`method method-${r.method.toLowerCase()}`}>{r.method}</span>
               </td>
-              <td>
+              <td data-label="Path">
                 <code>{r.path}</code>
               </td>
-              <td>{r.auth}</td>
-              <td>{r.desc}</td>
+              <td data-label="Auth">{r.auth}</td>
+              <td data-label="Description">{r.desc}</td>
             </tr>
           ))}
         </tbody>

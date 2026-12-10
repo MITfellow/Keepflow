@@ -17,22 +17,33 @@ export default function SignUpPage() {
   const [name, setName] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [error, setError] = React.useState<string | null>(null);
+  const [nameError, setNameError] = React.useState<string | null>(null);
+  const [emailError, setEmailError] = React.useState<string | null>(null);
+  const [passwordError, setPasswordError] = React.useState<string | null>(null);
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const [capsLock, setCapsLock] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+
+  const clearErrors = () => {
+    setNameError(null);
+    setEmailError(null);
+    setPasswordError(null);
+    setFormError(null);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    clearErrors();
     if (name.trim().length < 2) {
-      setError("Tell us your name so the workspace feels like yours.");
+      setNameError("Tell us your name so the workspace feels like yours.");
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setError("Enter a valid email address.");
+      setEmailError("Enter a valid email address.");
       return;
     }
     if (password.length < 12) {
-      setError("Use at least 12 characters. Longer is stronger.");
+      setPasswordError("Use at least 12 characters. Longer is stronger.");
       return;
     }
     setBusy(true);
@@ -41,7 +52,7 @@ export default function SignUpPage() {
       toast("Account created. Welcome to AgentStore.");
       router.push("/");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not create your account. Please try again.");
+      setFormError(err instanceof ApiError ? err.message : "Could not create your account. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -50,29 +61,36 @@ export default function SignUpPage() {
   return (
     <div className="auth-col mx-auto flex w-full flex-col items-center px-4 pt-16 pb-16">
       <AppLogo size={56} />
-      <h1 className="type-large-title mt-5">{ta("createTitle")}</h1>
-      <p className="type-subhead mt-1 text-ink-2">{ta("createSub")}</p>
+      <h1 className="type-large-title mt-5 text-center">{ta("createTitle")}</h1>
+      <p className="type-subhead mt-1 text-center text-ink-2">{ta("createSub")}</p>
 
       <form onSubmit={submit} className="mt-8 flex w-full flex-col gap-4" noValidate>
-        <TextField label={ta("name")} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
-        <TextField label={ta("email")} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+        <TextField label={ta("name")} autoComplete="name" value={name} onChange={(e) => { setName(e.target.value); setNameError(null); setFormError(null); }} placeholder="Your name" error={nameError ?? undefined} />
+        <TextField label={ta("email")} type="email" autoComplete="email" value={email} onChange={(e) => { setEmail(e.target.value); setEmailError(null); setFormError(null); }} placeholder="you@example.com" error={emailError ?? undefined} />
         <TextField
           label={ta("password")}
           type="password"
           autoComplete="new-password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          helperText="12 characters or more. You can add a passkey later in Settings."
-          error={error ?? undefined}
+          onChange={(e) => { setPassword(e.target.value); setPasswordError(null); setFormError(null); }}
+          onKeyDown={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+          onKeyUp={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+          helperText={capsLock ? "Caps Lock is on — your password may be typed in capitals." : "12 characters or more. You can add a passkey later in Settings."}
+          error={passwordError ?? undefined}
         />
+        {formError ? (
+          <p role="alert" className="type-footnote text-danger">
+            {formError}
+          </p>
+        ) : null}
         <Button type="submit" variant="primary" size="large" className="w-full" loading={busy}>
           {ta("createAccount")}
         </Button>
       </form>
 
-      <p className="type-subhead mt-6 text-ink-2">
+      <p className="type-subhead mt-6 inline-flex min-h-11 items-center text-ink-2">
         {ta("alreadyHave")}{" "}
-        <a href="/sign-in" className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+        <a href="/sign-in" className="ml-1 inline-flex min-h-11 items-center font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
           {ta("signIn")}
         </a>
       </p>

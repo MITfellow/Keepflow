@@ -5,13 +5,20 @@
  * enrollment/SSO status from the service's own refusals — this page never
  * claims a tier or enrollment the server did not confirm. Hardware-key
  * registration happens here for an enrolled SSO session.
+ *
+ * Auth coherence: registration opens a plain-language explainer panel
+ * first (same numbered-step style as the Developer Portal /join TOTP
+ * step). The browser authenticator prompt runs only from that panel's
+ * "Continue — use hardware key" button; cancelling the prompt returns
+ * to the panel with a retry message, distinct from server refusals.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   HardwareKeyError,
   getQueue,
+  hardwareKeyPromptMessage,
   isUnavailableError,
   problemCode,
   problemMessage,
@@ -32,12 +39,28 @@ export default function SignInPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [registerBusy, setRegisterBusy] = useState(false);
   const [registerMessage, setRegisterMessage] = useState<string | null>(null);
+  const [registerPanelOpen, setRegisterPanelOpen] = useState(false);
+  const panelHeadingRef = useRef<HTMLHeadingElement>(null);
+  const registerButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusToRegisterRef = useRef(false);
+
+  // Focus management for the explainer panel: move focus to its heading
+  // when it opens; restore focus to the opener when it is cancelled.
+  useEffect(() => {
+    if (registerPanelOpen) {
+      panelHeadingRef.current?.focus();
+    } else if (returnFocusToRegisterRef.current) {
+      returnFocusToRegisterRef.current = false;
+      registerButtonRef.current?.focus();
+    }
+  }, [registerPanelOpen]);
 
   const check = useCallback(async () => {
     setState("checking");
     setMessage(null);
     try {
       await getQueue();
+      setRegisterPanelOpen(false);
       setState("enrolled");
     } catch (caught) {
       const code = problemCode(caught);
@@ -61,29 +84,116 @@ export default function SignInPage() {
     void check();
   }, [check]);
 
+  function openRegisterPanel() {
+    setRegisterMessage(null);
+    setRegisterPanelOpen(true);
+  }
+
+  function cancelRegisterPanel() {
+    returnFocusToRegisterRef.current = true;
+    setRegisterPanelOpen(false);
+    setRegisterMessage(null);
+  }
+
   async function handleRegister() {
     setRegisterBusy(true);
     setRegisterMessage(null);
     try {
       await registerHardwareKey();
+      setRegisterPanelOpen(false);
       setRegisterMessage("Hardware key registered. Checking session…");
       await check();
     } catch (caught) {
+      // A cancelled/timed-out browser prompt returns to the explainer
+      // panel with a retry message; server refusals (for example
+      // hardware_key_invalid) keep their verbatim problem message.
+      const promptMessage = hardwareKeyPromptMessage(caught);
+      setRegisterPanelOpen(true);
       setRegisterMessage(
-        caught instanceof HardwareKeyError
-          ? caught.message
-          : problemMessage(caught),
+        promptMessage ??
+          (caught instanceof HardwareKeyError
+            ? caught.message
+            : problemMessage(caught)),
       );
+      requestAnimationFrame(() => panelHeadingRef.current?.focus());
     } finally {
       setRegisterBusy(false);
     }
   }
+
+  const registerAlert = registerMessage ? (
+    <div className="alert auth-alert" role="alert">
+      <p>{registerMessage}</p>
+    </div>
+  ) : null;
+
+  const registerControls = registerPanelOpen ? (
+    <div className="auth-panel">
+      <h3
+        id="hardware-key-panel-heading"
+        ref={panelHeadingRef}
+        tabIndex={-1}
+      >
+        Use your hardware key
+      </h3>
+      <p>
+        Your browser will now ask for your security key. Tap yours or
+        choose Windows Hello / Touch ID — AgentStore never sees your key;
+        only its public credential is registered.
+      </p>
+      <ol className="auth-steps">
+        <li>Tap your security key, or choose Windows Hello / Touch ID</li>
+        <li>Follow your browser&apos;s prompt to finish</li>
+        <li>Come back here — we will check your session</li>
+      </ol>
+      {registerAlert}
+      <div className="actions-row">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={registerBusy}
+          onClick={() => void handleRegister()}
+        >
+          {registerBusy
+            ? "Waiting for hardware key…"
+            : "Continue — use hardware key"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={registerBusy}
+          onClick={cancelRegisterPanel}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  ) : (
+    <p>
+      <button
+        type="button"
+        ref={registerButtonRef}
+        className="btn btn-primary"
+        disabled={registerBusy}
+        onClick={openRegisterPanel}
+      >
+        {state === "hardware_invalid"
+          ? "Re-register hardware key"
+          : "Register hardware key"}
+      </button>
+    </p>
+  );
 
   return (
     <div className="page">
       <h1>Sign in</h1>
       <p role="status" aria-live="polite">
         {state === "checking" ? "Checking reviewer session…" : ""}
+      </p>
+      <p className="auth-account-note">
+        <strong>One account across AgentStore.</strong> The storefront and
+        Developer Portal (<code>/join</code>) use the same sign-in; Review
+        adds reviewer enrollment and a hardware key after you sign in.
       </p>
 
       <section className="panel" aria-labelledby="session-heading">
@@ -108,18 +218,7 @@ export default function SignInPage() {
               reviewer session. Register a key below; the browser will prompt
               you, and nothing is enrolled without that prompt.
             </p>
-            <p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={registerBusy}
-                onClick={() => void handleRegister()}
-              >
-                {registerBusy
-                  ? "Waiting for hardware key…"
-                  : "Register hardware key"}
-              </button>
-            </p>
+            {registerControls}
           </>
         ) : null}
         {state === "sso_required" ? (
@@ -135,18 +234,7 @@ export default function SignInPage() {
               The service rejected the hardware-key proof for this session.
               Re-register a key below, or sign in again with reviewer SSO.
             </p>
-            <p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={registerBusy}
-                onClick={() => void handleRegister()}
-              >
-                {registerBusy
-                  ? "Waiting for hardware key…"
-                  : "Re-register hardware key"}
-              </button>
-            </p>
+            {registerControls}
           </>
         ) : null}
         {state === "unavailable" ? (
@@ -159,7 +247,7 @@ export default function SignInPage() {
         {state === "error" ? (
           <p role="alert">{message}</p>
         ) : null}
-        {registerMessage ? <p role="alert">{registerMessage}</p> : null}
+        {!registerPanelOpen ? registerAlert : null}
         <p>
           <button
             type="button"
@@ -172,7 +260,7 @@ export default function SignInPage() {
         </p>
       </section>
 
-      <section aria-labelledby="operator-heading">
+      <section className="operator-section" aria-labelledby="operator-heading">
         <h2 id="operator-heading">For operators</h2>
         <ul>
           <li>

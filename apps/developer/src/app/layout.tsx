@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import "@agentstore/ui/tokens.css";
 import "@agentstore/ui/ui.css";
 import "./globals.css";
+import { SidebarNav } from "@/components/SidebarNav";
 
 export const metadata: Metadata = {
   title: "Developer Portal — AgentStore",
@@ -19,136 +20,6 @@ export const metadata: Metadata = {
  * Command palette (⌘K, §2) is intentionally omitted in D0; it needs org
  * agents/releases data, so it lands with D2. See README.md.
  */
-
-interface NavItem {
-  label: string;
-  href: string;
-}
-
-interface NavGroup {
-  /** Group heading; links to the group's landing route (§1.1). */
-  label: string;
-  href: string;
-  /** Tablet rail shows this letter; the full label stays the accessible name. */
-  initial: string;
-  items: NavItem[];
-}
-
-const NAV_GROUPS: NavGroup[] = [
-  {
-    label: "Overview",
-    href: "/",
-    initial: "O",
-    items: [{ label: "Overview", href: "/" }],
-  },
-  {
-    label: "Agents",
-    href: "/agents",
-    initial: "A",
-    items: [
-      { label: "Agents", href: "/agents" },
-      { label: "Tools", href: "/tools" },
-      { label: "Teams", href: "/teams" },
-    ],
-  },
-  {
-    label: "Releases",
-    href: "/releases",
-    initial: "R",
-    items: [
-      { label: "Submissions", href: "/releases/submissions" },
-      { label: "Preview channels", href: "/releases/preview-channels" },
-    ],
-  },
-  {
-    label: "Insights",
-    href: "/analytics",
-    initial: "I",
-    items: [
-      { label: "Analytics", href: "/analytics" },
-      { label: "Reviews", href: "/reviews" },
-      { label: "Support", href: "/support" },
-    ],
-  },
-  {
-    label: "Finance",
-    href: "/finance",
-    initial: "F",
-    items: [
-      { label: "Earnings", href: "/finance/earnings" },
-      { label: "Payouts", href: "/finance/payouts" },
-      { label: "Tax", href: "/finance/tax" },
-    ],
-  },
-  {
-    label: "Build",
-    href: "/build",
-    initial: "B",
-    items: [
-      { label: "CLI and tokens", href: "/build/cli" },
-      { label: "Webhooks", href: "/build/webhooks" },
-      { label: "Studio", href: "/build/studio" },
-      { label: "Evaluations", href: "/build/evals" },
-    ],
-  },
-  {
-    label: "SDK",
-    href: "/sdk",
-    initial: "SDK",
-    items: [
-      { label: "Overview", href: "/sdk" },
-      { label: "API Explorer", href: "/sdk/api" },
-      { label: "Upgrade Assistant", href: "/sdk/upgrade" },
-      { label: "Runs", href: "/sdk/runs" },
-    ],
-  },
-  {
-    label: "Docs",
-    href: "/docs",
-    initial: "D",
-    items: [{ label: "Docs", href: "/docs" }],
-  },
-  {
-    label: "Settings",
-    href: "/settings",
-    initial: "S",
-    items: [{ label: "Settings", href: "/settings" }],
-  },
-];
-
-function NavList() {
-  return (
-    <ul className="nav-groups">
-      {NAV_GROUPS.map((group) => (
-        <li key={group.label} className="nav-group">
-          <a className="nav-group-label" href={group.href}>
-            <span className="nav-initial" aria-hidden="true">
-              {group.initial}
-            </span>
-            <span className="nav-label">{group.label}</span>
-          </a>
-          {group.items.filter((item) => item.href !== group.href).length >
-          0 ? (
-            <ul className="nav-sub">
-              {group.items
-                .filter((item) => item.href !== group.href)
-                .map((item) => (
-                <li key={item.href}>
-                  <a className="nav-link" href={item.href}>
-                    <span className="nav-initial" aria-hidden="true">
-                      {item.label.charAt(0)}
-                    </span>
-                    <span className="nav-label">{item.label}</span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 function OrgSwitcher() {
   return (
@@ -179,7 +50,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <aside className="sidebar">
             <OrgSwitcher />
             <nav aria-label="Primary">
-              <NavList />
+              <SidebarNav />
             </nav>
           </aside>
 
@@ -190,7 +61,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                 <div className="mobile-nav-panel">
                   <OrgSwitcher />
                   <nav aria-label="Primary, mobile">
-                    <NavList />
+                    <SidebarNav />
                   </nav>
                 </div>
               </details>

@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Sparkle } from "phosphor-react";
 import { useMe, useSubscriptions } from "@/lib/api/hooks";
 import { PageHeader } from "@/components/shell/AppShell";
 import { Button } from "@/components/ui/Button";
+import { Skeleton } from "@/components/ui/Progress";
 import { useToast } from "@/components/ui/Feedback";
 import { api } from "@/lib/api/client";
 import { formatExactDate, formatMoney } from "@/lib/format";
@@ -32,7 +34,7 @@ export default function PlusPage() {
     <>
       <PageHeader title="AgentStore Plus" />
       <div className="mx-auto max-w-2xl">
-        <h1 className="type-display">More agent, less meter-watching.</h1>
+        <p className="type-display">More agent, less meter-watching.</p>
         <p className="type-body mt-4 text-ink-2">
           Included agents run without per-run charges, and your queue moves first when things get busy.
         </p>
@@ -61,10 +63,17 @@ export default function PlusPage() {
         </ul>
 
         <div className="mt-10">
-          {active ? (
-            <p className="type-subhead flex items-center gap-2 text-success" role="status">
-              <Check size={17} weight="bold" aria-hidden />
-              Plus is active{active.renewsAt ? ` · renews ${formatExactDate(active.renewsAt)}` : ""}. Manage it in Subscriptions.
+          {subs.isLoading ? (
+            <Skeleton className="h-12 w-56 max-w-full rounded-pill" />
+          ) : active ? (
+            <p className="type-subhead flex flex-wrap items-center gap-2 text-success" role="status">
+              <Check size={17} weight="bold" aria-hidden className="shrink-0" />
+              <span>
+                Plus is active{active.renewsAt ? ` · renews ${formatExactDate(active.renewsAt)}` : ""}.{" "}
+                <Link href="/workspace/billing/subscriptions" className="font-medium text-accent-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                  Manage Plus in Subscriptions
+                </Link>
+              </span>
             </p>
           ) : (
             <Button variant="primary" size="large" onClick={() => void start()}>
@@ -72,8 +81,9 @@ export default function PlusPage() {
             </Button>
           )}
           <p className="type-footnote mt-3 max-w-md text-ink-2">
-            Free month, then {formatMoney(1200)}/month. Cancel any time in Workspace → Subscriptions;
-            access continues until the period ends. Currently on the {me.data?.plan ?? "free"} plan.
+            Free month, then {formatMoney(1200)}/month. Cancel any time in Workspace → Subscriptions; access continues
+            until the period ends.
+            {!active && !subs.isLoading ? ` Currently on the ${me.data?.plan ?? "free"} plan.` : ""}
           </p>
         </div>
       </div>

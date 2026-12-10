@@ -135,8 +135,9 @@ export default function SearchPage() {
           />
         </form>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <SegmentedControl
+        <div className="mt-4 flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="shelf-scroll min-w-0 max-w-full shrink-0 overflow-x-auto pb-0.5">
+            <SegmentedControl
             label="Result type"
             options={[
               { value: "all", label: "All" },
@@ -146,7 +147,8 @@ export default function SearchPage() {
             ]}
             value={(["all", "agents", "teams", "tools"].includes(type ?? "") ? type : "all") as string}
             onChange={(v) => setParam({ type: v === "all" ? null : v })}
-          />
+            />
+          </div>
           <Button variant="tonal" size="small" onClick={() => setFiltersOpen(true)}>
             Filters{activeFilterCount > 0 ? ` · ${activeFilterCount}` : ""}
           </Button>
@@ -155,7 +157,7 @@ export default function SearchPage() {
             <select
               value={sort}
               onChange={(e) => setParam({ sort: e.target.value === "relevance" ? null : e.target.value })}
-              className="h-9 appearance-none rounded-pill bg-surface-2 pr-4 pl-3 type-subhead font-medium focus:outline-none focus:ring-2 focus:ring-accent"
+              className="h-11 appearance-none rounded-pill bg-surface-2 pr-4 pl-3 type-subhead font-medium focus:outline-none focus:ring-2 focus:ring-accent"
             >
               <option value="relevance">Best match</option>
               <option value="rating">Highest rated</option>
@@ -166,7 +168,7 @@ export default function SearchPage() {
           </label>
         </div>
 
-        <p className="type-footnote mt-4 text-ink-2" aria-live="polite">
+        <p className="type-footnote mt-4 text-ink-2 tabular-nums" aria-live="polite">
           {results.isFetching && !data
             ? "Searching…"
             : ts("resultsFor", { count: data?.total ?? 0, q })}
@@ -197,7 +199,7 @@ export default function SearchPage() {
             title={ts("noResultsTitle", { q })}
             body={ts("noResultsBody")}
             action={
-              <span className="flex gap-2">
+              <span className="flex flex-wrap justify-center gap-2">
                 <Button variant="tonal" onClick={() => setParam({ pricing: null, minRating: null, verified: null, autonomy: null, integration: null, tier: null, maxCost: null, maxSecs: null })}>
                   Clear filters
                 </Button>
@@ -223,9 +225,9 @@ export default function SearchPage() {
               <section aria-label="Teams">
                 <h2 className="type-title-3">Teams</h2>
                 {(data?.teams ?? []).map((t) => (
-                  <Link key={t.id} href={`/teams/${t.slug}`} className="type-body flex items-center justify-between border-b border-line py-3 focus-visible:outline-2 focus-visible:outline-accent">
-                    <span className="font-medium">{t.name}</span>
-                    <span className="type-subhead text-ink-2">{t.members.length} agents</span>
+                  <Link key={t.id} href={`/teams/${t.slug}`} className="type-body flex items-center justify-between gap-3 border-b border-line py-3 focus-visible:outline-2 focus-visible:outline-accent">
+                    <span className="min-w-0 flex-1 truncate font-medium">{t.name}</span>
+                    <span className="type-subhead shrink-0 text-ink-2 tabular-nums">{t.members.length} agents</span>
                   </Link>
                 ))}
               </section>
@@ -330,14 +332,14 @@ export default function SearchPage() {
                   onClick={() => go(r)}
                   className="type-body flex flex-1 items-center gap-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  <Clock size={18} aria-hidden className="text-ink-2" />
-                  {r}
+                  <Clock size={18} aria-hidden className="shrink-0 text-ink-2" />
+                  <span className="min-w-0 flex-1 truncate">{r}</span>
                 </button>
                 <button
                   type="button"
                   aria-label={`Remove ${r} from recent searches`}
                   onClick={() => removeRecent(r)}
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-ink-2 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <X size={15} aria-hidden />
                 </button>
@@ -351,16 +353,33 @@ export default function SearchPage() {
         <h2 className="type-title-3 flex items-center gap-2">
           <TrendUp size={20} aria-hidden className="text-ink-2" /> {ts("trending")}
         </h2>
-        <ol className="mt-3 flex flex-col divide-y divide-line">
-          {(trending.data?.items ?? []).map((agent, i) => (
-            <li key={agent.id} className="flex items-center gap-4 py-2.5">
-              <span aria-hidden className="type-title-3 w-8 shrink-0 text-ink-2 tabular-nums">{i + 1}</span>
-              <div className="min-w-0 flex-1">
-                <AgentRow agent={agent} showHairline={false} />
+        {trending.isLoading ? (
+          <div aria-hidden className="mt-3 flex flex-col gap-4">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex items-center gap-4">
+                <Skeleton className="h-7 w-8 shrink-0" />
+                <Skeleton className="h-16 w-16 shrink-0 rounded-xl" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <Skeleton className="h-4 w-1/3" />
+                  <Skeleton className="h-4 w-2/3" />
+                </div>
               </div>
-            </li>
-          ))}
-        </ol>
+            ))}
+          </div>
+        ) : (trending.data?.items ?? []).length === 0 ? (
+          <p className="type-subhead mt-3 text-ink-2">Nothing trending yet.</p>
+        ) : (
+          <ol className="mt-3 flex flex-col divide-y divide-line">
+            {(trending.data?.items ?? []).map((agent, i) => (
+              <li key={agent.id} className="flex items-center gap-4 py-2.5">
+                <span aria-hidden className="type-title-3 w-8 shrink-0 text-ink-2 tabular-nums">{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <AgentRow agent={agent} showHairline={false} />
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
 
       <section aria-label="Try asking" className="mt-10">
@@ -424,9 +443,11 @@ function SuggestionGroups({
                 e.preventDefault();
                 onPick(item.term);
               }}
-              className="type-body flex w-full items-center rounded-md px-2 py-1.5 text-left hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+              className="type-body flex w-full min-w-0 items-center rounded-md px-2 py-1.5 text-left hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
             >
-              <Highlight text={item.name} query={query} />
+              <span className="min-w-0 truncate">
+                <Highlight text={item.name} query={query} />
+              </span>
             </button>
           ))}
         </div>
@@ -498,10 +519,11 @@ function FiltersSheet({
       onOpenChange={(o) => !o && onClose()}
       title="Filters"
       footer={
-        <div className="flex justify-end gap-2">
-          <Button variant="plain" onClick={onClose}>Cancel</Button>
+        <div className="flex flex-col-reverse justify-end gap-2 sm:flex-row">
+          <Button variant="plain" className="w-full sm:w-auto" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
+            className="w-full sm:w-auto"
             onClick={() =>
               onApply({
                 pricingModel: pricing ?? undefined,

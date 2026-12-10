@@ -145,15 +145,23 @@ export default function TeamDetailPage() {
 
       <section aria-label="Roles" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
         <h2 className="type-title-2">Roles</h2>
+        <p className="type-subhead mt-1 max-w-2xl text-ink-2">
+          Each agent&rsquo;s job in the team, in the order work passes through them.
+        </p>
         <div className="mt-3 max-w-2xl">
           {t.members.map((m, i) => {
             const agent = bySlug.get(m.agentSlug);
             if (!agent) return null;
             return (
-              <div key={m.agentSlug} className="relative">
-                <span className="type-caption absolute top-3 right-0 z-10 rounded-pill bg-surface-2 px-2 py-0.5 font-medium text-ink-2">
-                  {m.role}
-                </span>
+              <div key={m.agentSlug}>
+                <div className="flex items-center justify-between gap-3 pt-3">
+                  <span aria-hidden className="type-mono text-ink-3 tabular-nums">
+                    {i + 1}.
+                  </span>
+                  <span className="type-caption rounded-pill bg-surface-2 px-2.5 py-1 font-medium text-ink-2">
+                    {m.role}
+                  </span>
+                </div>
                 <AgentRow agent={agent} showHairline={i < t.members.length - 1} />
               </div>
             );
@@ -172,14 +180,14 @@ export default function TeamDetailPage() {
           />
           <ul className="mt-3 flex flex-col gap-1.5" aria-label="Scope owners">
             {mergedList.slice(0, 12).map((p) => (
-              <li key={`${p.scope}:${p.resourcePattern}`} className="type-footnote flex items-center gap-2 text-ink-2">
-                <code className="type-mono">{p.scope}</code>
-                <span className="flex -space-x-1.5" aria-hidden>
+              <li key={`${p.scope}:${p.resourcePattern}`} className="type-footnote flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
+                <code className="type-mono min-w-0 break-all">{p.scope}</code>
+                <span className="flex shrink-0 -space-x-1.5" aria-hidden>
                   {p.owners.slice(0, 3).map((s) => (
                     <AgentAvatar key={s} agentId={s} size={28} />
                   ))}
                 </span>
-                <span>{p.owners.length} agent{p.owners.length > 1 ? "s" : ""}</span>
+                <span className="shrink-0">{p.owners.length} agent{p.owners.length > 1 ? "s" : ""}</span>
               </li>
             ))}
           </ul>

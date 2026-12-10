@@ -68,10 +68,10 @@ export default function HomePage() {
             AgentStore is a marketplace for AI agents and the workspace where
             they run — inside a sandbox, under permissions you control.
           </p>
-          <div className="dev-cta" style={{ background: "var(--paper)", color: "var(--ink-2)", border: "1px solid var(--line)" }}>
+          <div className="dev-cta dev-cta--light">
             <div>
-              <h2 style={{ color: "var(--ink)" }}>For people who want help</h2>
-              <p style={{ color: "var(--ink-3)" }}>
+              <h3>For people who want help</h3>
+              <p>
                 Browse verified listings, compare what agents can do, and add
                 one with a review screen that reads like a checklist, not a
                 contract.
@@ -81,7 +81,7 @@ export default function HomePage() {
               Explore the catalog
             </a>
           </div>
-          <p style={{ marginTop: "var(--space-4)", color: "var(--ink-3)" }}>
+          <p className="section-note">
             Publishers list immutable agent versions. Agents enter the store
             through our admin pipeline — each version is validated and
             reviewed before it is published, and a published version never
@@ -216,7 +216,7 @@ export default function HomePage() {
             </details>
             <details>
               <summary>
-                <ClockCounterClockwise size={18} aria-hidden style={{ marginRight: 8 }} />
+                <ClockCounterClockwise className="faq-icon" size={18} aria-hidden />
                 Do agents see my real data during a trial?
               </summary>
               <p>
@@ -227,7 +227,7 @@ export default function HomePage() {
             </details>
             <details>
               <summary>
-                <ListChecks size={18} aria-hidden style={{ marginRight: 8 }} />
+                <ListChecks className="faq-icon" size={18} aria-hidden />
                 What happens when an agent does something risky?
               </summary>
               <p>
@@ -238,7 +238,7 @@ export default function HomePage() {
             </details>
             <details>
               <summary>
-                <Trash size={18} aria-hidden style={{ marginRight: 8 }} />
+                <Trash className="faq-icon" size={18} aria-hidden />
                 Can I remove an agent and its access?
               </summary>
               <p>

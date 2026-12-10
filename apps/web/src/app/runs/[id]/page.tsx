@@ -151,16 +151,19 @@ export default function RunConsolePage() {
         <div className="flex flex-wrap items-center gap-3">
           <AgentAvatar agentId={agent.data?.avatarSeed ?? seeded?.agentSlug ?? "run"} size={40} />
           <div className="min-w-0 flex-1">
-            <p className="type-headline truncate">{agentName}</p>
+            <p className="type-headline truncate" title={agentName}>{agentName}</p>
             <p className="type-footnote flex items-center gap-1.5 text-ink-2">
-              <span aria-hidden className={cn("block h-1.5 w-1.5 rounded-full", STATUS_DOT[status])} />
-              {STATUS_LABEL[status]}
+              <span aria-hidden className={cn("block h-1.5 w-1.5 shrink-0 rounded-full", STATUS_DOT[status])} />
+              <span className={cn(status === "waiting_approval" && "font-medium text-ink")}>
+                {STATUS_LABEL[status]}
+              </span>
             </p>
           </div>
-          <span className="type-subhead tabular-nums text-ink-2" aria-label="Elapsed time">
+          <span className="type-subhead whitespace-nowrap tabular-nums text-ink-2" aria-label={`Elapsed time ${formatDuration(elapsed)}`}>
             {formatDuration(elapsed)}
           </span>
-          <span className="type-subhead tabular-nums text-ink-2" aria-label="Cost so far">
+          <span aria-hidden className="text-ink-3">·</span>
+          <span className="type-subhead whitespace-nowrap tabular-nums text-ink-2" aria-label={`Cost so far ${formatMoney(state.totalCostMinor, currency)}`}>
             {formatMoney(state.totalCostMinor, currency)}
           </span>
           {active ? (
@@ -173,7 +176,7 @@ export default function RunConsolePage() {
         {/* Task */}
         <section aria-label="Task" className="mt-8">
           <h2 className="type-title-2">Task</h2>
-          <p className="type-body mt-2">{state.task ?? seeded?.taskTitle ?? "Run task"}</p>
+          <p className="type-body mt-2 break-words">{state.task ?? seeded?.taskTitle ?? "Run task"}</p>
         </section>
 
         {/* History runs without a live script: honest summary, no fake replay */}
@@ -234,10 +237,10 @@ export default function RunConsolePage() {
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content align="start" sideOffset={6} className="z-dropdown w-44 rounded-md bg-surface p-1.5 shadow-e2">
-                    <DropdownMenu.Item className="flex h-9 items-center rounded-md px-3 type-subhead outline-none data-[highlighted]:bg-surface-2" onSelect={exportMarkdown}>
+                    <DropdownMenu.Item className="flex min-h-11 items-center rounded-md px-3 type-subhead outline-none data-[highlighted]:bg-surface-2" onSelect={exportMarkdown}>
                       Markdown (.md)
                     </DropdownMenu.Item>
-                    <DropdownMenu.Item className="flex h-9 items-center rounded-md px-3 type-subhead outline-none data-[highlighted]:bg-surface-2" onSelect={() => window.print()}>
+                    <DropdownMenu.Item className="flex min-h-11 items-center rounded-md px-3 type-subhead outline-none data-[highlighted]:bg-surface-2" onSelect={() => window.print()}>
                       PDF (print)
                     </DropdownMenu.Item>
                   </DropdownMenu.Content>
@@ -255,7 +258,7 @@ export default function RunConsolePage() {
                 aria-pressed={rating === "up"}
                 onClick={() => { setRating("up"); toast("Thanks — noted."); }}
                 className={cn(
-                  "flex h-9 w-9 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-accent",
+                  "flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-accent",
                   rating === "up" ? "bg-ink text-bg" : "bg-surface-2 text-ink",
                 )}
               >
@@ -267,7 +270,7 @@ export default function RunConsolePage() {
                 aria-pressed={rating === "down"}
                 onClick={() => { setRating("down"); toast("Thanks — noted."); }}
                 className={cn(
-                  "flex h-9 w-9 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-accent",
+                  "flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-accent",
                   rating === "down" ? "bg-ink text-bg" : "bg-surface-2 text-ink",
                 )}
               >

@@ -11,6 +11,7 @@ import { SearchField } from "@/components/ui/FormFields";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Progress";
 import { StateBlock, useToast } from "@/components/ui/Feedback";
+import { Sheet } from "@/components/ui/Sheet";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { api } from "@/lib/api/client";
 import { cn } from "@/lib/cn";
@@ -21,6 +22,7 @@ export default function MyAgentsPage() {
   const queryClient = useQueryClient();
   const [filter, setFilter] = React.useState<"all" | "active" | "paused">("all");
   const [query, setQuery] = React.useState("");
+  const [removeTarget, setRemoveTarget] = React.useState<{ id: string; name: string } | null>(null);
   const installations = useInstallations();
 
   const items = (installations.data ?? []).filter((i) => {
@@ -39,10 +41,13 @@ export default function MyAgentsPage() {
     }
   };
 
-  const remove = async (id: string, name: string) => {
+  const remove = async () => {
+    if (!removeTarget) return;
+    const { id, name } = removeTarget;
     try {
       await api.removeInstallation(id);
       void queryClient.invalidateQueries({ queryKey: ["installations"] });
+      setRemoveTarget(null);
       toast(`${name} removed from your workspace.`);
     } catch {
       toast("Could not remove. Please try again.", { kind: "error" });
@@ -91,15 +96,27 @@ export default function MyAgentsPage() {
           title={query || filter !== "all" ? "No agents match" : "No agents yet"}
           body="Agents you add appear here with their status and settings."
           action={
-            <Button asChild variant="tonal">
-              <Link href="/agents">Browse agents</Link>
-            </Button>
+            query || filter !== "all" ? (
+              <Button
+                variant="tonal"
+                onClick={() => {
+                  setQuery("");
+                  setFilter("all");
+                }}
+              >
+                Show all agents
+              </Button>
+            ) : (
+              <Button asChild variant="tonal">
+                <Link href="/agents">Browse agents</Link>
+              </Button>
+            )
           }
         />
       ) : (
         <ul className="mt-4 divide-y divide-line">
           {items.map((inst) => (
-            <li key={inst.id} className="flex items-center gap-3 py-3">
+            <li key={inst.id} className="flex flex-wrap items-center gap-3 py-3">
               <AgentAvatar agentId={inst.agentSlug} size={40} />
               <div className="min-w-0 flex-1">
                 <p className="type-headline truncate">
@@ -116,7 +133,7 @@ export default function MyAgentsPage() {
                   {inst.updateAvailable ? " · Update available" : ""}
                 </p>
               </div>
-              <span className="flex shrink-0 gap-1.5">
+              <span className="flex flex-wrap gap-2 max-sm:ml-12 max-sm:basis-full">
                 <Button
                   variant="tonal"
                   size="small"
@@ -131,7 +148,7 @@ export default function MyAgentsPage() {
                   {inst.state === "active" ? <Pause size={14} aria-hidden /> : <Play size={14} aria-hidden />}
                   {inst.state === "active" ? "Pause" : "Resume"}
                 </Button>
-                <Button variant="destructive-plain" size="small" onClick={() => void remove(inst.id, inst.agentName)}>
+                <Button variant="destructive-plain" size="small" onClick={() => setRemoveTarget({ id: inst.id, name: inst.agentName })}>
                   <Trash size={14} aria-hidden /> Remove
                 </Button>
               </span>
@@ -139,6 +156,24 @@ export default function MyAgentsPage() {
           ))}
         </ul>
       )}
+
+      <Sheet
+        open={Boolean(removeTarget)}
+        onOpenChange={(o) => !o && setRemoveTarget(null)}
+        title={removeTarget ? `Remove ${removeTarget.name}?` : "Remove agent"}
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="plain" onClick={() => setRemoveTarget(null)}>Keep agent</Button>
+            <Button variant="destructive-plain" onClick={() => void remove()}>Remove agent</Button>
+          </div>
+        }
+      >
+        <p className="type-body text-ink-2">
+          {removeTarget?.name} will be removed from your workspace. Its schedule, files, and
+          settings will be deleted, and it will no longer run. Past runs and charges stay in
+          your history and audit log. You can add it again any time.
+        </p>
+      </Sheet>
     </>
   );
 }

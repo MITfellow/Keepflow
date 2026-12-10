@@ -38,7 +38,7 @@ function ToolCallCard({ call }: { call: RunState["steps"][number]["toolCalls"][n
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 text-left focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex min-h-11 w-full items-center justify-between gap-2 text-left focus-visible:outline-2 focus-visible:outline-accent"
       >
         <span className="type-mono truncate">{call.toolName}</span>
         <span className="type-caption shrink-0 text-ink-2">
@@ -107,11 +107,11 @@ export function ApprovalBlock({
           {approval.preview}
         </blockquote>
       )}
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1">
+      <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
         {Object.entries(approval.details).map(([k, v]) => (
-          <div key={k} className="flex gap-2">
-            <dt className="type-footnote text-ink-2">{k}</dt>
-            <dd className="type-footnote truncate font-medium">{v}</dd>
+          <div key={k} className="flex min-w-0 gap-2">
+            <dt className="type-footnote shrink-0 text-ink-2">{k}</dt>
+            <dd className="type-footnote min-w-0 font-medium break-words sm:truncate" title={v}>{v}</dd>
           </div>
         ))}
       </dl>
@@ -125,10 +125,14 @@ export function ApprovalBlock({
         <Button variant="secondary" size="medium" onClick={() => setEditing((v) => !v)} aria-pressed={editing}>
           <PencilSimple size={16} aria-hidden /> Edit
         </Button>
-        <Button variant="plain" size="medium" onClick={() => onDecide("denied")}>
+        <Button variant="destructive-plain" size="medium" onClick={() => onDecide("denied")}>
           <X size={16} aria-hidden /> Deny
         </Button>
       </div>
+      <p className="type-footnote mt-2 text-ink-2">
+        Approving lets the run continue with exactly this. Denying stops the run here —
+        nothing is sent.
+      </p>
     </div>
   );
 }
@@ -212,7 +216,7 @@ export function RunTimeline({
         ) : null}
 
         {state.output ? (
-          <div className="type-body whitespace-pre-wrap">{state.output}</div>
+          <div className="type-body break-words whitespace-pre-wrap">{state.output}</div>
         ) : null}
       </div>
 
@@ -224,7 +228,7 @@ export function RunTimeline({
             if (el) el.scrollTop = el.scrollHeight;
             setAtBottom(true);
           }}
-          className="absolute right-2 -bottom-2 rounded-pill bg-ink px-3 py-1.5 type-footnote font-medium text-bg shadow-e2 focus-visible:outline-2 focus-visible:outline-accent"
+          className="absolute right-2 -bottom-2 inline-flex min-h-11 items-center rounded-pill bg-ink px-4 py-2 type-footnote font-medium text-bg shadow-e2 focus-visible:outline-2 focus-visible:outline-accent"
         >
           Jump to latest
         </button>

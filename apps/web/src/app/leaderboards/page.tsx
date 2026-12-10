@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/shell/AppShell";
 import { Chip } from "@/components/ui/Controls";
 import { Skeleton } from "@/components/ui/Progress";
 import { StateBlock } from "@/components/ui/Feedback";
+import { Button } from "@/components/ui/Button";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { RankDelta } from "@/components/domain/RankDelta";
 import { useAgents } from "@/lib/api/hooks";
@@ -84,9 +85,9 @@ export default function LeaderboardsPage() {
               title="Leaderboard could not load"
               body="Check your connection and try again."
               action={
-                <button type="button" onClick={() => void agents.refetch()} className="type-subhead font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+                <Button variant="tonal" size="small" onClick={() => void agents.refetch()}>
                   Retry
-                </button>
+                </Button>
               }
             />
           ) : ranked.length === 0 ? (
@@ -96,6 +97,10 @@ export default function LeaderboardsPage() {
               body="No agents in this category have enough measured runs to rank honestly."
             />
           ) : (
+            <>
+              <p className="type-footnote mb-3 text-ink-2 tabular-nums">
+              {category ?? "All categories"} · {formatNumber(ranked.length)} ranked · success rate, last 90 days
+            </p>
             <ol className="flex flex-col divide-y divide-line">
               {ranked.map(({ agent, rank, score, delta }) => (
                 <li key={agent.id} className="flex items-center gap-3 py-3">
@@ -119,6 +124,7 @@ export default function LeaderboardsPage() {
                 </li>
               ))}
             </ol>
+            </>
           )}
         </div>
 
@@ -131,9 +137,9 @@ export default function LeaderboardsPage() {
               ["Sample sizes", "Shown per agent"],
               ["Ties", "More runs ranks first"],
             ].map(([k, v]) => (
-              <div key={k} className="flex items-center justify-between gap-3">
-                <dt className="type-subhead text-ink-2">{k}</dt>
-                <dd className="type-subhead font-medium">{v}</dd>
+              <div key={k} className="flex items-start justify-between gap-3">
+                <dt className="type-subhead shrink-0 text-ink-2">{k}</dt>
+                <dd className="type-subhead min-w-0 text-right font-medium break-words">{v}</dd>
               </div>
             ))}
           </dl>

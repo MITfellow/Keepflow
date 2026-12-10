@@ -37,9 +37,12 @@ export function CompareTray() {
                   type="button"
                   aria-label={`Remove ${agent?.name ?? slug} from compare`}
                   onClick={() => remove(slug)}
-                  className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-ink text-bg focus-visible:outline-2 focus-visible:outline-accent"
+                  className="absolute -top-2 -right-2 flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  <X size={10} weight="bold" aria-hidden />
+                  {/* 44px hit area; the visible badge stays 16px. */}
+                  <span aria-hidden className="flex h-4 w-4 items-center justify-center rounded-full bg-ink text-bg">
+                    <X size={10} weight="bold" aria-hidden />
+                  </span>
                 </button>
               </span>
             );
@@ -52,7 +55,7 @@ export function CompareTray() {
           type="button"
           onClick={clear}
           aria-label="Clear compare tray"
-          className="flex h-8 w-8 items-center justify-center rounded-full text-ink-2 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+          className="flex h-11 w-11 items-center justify-center rounded-full text-ink-2 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
         >
           <X size={16} aria-hidden />
         </button>

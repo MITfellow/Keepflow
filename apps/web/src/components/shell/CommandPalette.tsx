@@ -13,6 +13,7 @@ import {
   Robot,
   PuzzlePiece,
   UsersThree,
+  X,
 } from "phosphor-react";
 import { useAgents, useTeams, useTools } from "@/lib/api/hooks";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
@@ -40,13 +41,27 @@ export function CommandPalette({
     router.push(href);
   };
 
+  // Return focus to the trigger (e.g. header Search button) on close.
+  const returnFocusRef = React.useRef<HTMLElement | null>(null);
+  React.useEffect(() => {
+    if (open) {
+      returnFocusRef.current = document.activeElement as HTMLElement | null;
+    } else {
+      returnFocusRef.current?.focus?.();
+      returnFocusRef.current = null;
+    }
+  }, [open]);
+
   if (!open) return null;
 
   const itemCls =
-    "flex h-10 cursor-pointer items-center gap-3 rounded-md px-3 type-body text-ink aria-selected:bg-surface-2";
+    "flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-3 type-body text-ink aria-selected:bg-surface-2";
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quick search"
       className="palette-top fixed inset-0 z-palette flex items-start justify-center bg-black/40 px-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onOpenChange(false);
@@ -66,13 +81,21 @@ export function CommandPalette({
             placeholder="Search agents, teams, tools, pages…"
             className="type-body h-12 w-full bg-transparent placeholder:text-ink-3 focus:outline-none"
           />
-          <kbd aria-hidden className="type-caption rounded-md bg-surface-2 px-1.5 py-0.5 text-ink-2">
-            ESC
+          <kbd aria-hidden className="type-caption hidden rounded-md bg-surface-2 px-1.5 py-0.5 text-ink-2 sm:inline">
+            Esc
           </kbd>
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            aria-label="Close quick search"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <X size={18} aria-hidden />
+          </button>
         </div>
         <Command.List className="palette-list overflow-y-auto p-2">
           <Command.Empty className="type-subhead px-3 py-6 text-center text-ink-2">
-            No matches. Try fewer letters.
+            No results for that search. Try fewer words.
           </Command.Empty>
 
           <Command.Group heading="Agents" className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:type-caption [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-ink-2">
@@ -137,10 +160,16 @@ export function CommandPalette({
             ))}
           </Command.Group>
         </Command.List>
-        <div className="flex items-center gap-4 border-t border-line px-4 py-2 type-caption text-ink-2">
-          <span>↑↓ navigate</span>
-          <span>↵ open</span>
-          <span>esc close</span>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-2 type-caption text-ink-2">
+          <span>
+            <span aria-hidden>↑↓</span> Navigate
+          </span>
+          <span>
+            <span aria-hidden>↵</span> Open
+          </span>
+          <span>
+            <span aria-hidden>Esc</span> Close
+          </span>
         </div>
       </Command>
     </div>

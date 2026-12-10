@@ -96,9 +96,9 @@ export function TryIt({
                   key={s}
                   type="button"
                   onClick={() => void start(s)}
-                  className="rounded-pill bg-surface-2 px-3 py-1.5 type-subhead transition-colors duration-fast hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
+                  className="inline-flex min-h-11 max-w-full items-center rounded-pill bg-surface-2 px-4 py-2 text-left type-subhead transition-colors duration-fast hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  {s}
+                  <span className="min-w-0">{s}</span>
                 </button>
               ))}
             </div>

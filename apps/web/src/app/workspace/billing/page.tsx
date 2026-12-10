@@ -139,7 +139,7 @@ export default function BillingPage() {
           </section>
 
           <section aria-label="Invoices" className="mt-10 border-t border-line pt-8">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="type-title-3">Invoices</h2>
               <Button variant="plain" size="small" onClick={() => setLimitsOpen(true)}>
                 Spending limits
@@ -147,12 +147,12 @@ export default function BillingPage() {
             </div>
             <ul className="mt-3 divide-y divide-line">
               {(invoices.data?.items ?? []).map((inv) => (
-                <li key={inv.id} className="flex items-center gap-3 py-3">
-                  <span className="type-subhead min-w-0 flex-1 truncate">
+                <li key={inv.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
+                  <span className="type-subhead min-w-0 flex-1 basis-40">
                     {formatExactDate(inv.date)}
                     <span className="text-ink-2"> · {inv.state}</span>
                   </span>
-                  <span className="type-subhead tabular-nums">{formatMoney(inv.amountMinor, inv.currency)}</span>
+                  <span className="type-subhead shrink-0 tabular-nums">{formatMoney(inv.amountMinor, inv.currency)}</span>
                   <Button variant="tonal" size="small" onClick={() => downloadInvoice(inv.id, inv.amountMinor, inv.date)}>
                     <DownloadSimple size={14} aria-hidden /> Receipt
                   </Button>
@@ -168,12 +168,12 @@ export default function BillingPage() {
             <h2 className="type-title-3">Recent activity</h2>
             <ul className="mt-3 divide-y divide-line">
               {(ledger.data?.items ?? []).slice(0, 8).map((e) => (
-                <li key={e.id} className="flex items-center gap-3 py-2.5">
-                  <span className="type-subhead min-w-0 flex-1 truncate">
+                <li key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5">
+                  <span className="type-subhead min-w-0 flex-1 basis-40" title={e.label}>
                     {e.label}
                     <span className="text-ink-2"> · {formatExactDate(e.at)}</span>
                   </span>
-                  <span className="type-subhead tabular-nums">
+                  <span className="type-subhead shrink-0 tabular-nums">
                     {e.amountMinor >= 0 ? "+" : ""}
                     {formatMoney(e.amountMinor, e.currency)}
                   </span>

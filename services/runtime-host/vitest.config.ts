@@ -19,6 +19,10 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],
+    // Serial files: suites share one live PostgreSQL and the global
+    // setup applies idempotent DDL per file — parallel files deadlock
+    // on concurrent DDL (observed in full-gate runs, D13 polish batch).
+    fileParallelism: false,
     // Applies runtime-host migrations 0001-0004 idempotently when
     // DATABASE_URL is set (fresh-DB self-sufficiency, D13 fresh clone).
     setupFiles: ["test/setup.ts"],

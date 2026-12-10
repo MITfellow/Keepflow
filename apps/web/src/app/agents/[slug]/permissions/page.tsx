@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { CaretRight } from "phosphor-react";
+import { CaretRight, Warning } from "phosphor-react";
 import { useAgent } from "@/lib/api/hooks";
 import { PageHeader } from "@/components/shell/AppShell";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Progress";
+import { StateBlock } from "@/components/ui/Feedback";
 import { PermissionGroups } from "@/components/domain/Permissions";
 import { summarizePermissions } from "@/lib/permission-summary";
 
@@ -18,6 +19,20 @@ export default function PermissionsPage() {
   const agent = useAgent(slug);
   const a = agent.data;
 
+  if (agent.isError || (!agent.isLoading && !a)) {
+    return (
+      <>
+        <PageHeader title="Permissions" />
+        <StateBlock
+          icon={<Warning size={64} weight="light" aria-hidden />}
+          title="Agent could not load"
+          body="Check your connection and try again, or browse the store to find it again."
+          action={<Button variant="tonal" onClick={() => void agent.refetch()}>Retry</Button>}
+        />
+      </>
+    );
+  }
+
   if (agent.isLoading || !a) {
     return (
       <>
@@ -27,6 +42,7 @@ export default function PermissionsPage() {
           <Skeleton className="h-24 w-full rounded-lg" />
           <Skeleton className="h-24 w-full rounded-lg" />
         </div>
+        <span role="status" className="sr-only">Loading permissions</span>
       </>
     );
   }
@@ -35,10 +51,10 @@ export default function PermissionsPage() {
     <>
       <PageHeader title="Permissions" />
       <div className="flex items-center gap-4">
-        <AgentAvatar agentId={a.avatarSeed} size={64} />
-        <div>
-          <h2 className="type-title-2">{a.name}</h2>
-          <p className="type-subhead text-ink-2">by {a.publisher.name}</p>
+        <AgentAvatar agentId={a.avatarSeed} size={64} className="shrink-0" />
+        <div className="min-w-0">
+          <h2 className="type-title-2 truncate">{a.name}</h2>
+          <p className="type-subhead truncate text-ink-2">by {a.publisher.name}</p>
         </div>
       </div>
       <p className="type-body mt-5 max-w-2xl">{summarizePermissions(a.permissions)}</p>
@@ -55,9 +71,9 @@ export default function PermissionsPage() {
                 ["Shared with third parties", a.dataHandling.thirdPartySharing ? (a.dataHandling.sharedWith ?? []).join(", ") || "Yes" : "No"],
                 ["Used to train models", a.dataHandling.usedForTraining ? "Yes" : "No"],
               ].map(([k, v]) => (
-                <div key={k} className="flex items-center justify-between gap-4 py-3">
-                  <span className="type-headline">{k}</span>
-                  <span className="type-subhead text-ink-2">{v}</span>
+                <div key={k} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
+                  <span className="type-headline shrink-0">{k}</span>
+                  <span className="type-subhead min-w-0 text-right text-ink-2 [overflow-wrap:anywhere]">{v}</span>
                 </div>
               ))}
             </>
@@ -68,10 +84,10 @@ export default function PermissionsPage() {
         <p className="type-subhead">
           Want a different setup? Permissions can be narrowed after adding — open Configure from your workspace, or change them any time later.
         </p>
-        <Button asChild variant="tonal" className="mt-3">
+        <Button asChild variant="tonal" className="mt-3 max-w-full">
           <Link href={`/agents/${a.slug}`}>
-            Back to {a.name}
-            <CaretRight size={15} aria-hidden />
+            Back to agent overview
+            <CaretRight size={15} aria-hidden className="shrink-0" />
           </Link>
         </Button>
       </div>

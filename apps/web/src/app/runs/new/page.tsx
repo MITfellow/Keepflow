@@ -125,16 +125,20 @@ function Composer() {
             <button
               key={c}
               type="button"
-              onClick={() => {
-                setTask(c);
-                void run(c);
-              }}
-              className="rounded-pill bg-surface-2 px-3 py-1.5 type-subhead transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
+              onClick={() => setTask(c)}
+              aria-pressed={task === c}
+              className={cn(
+                "inline-flex min-h-11 items-center rounded-pill px-4 py-2 type-subhead transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent",
+                task === c ? "bg-ink text-bg" : "bg-surface-2",
+              )}
             >
               {c}
             </button>
           ))}
         </div>
+        <p className="type-footnote mt-2 text-ink-2">
+          Tap a suggestion to fill the task box. Nothing runs until you tap Run.
+        </p>
 
         {attachments.length > 0 ? (
           <ul className="mt-3 flex flex-wrap gap-2" aria-label="Attachments">
@@ -144,9 +148,9 @@ function Composer() {
                   type="button"
                   onClick={() => setAttachments(attachments.filter((x) => x !== name))}
                   aria-label={`Remove ${name}`}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-pill bg-surface-2 px-3 type-footnote focus-visible:outline-2 focus-visible:outline-accent"
+                  className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-pill bg-surface-2 px-3 type-footnote focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  {name} ×
+                  <span className="min-w-0 truncate">{name}</span> ×
                 </button>
               </li>
             ))}

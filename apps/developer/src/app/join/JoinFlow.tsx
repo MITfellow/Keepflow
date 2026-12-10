@@ -662,16 +662,23 @@ export function JoinFlow() {
           const n = index + 1;
           const isCurrent = n === step && !createdOrg;
           const isDone = n < step || Boolean(createdOrg);
+          const stateClass = isCurrent
+            ? " is-current"
+            : isDone
+              ? " is-done"
+              : " is-upcoming";
           return (
             <li
               key={title}
-              className={
-                isCurrent ? "step-progress-item is-current" : "step-progress-item"
-              }
+              className={`step-progress-item${stateClass}`}
               aria-current={isCurrent ? "step" : undefined}
             >
               Step {n}: {title}
-              {isDone && n < step ? " — done" : ""}
+              {isCurrent
+                ? " — current step"
+                : isDone
+                  ? " — done"
+                  : " — upcoming"}
             </li>
           );
         })}

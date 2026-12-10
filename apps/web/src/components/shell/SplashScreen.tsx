@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import { APP_NAME } from "@/lib/config";
 import { AppLogo } from "@/components/ui/AppLogo";
 import { cn } from "@/lib/cn";
@@ -10,13 +11,38 @@ import { cn } from "@/lib/cn";
  * The rainbow gradient lives only inside this brand asset — UI chrome
  * stays neutral per the design system (decision D-F10).
  */
-export function SplashScreen({ leaving }: { leaving: boolean }) {
+export function SplashScreen({
+  leaving,
+  onDismiss,
+}: {
+  leaving: boolean;
+  /** Optional owner-controlled dismiss; tap/click and the safety timer also dismiss locally. */
+  onDismiss?: () => void;
+}) {
+  const [dismissed, setDismissed] = React.useState(false);
+
+  // Safety net: never trap users behind the logo if the parent stalls.
+  React.useEffect(() => {
+    const t = setTimeout(() => setDismissed(true), 3000);
+    return () => clearTimeout(t);
+  }, []);
+
+  const gone = leaving || dismissed;
+
   return (
     <div
-      aria-hidden={leaving}
+      role="status"
+      aria-label="Loading AgentStore"
+      aria-hidden={gone}
+      onClick={() => {
+        if (!gone) {
+          setDismissed(true);
+          onDismiss?.();
+        }
+      }}
       className={cn(
         "fixed inset-0 z-palette flex flex-col items-center justify-center gap-4 bg-bg transition-opacity duration-base ease-standard motion-reduce:transition-none",
-        leaving ? "pointer-events-none opacity-0" : "opacity-100",
+        gone ? "pointer-events-none opacity-0" : "cursor-pointer opacity-100",
       )}
     >
       <AppLogo size={112} plain />

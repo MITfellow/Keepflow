@@ -5,6 +5,7 @@
  * Primitives live at /design; this page shows how they compose into
  * storefront pieces (rows, cards, rank deltas, avatars, skeletons).
  */
+import { PageHeader } from "@/components/shell/AppShell";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { Skeleton } from "@/components/ui/Progress";
 import { AgentCard } from "@/components/domain/AgentCard";
@@ -32,8 +33,9 @@ export default function GalleryPage() {
   const items = agents.data?.items ?? [];
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-5 py-8">
-      <h1 className="type-title-1">Component gallery</h1>
+    <>
+      <PageHeader title="Component gallery" />
+      <div className="mx-auto w-full max-w-3xl">
       <p className="type-body mb-10 text-ink-2">
         Domain components fed by the live catalog query (mock or real API,
         per environment). Primitives — buttons, controls, fields, sheets —
@@ -58,12 +60,14 @@ export default function GalleryPage() {
       </GallerySection>
 
       <GallerySection title="Agent card">
-        {items[0] ? (
+        {agents.isPending ? (
+          <Skeleton className="h-56 w-full max-w-sm" />
+        ) : items[0] ? (
           <div className="max-w-sm">
             <AgentCard agent={items[0]} />
           </div>
         ) : (
-          <Skeleton className="h-56 w-full max-w-sm" />
+          <p className="type-subhead text-ink-2">No published agents to show yet.</p>
         )}
       </GallerySection>
 
@@ -88,6 +92,7 @@ export default function GalleryPage() {
           </span>
         </div>
       </GallerySection>
-    </main>
+      </div>
+    </>
   );
 }

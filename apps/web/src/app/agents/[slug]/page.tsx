@@ -235,6 +235,12 @@ export default function AgentDetailPage() {
     return peers.length ? peers.reduce((s, x) => s + (x.successRate ?? 0), 0) / peers.length : null;
   })();
 
+  const languageNames = a.languages.map((l) => l.toUpperCase());
+  const languageValue = [
+    ...languageNames.slice(0, 3),
+    ...(languageNames.length > 3 ? [`+${languageNames.length - 3}`] : []),
+  ].join(" · ");
+
   const stats: StatCell[] = [
     {
       label: "Rating",
@@ -243,8 +249,11 @@ export default function AgentDetailPage() {
     },
     {
       label: "Success rate",
-      value: a.successRate === null ? "Not enough runs yet" : `${a.successRate.toFixed(0)}%`,
-      sub: `n=${formatNumber(a.successSample)}`,
+      value: a.successRate === null ? "—" : `${a.successRate.toFixed(0)}%`,
+      sub:
+        a.successRate === null
+          ? `Not enough runs yet · n=${formatNumber(a.successSample)}`
+          : `n=${formatNumber(a.successSample)}`,
     },
     {
       label: "Avg task time",
@@ -263,9 +272,12 @@ export default function AgentDetailPage() {
     {
       label: "Model tier",
       value: a.capabilityTier === "fast-small" ? "Fast" : a.capabilityTier === "balanced" ? "Balanced" : "Deep",
-      sub: a.capabilityTier,
     },
-    { label: "Languages", value: a.languages.map((l) => l.toUpperCase()).join(" · ") },
+    {
+      label: "Languages",
+      value: languageValue,
+      sub: languageNames.length > 3 ? `${languageNames.length} languages` : undefined,
+    },
   ];
 
   const usedTools = (tools.data?.items ?? []).filter((t) => a.toolsUsed.includes(t.slug));
@@ -301,7 +313,8 @@ export default function AgentDetailPage() {
         style={{ backdropFilter: "blur(20px) saturate(180%)" }}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <AgentAvatar agentId={a.avatarSeed} size={28} />
+          <AgentAvatar agentId={a.avatarSeed} size={28} className="shrink-0" />
+          <span className="type-headline min-w-0 truncate">{a.name}</span>
         </div>
         <AddButton agentId={a.id} idleLabel={idleLabelFor(a)} reserveLabel="Join Waitlist" size="small" onAdd={openAdd} onOpen={() => router.push(`/runs/new?agent=${a.slug}`)} />
       </div>
@@ -312,12 +325,12 @@ export default function AgentDetailPage() {
         <div className="min-w-0 flex-1">
           <h1 className="type-large-title">{a.name}</h1>
           <p className="type-body mt-1 text-ink-2">{a.tagline}</p>
-          <p className="type-subhead mt-1.5 flex items-center gap-1.5">
-            <Link href={`/publishers/${a.publisher.slug}`} className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+          <p className="type-subhead mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <Link href={`/publishers/${a.publisher.slug}`} className="max-w-full min-w-0 truncate font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
               {a.publisher.name}
             </Link>
             {a.publisher.verified ? (
-              <span className="inline-flex items-center gap-1 text-ink-2" title="Publisher identity verified by AgentStore">
+              <span className="inline-flex shrink-0 items-center gap-1 text-ink-2" title="Publisher identity verified by AgentStore">
                 <ShieldCheck size={16} weight="fill" aria-hidden className="text-accent-text" />
                 <span className="type-footnote">Verified</span>
               </span>
@@ -401,9 +414,18 @@ export default function AgentDetailPage() {
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
           </div>
-          <p className="type-footnote mt-3 text-ink-2">{a.pricing.displayText}</p>
+          <p className="type-subhead mt-3 font-medium text-ink-2 tabular-nums">{a.pricing.displayText}</p>
         </div>
       </header>
+
+      {a.suspended ? (
+        <div className="mt-4 flex items-start gap-3 rounded-lg bg-surface-2 p-4" role="status">
+          <Warning size={20} weight="fill" aria-hidden className="mt-0.5 shrink-0 text-warning" />
+          <p className="type-subhead">
+            {td("noLongerAvailable")} {td("noLongerBody")}
+          </p>
+        </div>
+      ) : null}
 
       {/* 2. Stats */}
       <div className="mt-10 border-y border-line py-4">
@@ -446,7 +468,7 @@ export default function AgentDetailPage() {
           aria-expanded={descOpen}
           className="type-subhead mt-2 inline-flex items-center gap-1 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
         >
-          {descOpen ? "Show less" : "more"}
+          {descOpen ? "Show less" : "Read more"}
           <CaretDown size={14} className={cn("transition-transform duration-fast", descOpen && "rotate-180")} aria-hidden />
         </button>
       </section>
@@ -490,7 +512,7 @@ export default function AgentDetailPage() {
       <section aria-label="Permissions and data" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
         <h2 className="type-title-2">{td("permissionsAndData")}</h2>
         <p className="type-body mt-3 max-w-2xl">{summarizePermissions(a.permissions)}</p>
-        <div className="mt-4">
+        <div className="mt-4 max-w-3xl">
           <PermissionGroups
             permissions={a.permissions}
             dataRows={
@@ -523,7 +545,7 @@ export default function AgentDetailPage() {
             <span className="ml-2 text-ink-3">Editorial placement — not a rating or ranking.</span>
           </p>
         ) : null}
-        <div className="flex items-end justify-between gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
           <h2 className="type-title-2">{td("benchmarks")}</h2>
           <button
             type="button"
@@ -563,13 +585,13 @@ export default function AgentDetailPage() {
             </div>
             <ul className="mt-6 divide-y divide-line">
               {a.evalSuites.map((suite) => (
-                <li key={suite.name} className="flex items-center justify-between py-2.5">
-                  <span className="flex items-center gap-2">
-                    <Flask size={17} aria-hidden className="text-ink-2" />
-                    <span className="type-subhead font-medium">{suite.name}</span>
-                    <span className="type-footnote text-ink-2">v{suite.version}</span>
+                <li key={suite.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Flask size={17} aria-hidden className="shrink-0 text-ink-2" />
+                    <span className="type-subhead min-w-0 truncate font-medium">{suite.name}</span>
+                    <span className="type-footnote shrink-0 text-ink-2">v{suite.version}</span>
                   </span>
-                  <span className="type-subhead tabular-nums">
+                  <span className="type-subhead shrink-0 tabular-nums">
                     {suite.score.toFixed(1)} <span className="text-ink-2">· {formatRelative(suite.date)}</span>
                   </span>
                 </li>
@@ -631,9 +653,9 @@ export default function AgentDetailPage() {
         <div className="reviews-grid grid gap-8">
           <div>
             <RatingSummary average={a.rating} count={a.ratingCount} histogram={histogram} />
-            <div className="mt-4 flex gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               <Button asChild variant="tonal">
-                <Link href={`/agents/${a.slug}/reviews`}>See All</Link>
+                <Link href={`/agents/${a.slug}/reviews`}>See all reviews</Link>
               </Button>
               <Button asChild variant="secondary">
                 <Link href={`/agents/${a.slug}/reviews#write`}>Write a review</Link>
@@ -715,9 +737,9 @@ export default function AgentDetailPage() {
             ["Free trial", a.pricing.trialRunCount ? `${a.pricing.trialRunCount} runs` : "None"],
             ["Runs completed", formatNumber(a.runsCompleted)],
           ].map(([k, v]) => (
-            <div key={k} className="flex items-center justify-between gap-4 px-4 py-2.5">
-              <dt className="type-subhead text-ink-2">{k}</dt>
-              <dd className="type-subhead text-right font-medium">{v}</dd>
+            <div key={k} className="flex items-start justify-between gap-4 px-4 py-2.5">
+              <dt className="type-subhead shrink-0 text-ink-2">{k}</dt>
+              <dd className="type-subhead min-w-0 text-right font-medium break-words">{v}</dd>
             </div>
           ))}
           {[
@@ -727,11 +749,11 @@ export default function AgentDetailPage() {
             ["Status page", a.statusUrl],
             ...(a.sourceUrl ? [["Source", a.sourceUrl] as [string, string]] : []),
           ].map(([k, href]) => (
-            <div key={k} className="flex items-center justify-between gap-4 px-4 py-2.5">
-              <dt className="type-subhead text-ink-2">{k}</dt>
-              <dd>
+            <div key={k} className="flex items-start justify-between gap-4 px-4 py-2.5">
+              <dt className="type-subhead shrink-0 text-ink-2">{k}</dt>
+              <dd className="min-w-0 text-right">
                 <a href={href} target="_blank" rel="noopener noreferrer" className="type-subhead font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
-                  Visit
+                  Visit {k}
                 </a>
               </dd>
             </div>
@@ -742,19 +764,19 @@ export default function AgentDetailPage() {
       {/* 15. Related */}
       <div className="mt-12 md:mt-16">
         {moreByPublisher.length > 0 ? (
-          <section aria-label="More by this publisher" className="mt-10">
+          <section aria-label="More by this publisher" className="mt-12 md:mt-16">
             <SectionHeader title={td("moreByPublisher")} />
             <RowShelf label="More by this publisher" agents={moreByPublisher} />
           </section>
         ) : null}
         {youMightLike.length > 0 ? (
-          <section aria-label="You might also like" className="mt-10">
+          <section aria-label="You might also like" className="mt-12 md:mt-16">
             <SectionHeader title={td("youMightLike")} />
             <RowShelf label="You might also like" agents={youMightLike} />
           </section>
         ) : null}
         {oftenTogether.length > 0 ? (
-          <section aria-label="Frequently added together" className="mt-10">
+          <section aria-label="Frequently added together" className="mt-12 md:mt-16">
             <SectionHeader title={td("oftenTogether")} />
             <RowShelf label="Frequently added together" agents={oftenTogether} />
           </section>
@@ -763,15 +785,6 @@ export default function AgentDetailPage() {
 
       {/* Sheets */}
       <InstallSheet agent={a} open={installOpen} onClose={() => setInstallOpen(false)} />
-
-      {a.suspended ? (
-        <div className="mt-6 flex items-start gap-3 rounded-lg bg-surface-2 p-4" role="status">
-          <Warning size={20} weight="fill" aria-hidden className="mt-0.5 shrink-0 text-warning" />
-          <p className="type-subhead">
-            {td("noLongerAvailable")} {td("noLongerBody")}
-          </p>
-        </div>
-      ) : null}
 
       <Sheet
         open={gateOpen}
@@ -916,14 +929,14 @@ function PlanCard({
   return (
     <div className="flex flex-col rounded-xl border border-line p-5">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="type-title-3">{name}</h3>
+        <h3 className="type-title-3 min-w-0">{name}</h3>
         {recommended ? (
-          <span className="rounded-pill bg-ink px-2 py-0.5 type-caption font-semibold text-bg">
+          <span className="shrink-0 rounded-pill bg-ink px-2 py-0.5 type-caption font-semibold text-bg">
             Most popular
           </span>
         ) : null}
       </div>
-      <p className="type-title-1 mt-2 tabular-nums">{price}</p>
+      <p className="type-title-1 mt-2 tabular-nums [overflow-wrap:anywhere]">{price}</p>
       <ul className="mt-3 flex flex-1 flex-col gap-1.5">
         {lines.map((l) => (
           <li key={l} className="type-subhead flex items-start gap-2 text-ink-2">

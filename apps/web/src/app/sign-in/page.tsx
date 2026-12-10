@@ -24,18 +24,27 @@ export default function SignInPage() {
   const { toast } = useToast();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [error, setError] = React.useState<string | null>(null);
+  const [emailError, setEmailError] = React.useState<string | null>(null);
+  const [passwordError, setPasswordError] = React.useState<string | null>(null);
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const [capsLock, setCapsLock] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+
+  const clearErrors = () => {
+    setEmailError(null);
+    setPasswordError(null);
+    setFormError(null);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    clearErrors();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setError("Enter a valid email address.");
+      setEmailError("Enter a valid email address.");
       return;
     }
     if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+      setPasswordError("Password must be at least 8 characters.");
       return;
     }
     setBusy(true);
@@ -44,7 +53,7 @@ export default function SignInPage() {
       toast("Welcome back.");
       router.push("/");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not sign in. Please try again.");
+      setFormError(err instanceof ApiError ? err.message : "Could not sign in. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -58,8 +67,8 @@ export default function SignInPage() {
   return (
     <div className="auth-col mx-auto flex w-full flex-col items-center px-4 pt-16 pb-16">
       <AppLogo size={56} />
-      <h1 className="type-large-title mt-5">{ta("signIn")}</h1>
-      <p className="type-subhead mt-1 text-ink-2">{ta("signInSub")}</p>
+      <h1 className="type-large-title mt-5 text-center">{ta("signIn")}</h1>
+      <p className="type-subhead mt-1 text-center text-ink-2">{ta("signInSub")}</p>
 
       <form onSubmit={submit} className="mt-8 flex w-full flex-col gap-4" noValidate>
         <TextField
@@ -67,17 +76,27 @@ export default function SignInPage() {
           type="email"
           autoComplete="email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => { setEmail(e.target.value); setEmailError(null); setFormError(null); }}
           placeholder="you@example.com"
+          error={emailError ?? undefined}
         />
         <TextField
           label={ta("password")}
           type="password"
           autoComplete="current-password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          error={error ?? undefined}
+          onChange={(e) => { setPassword(e.target.value); setPasswordError(null); setFormError(null); }}
+          onKeyDown={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+          onKeyUp={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+          helperText={capsLock ? "Caps Lock is on — your password may be typed in capitals." : undefined}
+          error={passwordError ?? undefined}
         />
+
+        {formError ? (
+          <p role="alert" className="type-footnote text-danger">
+            {formError}
+          </p>
+        ) : null}
 
         <Button type="submit" variant="primary" size="large" className="w-full" loading={busy}>
           {ta("continue")}
@@ -85,21 +104,21 @@ export default function SignInPage() {
       </form>
 
       {demoEnabled ? (
-        <div className="mt-6 flex w-full flex-col items-center gap-2">
+        <div className="mt-8 flex w-full flex-col items-center gap-2 border-t border-line pt-6">
           <Button
             type="button"
             variant="secondary"
             size="large"
             className="w-full"
             onClick={async () => {
-              setError(null);
+              clearErrors();
               setBusy(true);
               try {
                 await api.login({ email: "dev@agentstore.demo", password: "DemoDev12345!" });
                 toast("Signed in as demo developer.");
                 router.push("/");
               } catch (err) {
-                setError(err instanceof ApiError ? err.message : "Demo login failed. Is the API running?");
+                setFormError(err instanceof ApiError ? err.message : "Demo login failed. Is the API running?");
               } finally {
                 setBusy(false);
               }
@@ -107,17 +126,17 @@ export default function SignInPage() {
           >
             Demo login — explore as developer
           </Button>
-          <p className="type-subhead text-ink-3">Local demo account only.</p>
+          <p className="type-subhead text-center text-ink-3">Local demo account only.</p>
         </div>
       ) : null}
 
-      <div className="type-subhead mt-6 flex flex-col items-center gap-2 text-ink-2">
-        <a href="/forgot" className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+      <div className="type-subhead mt-6 flex flex-col items-center gap-1 text-ink-2">
+        <a href="/forgot" className="inline-flex min-h-11 items-center px-2 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
           {ta("forgotPassword")}
         </a>
-        <span>
+        <span className="inline-flex min-h-11 items-center px-2">
           {ta("newHere")}{" "}
-          <a href="/sign-up" className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+          <a href="/sign-up" className="ml-1 inline-flex min-h-11 items-center font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
             {ta("createAccount")}
           </a>
         </span>

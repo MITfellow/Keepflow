@@ -19,7 +19,7 @@ import type { RunStatus } from "@/lib/api/contract";
 const STATUS_LABEL: Record<RunStatus, string> = {
   queued: "Queued",
   running: "Running",
-  waiting_approval: "Needs approval",
+  waiting_approval: "Waiting for you",
   completed: "Completed",
   failed: "Failed",
   stopped: "Stopped",
@@ -37,7 +37,7 @@ const STATUS_DOT: Record<RunStatus, string> = {
 const FILTERS = [
   { value: "all", label: "All" },
   { value: "running", label: "Running" },
-  { value: "waiting_approval", label: "Needs approval" },
+  { value: "waiting_approval", label: "Waiting for you" },
   { value: "completed", label: "Completed" },
   { value: "failed", label: "Failed" },
 ] as const;
@@ -136,9 +136,21 @@ export default function RunsPage() {
             title="No runs yet"
             body={query || filter !== "all" ? "Nothing matches. Try a different filter." : "When you run an agent, it shows up here with its cost and result."}
             action={
-              <Button asChild variant="tonal">
-                <Link href="/agents">Browse agents</Link>
-              </Button>
+              query || filter !== "all" ? (
+                <Button
+                  variant="tonal"
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("all");
+                  }}
+                >
+                  Show all runs
+                </Button>
+              ) : (
+                <Button asChild variant="tonal">
+                  <Link href="/agents">Browse agents</Link>
+                </Button>
+              )
             }
           />
         ) : (
@@ -156,12 +168,16 @@ export default function RunsPage() {
                     >
                       <AgentAvatar agentId={r.agentSlug} size={40} />
                       <span className="min-w-0 flex-1">
-                        <span className="type-headline block truncate">{r.taskTitle}</span>
+                        <span className="type-headline block truncate" title={r.taskTitle}>{r.taskTitle}</span>
                         <span className="type-footnote flex items-center gap-1.5 text-ink-2">
-                          <span aria-hidden className={cn("block h-1.5 w-1.5 rounded-full", STATUS_DOT[r.status])} />
-                          {STATUS_LABEL[r.status]}
+                          <span aria-hidden className={cn("block h-1.5 w-1.5 shrink-0 rounded-full", STATUS_DOT[r.status])} />
+                          <span className={cn("shrink-0", r.status === "waiting_approval" && "font-medium text-ink")}>
+                            {STATUS_LABEL[r.status]}
+                          </span>
                           <span aria-hidden>·</span>
-                          <span title={formatExactDate(r.startedAt)}>{formatRelative(r.startedAt)}</span>
+                          <span className="shrink-0" title={formatExactDate(r.startedAt)}>{formatRelative(r.startedAt)}</span>
+                          <span aria-hidden>·</span>
+                          <span className="min-w-0 truncate">{r.agentName}</span>
                         </span>
                       </span>
                       <span className="shrink-0 text-right">

@@ -187,10 +187,10 @@ export default function StrikesPage() {
             <tbody>
               {strikes.map((strike) => (
                 <tr key={strike.id}>
-                  <td>{strike.orgId ?? "—"}</td>
-                  <td>{strike.agentSlug ?? "Organization-wide"}</td>
-                  <td>{strike.reason ?? "—"}</td>
-                  <td>
+                  <td data-label="Organization">{strike.orgId ?? "—"}</td>
+                  <td data-label="Agent">{strike.agentSlug ?? "Organization-wide"}</td>
+                  <td data-label="Reason">{strike.reason ?? "—"}</td>
+                  <td data-label="Issued">
                     {strike.createdAt
                       ? new Date(strike.createdAt).toLocaleString()
                       : "—"}

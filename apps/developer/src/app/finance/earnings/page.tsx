@@ -148,7 +148,7 @@ export default function EarningsPage() {
               </p>
             ) : (
               <div className="finance-table-wrap">
-                <table className="finance-table">
+                <table className="finance-table finance-table--stack">
                   <caption>
                     Earnings by period
                     {currency ? ` (${currency})` : ""}
@@ -170,20 +170,20 @@ export default function EarningsPage() {
                   <tbody>
                     {sortedPeriods.map((row) => (
                       <tr key={row.period}>
-                        <td>{row.period}</td>
-                        <td className="finance-money">
+                        <td data-label="Period">{row.period}</td>
+                        <td data-label="Gross" className="finance-money">
                           {formatMoneyMinor(
                             row.grossMinor,
                             row.currency ?? currency,
                           )}
                         </td>
-                        <td className="finance-money">
+                        <td data-label="Fee" className="finance-money">
                           {formatMoneyMinor(
                             row.feeMinor,
                             row.currency ?? currency,
                           )}
                         </td>
-                        <td className="finance-money">
+                        <td data-label="Net" className="finance-money">
                           {formatMoneyMinor(
                             row.netMinor,
                             row.currency ?? currency,
@@ -202,7 +202,7 @@ export default function EarningsPage() {
               <h2 id="earnings-agents-title">Earnings by agent</h2>
               <p>Per-agent breakdown reported by the service.</p>
               <div className="finance-table-wrap">
-                <table className="finance-table">
+                <table className="finance-table finance-table--stack">
                   <caption>Per-agent earnings breakdown</caption>
                   <thead>
                     <tr>
@@ -222,21 +222,21 @@ export default function EarningsPage() {
                   <tbody>
                     {agents.map((agent, index) => (
                       <tr key={`${agentLabel(agent)}-${agent.period ?? index}`}>
-                        <td>{agentLabel(agent)}</td>
-                        <td>{agent.period ?? "—"}</td>
-                        <td className="finance-money">
+                        <td data-label="Agent">{agentLabel(agent)}</td>
+                        <td data-label="Period">{agent.period ?? "—"}</td>
+                        <td data-label="Gross" className="finance-money">
                           {formatMoneyMinor(
                             agent.grossMinor,
                             agent.currency ?? currency,
                           )}
                         </td>
-                        <td className="finance-money">
+                        <td data-label="Fee" className="finance-money">
                           {formatMoneyMinor(
                             agent.feeMinor,
                             agent.currency ?? currency,
                           )}
                         </td>
-                        <td className="finance-money">
+                        <td data-label="Net" className="finance-money">
                           {formatMoneyMinor(
                             agent.netMinor,
                             agent.currency ?? currency,

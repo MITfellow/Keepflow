@@ -60,7 +60,7 @@ export function ToolRow({
               <button
                 type="button"
                 aria-label={`Manage ${tool.name}`}
-                className="flex h-9 w-9 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <DotsThree size={18} aria-hidden />
               </button>
@@ -68,7 +68,7 @@ export function ToolRow({
             <DropdownMenu.Portal>
               <DropdownMenu.Content align="end" sideOffset={6} className="z-dropdown w-48 rounded-md bg-surface p-1.5 shadow-e2">
                 <DropdownMenu.Item
-                  className="flex h-9 items-center rounded-md px-3 type-subhead text-danger outline-none data-[highlighted]:bg-surface-2"
+                  className="flex min-h-11 items-center rounded-md px-3 type-subhead text-danger outline-none data-[highlighted]:bg-surface-2"
                   onSelect={() => onDisconnect?.(tool)}
                 >
                   Disconnect

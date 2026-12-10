@@ -396,7 +396,7 @@ export default function FinancePage() {
             </p>
           ) : (
             <div className="finance-table-wrap">
-              <table className="finance-table">
+              <table className="finance-table finance-table--stack">
                 <caption>
                   Latest {latestPeriods.length} earnings{" "}
                   {latestPeriods.length === 1 ? "period" : "periods"}
@@ -419,20 +419,20 @@ export default function FinancePage() {
                 <tbody>
                   {latestPeriods.map((row) => (
                     <tr key={row.period}>
-                      <td>{row.period}</td>
-                      <td className="finance-money">
+                      <td data-label="Period">{row.period}</td>
+                      <td data-label="Gross" className="finance-money">
                         {formatMoneyMinor(
                           row.grossMinor,
                           row.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td className="finance-money">
+                      <td data-label="Fee" className="finance-money">
                         {formatMoneyMinor(
                           row.feeMinor,
                           row.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td className="finance-money">
+                      <td data-label="Net" className="finance-money">
                         {formatMoneyMinor(
                           row.netMinor,
                           row.currency ?? earningsCurrency,
@@ -522,7 +522,7 @@ export default function FinancePage() {
             </p>
           ) : (
             <div className="finance-table-wrap">
-              <table className="finance-table">
+              <table className="finance-table finance-table--stack">
                 <caption>Your statements</caption>
                 <thead>
                   <tr>
@@ -545,33 +545,33 @@ export default function FinancePage() {
                 <tbody>
                   {statements.map((statement) => (
                     <tr key={statement.id}>
-                      <td>{statement.period}</td>
-                      <td className="finance-money">
+                      <td data-label="Period">{statement.period}</td>
+                      <td data-label="Gross" className="finance-money">
                         {formatMoneyMinor(
                           statement.grossMinor,
                           statement.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td className="finance-money">
+                      <td data-label="Fee" className="finance-money">
                         {formatMoneyMinor(
                           statement.feeMinor,
                           statement.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td className="finance-money">
+                      <td data-label="Net" className="finance-money">
                         {formatMoneyMinor(
                           statement.netMinor,
                           statement.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td>
+                      <td data-label="Status">
                         <Badge tone={statusTone(statement.status)}>
                           {stateLabel(statement.status)}
                         </Badge>
                       </td>
-                      <td>{formatFinanceDateTime(statement.createdAt)}</td>
-                      <td>{formatFinanceDateTime(statement.finalizedAt)}</td>
-                      <td>
+                      <td data-label="Created">{formatFinanceDateTime(statement.createdAt)}</td>
+                      <td data-label="Finalized">{formatFinanceDateTime(statement.finalizedAt)}</td>
+                      <td data-label="Actions">
                         {isDraft(statement) ? (
                           <Button
                             type="button"

@@ -309,15 +309,15 @@ export default function ConfigurePage() {
           <p className="type-subhead mt-1 text-ink-2">Sites this agent may visit. Empty means public web rules apply.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {domains.map((d) => (
-              <span key={d} className="inline-flex h-9 items-center gap-1.5 rounded-pill bg-surface-2 px-3 type-mono">
-                {d}
+              <span key={d} className="inline-flex min-h-11 items-center gap-1 rounded-pill bg-surface-2 pr-1 pl-3 type-mono">
+                <span className="max-w-44 truncate">{d}</span>
                 <button
                   type="button"
                   aria-label={`Remove ${d}`}
                   onClick={() => setDomains(domains.filter((x) => x !== d))}
-                  className="flex h-6 w-6 items-center justify-center rounded-full text-ink-2 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  <X size={12} weight="bold" aria-hidden />
+                  <X size={14} weight="bold" aria-hidden />
                 </button>
               </span>
             ))}
@@ -364,14 +364,24 @@ export default function ConfigurePage() {
         <section aria-label="Danger zone" className="border-t border-line pt-6">
           <h3 className="type-title-3 text-danger">Danger zone</h3>
           <div className="mt-3 flex flex-col divide-y divide-line">
-            <div className="flex items-center justify-between py-3">
-              <span className="type-body">{inst.state === "paused" ? "Resume this agent" : "Pause this agent"}</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+              <span className="type-body min-w-0 flex-1">
+                {inst.state === "paused" ? "Resume this agent" : "Pause this agent"}
+                <span className="type-footnote block text-ink-2">
+                  {inst.state === "paused" ? "It can run again on its schedule." : "It will not run until you resume it. Nothing is deleted."}
+                </span>
+              </span>
               <Button variant="secondary" onClick={() => void togglePause()}>
                 {inst.state === "paused" ? "Resume" : "Pause"}
               </Button>
             </div>
-            <div className="flex items-center justify-between py-3">
-              <span className="type-body">Remove from your workspace</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+              <span className="type-body min-w-0 flex-1">
+                Remove from your workspace
+                <span className="type-footnote block text-ink-2">
+                  Deletes its schedule, files, and settings. Past runs stay in your history.
+                </span>
+              </span>
               <Button variant="destructive-plain" onClick={() => setConfirmRemove(true)}>
                 Remove
               </Button>
@@ -406,13 +416,15 @@ export default function ConfigurePage() {
         title={`Remove ${a.name}?`}
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="plain" onClick={() => setConfirmRemove(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => void remove()}>Remove agent</Button>
+            <Button variant="plain" onClick={() => setConfirmRemove(false)}>Keep agent</Button>
+            <Button variant="destructive-plain" onClick={() => void remove()}>Remove agent</Button>
           </div>
         }
       >
         <p className="type-body text-ink-2">
-          Its schedule, files, and settings will be deleted. Past runs and charges stay in your history and audit log.
+          {a.name} will be removed from your workspace and will no longer run. Its schedule,
+          files, and settings will be deleted. Past runs and charges stay in your history and
+          audit log. You can add it again any time.
         </p>
       </Sheet>
     </>

@@ -69,12 +69,15 @@ export default function AgentReviewsPage() {
       <PageHeader title="Ratings and Reviews" />
       {a ? (
         <div className="flex items-center gap-4">
-          <Link href={`/agents/${a.slug}`} aria-label={`Back to ${a.name}`} className="rounded-xl focus-visible:outline-2 focus-visible:outline-accent">
+          <Link href={`/agents/${a.slug}`} aria-label={`Back to ${a.name}`} className="shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-accent">
             <AgentAvatar agentId={a.avatarSeed} size={64} />
           </Link>
-          <div>
-            <h2 className="type-title-2">{a.name}</h2>
-            <p className="type-subhead text-ink-2">{a.tagline}</p>
+          <div className="min-w-0 flex-1">
+            <h2 className="type-title-2 truncate">{a.name}</h2>
+            <p className="type-subhead truncate text-ink-2">{a.tagline}</p>
+            <Link href={`/agents/${a.slug}`} className="type-subhead mt-0.5 inline-block font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+              Back to agent overview
+            </Link>
           </div>
         </div>
       ) : null}
@@ -110,7 +113,7 @@ export default function AgentReviewsPage() {
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value as SortKey)}
-                className="h-9 appearance-none rounded-pill bg-surface-2 pr-9 pl-4 type-subhead font-medium focus:outline-none focus:ring-2 focus:ring-accent"
+                className="h-11 appearance-none rounded-pill bg-surface-2 pr-9 pl-4 type-subhead font-medium focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 {SORTS.map(([v, label]) => (
                   <option key={v} value={v}>{label}</option>
@@ -132,7 +135,7 @@ export default function AgentReviewsPage() {
             </Chip>
           </div>
 
-          <p className="type-footnote mt-4 text-ink-2">
+          <p className="type-footnote mt-4 text-ink-2 tabular-nums">
             {formatNumber(filtered.length)} {filtered.length === 1 ? "review" : "reviews"}
           </p>
 

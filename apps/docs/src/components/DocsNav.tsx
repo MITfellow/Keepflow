@@ -40,20 +40,8 @@ export function DocsNav() {
   return (
     <nav aria-label="Documentation">
       {GROUPS.map((group) => (
-        <div key={group.heading} style={{ marginBottom: "var(--space-4)" }}>
-          <p
-            style={{
-              margin: "0 0 var(--space-2)",
-              padding: "0 var(--space-3)",
-              fontSize: 13,
-              fontWeight: 700,
-              color: "var(--ink-3)",
-              textTransform: "uppercase",
-              letterSpacing: "0.04em",
-            }}
-          >
-            {group.heading}
-          </p>
+        <div key={group.heading} className="docs-nav-group">
+          <p className="docs-nav-heading">{group.heading}</p>
           {group.links.map((link) => (
             <a
               key={link.href}
