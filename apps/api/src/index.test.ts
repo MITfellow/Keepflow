@@ -52,4 +52,18 @@ describe("configFromEnv", () => {
     expect(cfg.databaseConfigured).toBe(true);
     expect(cfg.modelProviderConfigured).toBe(false);
   });
+
+  it("default CORS origins cover every local app origin (storefront + portals)", () => {
+    const cfg = configFromEnv({});
+    for (const origin of [
+      "http://127.0.0.1:3100",
+      "http://localhost:3100",
+      "http://127.0.0.1:3300",
+      "http://localhost:3300",
+      "http://127.0.0.1:3301",
+      "http://localhost:3301",
+    ]) {
+      expect(cfg.corsOrigins).toContain(origin);
+    }
+  });
 });

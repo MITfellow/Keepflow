@@ -85,7 +85,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ApiConfig {
   const pick = (key: string) => Boolean(env[key]?.trim());
   // CORS: explicit allowlist only (credentials are used for sessions);
   // a wildcard is refused and falls back to local-dev origins.
-  const defaults = ["http://127.0.0.1:3100", "http://localhost:3100"];
+  const defaults = [
+    "http://127.0.0.1:3100",
+    "http://localhost:3100",
+    "http://127.0.0.1:3300",
+    "http://localhost:3300",
+    "http://127.0.0.1:3301",
+    "http://localhost:3301",
+  ];
   const parsed = (env.CORS_ORIGIN ?? "")
     .split(",")
     .map((s) => s.trim())
