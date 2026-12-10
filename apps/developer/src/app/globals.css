@@ -1554,6 +1554,195 @@ a:hover {
   line-height: var(--density-body-leading);
 }
 
+/* ---- D9 Finance: earnings, statements, payouts, holds, KYB (token-only) ---- */
+.finance-subnav {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-6);
+  padding: 0;
+}
+
+.finance-subnav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  font-size: var(--density-body-size);
+  font-weight: 600;
+}
+
+.finance-subnav a:hover {
+  text-decoration: none;
+  background: var(--surface-2);
+}
+
+.finance-table-wrap {
+  overflow-x: auto;
+  margin: 0 0 var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.finance-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--density-body-size);
+  line-height: var(--density-body-leading);
+}
+
+.finance-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding: var(--space-3) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.finance-table th,
+.finance-table td {
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  vertical-align: top;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.finance-table thead th {
+  background: var(--surface-2);
+  border-top: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.finance-money {
+  text-align: right !important;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.finance-badge-row {
+  display: inline-flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.finance-inline-confirm {
+  margin: 0 0 var(--space-6);
+  padding: var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  max-width: 62ch;
+}
+
+.finance-inline-confirm p {
+  margin: 0 0 var(--space-3);
+}
+
+.finance-note-list {
+  margin: 0 0 var(--space-6);
+  padding-left: var(--space-6);
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+}
+
+.finance-hold-list {
+  list-style: none;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.finance-hold-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  min-height: var(--row-height);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.finance-hold-row:first-child {
+  border-top: 0;
+}
+
+.finance-hold-main {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.finance-meta {
+  color: var(--text-2);
+  font-size: 14px;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+/* ---- D12 preview channels: one-time token panel (token-only) ---- */
+.preview-token-panel {
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: var(--space-4) var(--space-6);
+  margin: 0 0 var(--space-6);
+  max-width: 72ch;
+}
+
+.preview-token-panel h3 {
+  font-size: var(--density-body-size);
+  line-height: var(--density-body-leading);
+  margin: 0 0 var(--space-3);
+}
+
+.preview-token-panel p {
+  margin: 0 0 var(--space-3);
+}
+
+.preview-token-label {
+  display: block;
+  font-weight: 600;
+  font-size: var(--density-body-size);
+  margin: 0 0 var(--space-2);
+}
+
+.preview-token-value {
+  display: block;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.preview-token-actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0 0 var(--space-3);
+}
+
+.preview-channel-meta {
+  color: var(--text-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.preview-email {
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -1566,4 +1755,124 @@ a:hover {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ---- D11 engagement: support threads, reviews, webhooks (token-only) ---- */
+.engagement-table-wrap {
+  overflow-x: auto;
+  margin: 0 0 var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.engagement-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--density-body-size);
+  line-height: var(--density-body-leading);
+}
+
+.engagement-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding: var(--space-3) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.engagement-table th,
+.engagement-table td {
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  vertical-align: top;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.engagement-table thead th {
+  background: var(--surface-2);
+  border-top: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.engagement-message-list,
+.engagement-review-list,
+.engagement-webhook-list {
+  list-style: none;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.engagement-message,
+.engagement-review,
+.engagement-webhook {
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+.engagement-message:first-child,
+.engagement-review:first-child,
+.engagement-webhook:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.engagement-message p,
+.engagement-review p {
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.engagement-message-meta,
+.engagement-review-meta {
+  color: var(--text-2);
+  font-size: 14px;
+  display: flex;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.engagement-publisher-response {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--success);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  max-width: 72ch;
+}
+
+.engagement-webhook {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  min-height: var(--row-height);
+}
+
+.engagement-webhook-main {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.engagement-webhook-url {
+  margin: 0 0 var(--space-2);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.engagement-webhook-actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.engagement-secret-banner {
+  border-left: 3px solid var(--warning);
 }

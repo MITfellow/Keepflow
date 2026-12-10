@@ -2,6 +2,16 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-10 — Batch D9 + D11 + D12 integrated (parallel build-out, coordinator-wired)
+
+- **D9 Finance:** statements (immutable finalize, idempotent generate), test-mode payouts (KYB-gated, holds, failure injection), disputes with labelled test reversals, reconciliation, honest KYB `not_configured`; finance UI (hub/earnings/payouts/tax). Migrations 0028+0031.
+- **D11 Engagement:** consumer reports + reviewer triage, attributed review responses, support inbox, consent run-shares with redaction proofs, signed webhooks (vault secrets, SSRF at save+send, backoff/dead/auto-disable, worker running); engagement + reports UIs. Migration 0029.
+- **D12 Preview:** channels/invites (hashed tokens, atomic redeem→pinned install), preview-source recorder runs excluded from public stats, editorial picks end-to-end (contracts `editorial` field + storefront badge); channel manager UI. Migration 0030.
+- **Coordinator fixes:** central route wiring (finance/engagement/preview), `GET holds`, duplicate-registration test artifact removed (engagement guarded first-wins for injected deps), spec at 117 paths.
+- **Verified:** D9 20 tests, D11 18, D12 6 + live smoke (statement/dispute/hold, SSRF 422, invite→redeem→run) + root `pnpm verify` **exit 0**. Evidence: `docs/evidence/portal-batch-d9-d12.md`.
+- **Recorded debt:** real payout/KYB/refund rails absent (test-mode labelled); outbox→webhook consumer hook unwired; reports PATCH below decision-gate strength; schema fold-in for feature-local tables pending.
+- Next: D13 hardening + release candidate (rate-limit generalization, abuse simulation, load/soak/chaos, a11y audit, fresh-clone G1–G14, final audit report) — the last portal milestone.
+
 ## 2026-12-10 — Batch integrated: D6 (CP4) + D7 + D8 + D10 + security-review fixes (parallel build-out)
 
 - **D6 CP4:** reviewer SSO+hardware-key gate (WebAuthn none/ES256, sign-count replay protection), tiered decisions (widening→senior+`requiresReapproval`, mandatory-eval gate), scheduled publish, staged rollout+guardrails, rollback/revoke/takedown, strikes/appeals (separation-of-duties), publisher threads, new-version loop; Review Console + Submissions live. Golden path proven live (403 without assertion → hardware-gated approve → public).

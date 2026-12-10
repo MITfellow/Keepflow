@@ -948,42 +948,6 @@ paths:
       responses:
         "201": { description: Created }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/webhooks/{webhookId}:
-    parameters:
-      - { $ref: "#/components/parameters/OrgId" }
-      - { name: webhookId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid" } }
-    patch:
-      tags: [engagement]
-      summary: Update webhook endpoint (If-Match required)
-      x-required-scopes: [webhooks:manage]
-      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/IfMatch" } ]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object }
-      responses:
-        "200": { description: OK }
-        default: { $ref: "#/components/responses/Problem" }
-    delete:
-      tags: [engagement]
-      summary: Disable/delete webhook endpoint
-      x-required-scopes: [webhooks:manage]
-      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
-      responses:
-        "204": { description: Deleted }
-        default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/webhooks/{webhookId}:test:
-    parameters:
-      - { $ref: "#/components/parameters/OrgId" }
-      - { name: webhookId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid" } }
-    post:
-      tags: [engagement]
-      summary: Send test delivery (data.test=true envelope)
-      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
-      responses:
-        "200": { description: Queued }
-        default: { $ref: "#/components/responses/Problem" }
   /dev/v1/organizations/{orgId}/tokens:
     parameters: [ { $ref: "#/components/parameters/OrgId" } ]
     get:
@@ -1539,6 +1503,478 @@ paths:
     delete:
       tags: [organizations]
       summary: Remove a CI trusted publisher (D7, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/earnings:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: Earnings by period (run-derived gross/fee/net; D9, implemented)
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/statements:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List publisher statements (D9, implemented)
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [money]
+      summary: Generate a monthly statement (idempotent; finalized immutable; D9, implemented)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [period], properties: { period: { type: string }, currency: { type: string } } }
+      responses:
+        "201": { description: Created }
+        "200": { description: Already generated }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/statements/{statementId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: statementId, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [money]
+      summary: Get a statement (D9, implemented)
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/statements/{statementId}/finalize:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: statementId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [money]
+      summary: Finalize a statement (immutable thereafter; D9, implemented)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: OK }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/payouts:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List payouts (D9, implemented)
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [money]
+      summary: Request payout for a finalized statement (test-mode provider; KYB-gated; D9, implemented)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [statementId], properties: { statementId: { type: string } } }
+      responses:
+        "201": { description: Created }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/holds:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List finance holds (D9, implemented)
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [money]
+      summary: Place a finance hold (owner/admin; D9, implemented)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [amountMinor, reason], properties: { amountMinor: { type: integer }, reason: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/holds/{holdId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: holdId, in: path, required: true, schema: { type: string } } ]
+    delete:
+      tags: [money]
+      summary: Release a finance hold (D9, implemented)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/disputes:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List finance disputes (D9, implemented)
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [money]
+      summary: Open a refund/chargeback/payout-failure dispute (billing role; D9, implemented)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [kind, amountMinor], properties: { kind: { type: string, enum: [refund, chargeback, payout_failure] }, amountMinor: { type: integer }, currency: { type: string }, statementId: { type: string }, payoutId: { type: string }, reason: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/disputes/{disputeId}/resolve:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: disputeId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [money]
+      summary: Resolve a dispute (test-mode reversal is labelled; D9, implemented)
+      x-required-scopes: [finance:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [outcome], properties: { outcome: { type: string, enum: [resolved, rejected] }, note: { type: string } } }
+      responses:
+        "200": { description: OK }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/reconciliation:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: Reconciliation report (ledger balance + statement/payout checks; D9, implemented)
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/finance/kyb-status:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: KYB status (not_configured until a provider is selected; D9, implemented)
+      x-required-scopes: [finance:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/agents/{slug}/reports:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [engagement]
+      summary: Report an agent (consumer; D11, implemented)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string }, details: { type: string }, version: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/reports:
+    get:
+      tags: [engagement]
+      summary: List consumer reports for triage (reviewer gate; D11, implemented)
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/reports/{reportId}:
+    parameters: [ { name: reportId, in: path, required: true, schema: { type: string } } ]
+    patch:
+      tags: [engagement]
+      summary: Set report status (reviewer gate; D11, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [status], properties: { status: { type: string, enum: [open, triaged, resolved, dismissed] } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/reviews/{reviewId}/response:
+    parameters: [ { name: reviewId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [engagement]
+      summary: Publisher response to a consumer review (one per review; D11, implemented)
+      x-required-scopes: [support:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string } } }
+      responses:
+        "201": { description: Created }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/support/threads:
+    post:
+      tags: [engagement]
+      summary: Open a support thread (consumer; D11, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [agentSlug, subject], properties: { agentSlug: { type: string }, subject: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/support/threads/{threadId}/messages:
+    parameters: [ { name: threadId, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [engagement]
+      summary: Read a support thread (consumer, own workspace; D11, implemented)
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [engagement]
+      summary: Consumer reply in a support thread (D11, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/support/threads:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [engagement]
+      summary: List support threads for the organization (D11, implemented)
+      x-required-scopes: [support:write]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/support/threads/{threadId}/messages:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: threadId, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [engagement]
+      summary: Read a support thread (publisher side; D11, implemented)
+      x-required-scopes: [support:write]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [engagement]
+      summary: Publisher reply in a support thread (D11, implemented)
+      x-required-scopes: [support:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/share:
+    parameters: [ { name: runId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [engagement]
+      summary: Create a consent-scoped run share (workspace owner; D11, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [organizationId], properties: { organizationId: { type: string }, scope: { type: string } } }
+      responses:
+        "201": { description: Created (token shown once) }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/share/revoke:
+    parameters: [ { name: runId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [engagement]
+      summary: Revoke a run share (D11, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [shareId], properties: { shareId: { type: string } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/support/shared/{token}:
+    parameters: [ { name: token, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [engagement]
+      summary: Resolve a shared-run link (public; redacted view; D11, implemented)
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/webhooks:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [engagement]
+      summary: List webhook endpoints (D11, implemented)
+      x-required-scopes: [webhooks:manage]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [engagement]
+      summary: Create a webhook endpoint (public https only; secret shown once; D11, implemented)
+      x-required-scopes: [webhooks:manage]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [url], properties: { url: { type: string }, events: { type: array, items: { type: string } } } }
+      responses:
+        "201": { description: Created }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/webhooks/{endpointId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: endpointId, in: path, required: true, schema: { type: string } } ]
+    delete:
+      tags: [engagement]
+      summary: Delete a webhook endpoint (D11, implemented)
+      x-required-scopes: [webhooks:manage]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/webhooks/{endpointId}/test:
+    parameters: [ { name: endpointId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [engagement]
+      summary: Send a test delivery (D11, implemented)
+      x-required-scopes: [webhooks:manage]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/preview-channels:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [listings]
+      summary: List preview channels (D12, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [listings]
+      summary: Create a preview channel pinned to a version (D12, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [agentSlug, version], properties: { agentSlug: { type: string }, version: { type: string }, name: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/preview-channels/{channelId}/close:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: channelId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [listings]
+      summary: Close a preview channel (D12, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/preview-channels/{channelId}/invites:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: channelId, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [listings]
+      summary: List preview invites (D12, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [listings]
+      summary: Mint a preview invite (token shown once; D12, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [email], properties: { email: { type: string }, ttlDays: { type: integer } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/preview/{token}/redeem:
+    parameters: [ { name: token, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [listings]
+      summary: Redeem a preview invite (signed-in invitee; installs pinned version; D12, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/preview/runs:
+    get:
+      tags: [listings]
+      summary: List own preview runs (D12, implemented)
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [listings]
+      summary: Record a preview run (dry-run recorder, source=preview; D12, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [slug, task], properties: { slug: { type: string }, task: { type: string }, token: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/admin/editorial-picks:
+    post:
+      tags: [listings]
+      summary: Set an editorial pick (platform admin; D12, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [agentSlug], properties: { agentSlug: { type: string }, placement: { type: string }, label: { type: string }, notes: { type: string } } }
+      responses:
+        "200": { description: OK }
+        "403": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/admin/editorial-picks/{agentSlug}:
+    parameters: [ { name: agentSlug, in: path, required: true, schema: { type: string } } ]
+    delete:
+      tags: [listings]
+      summary: Clear an editorial pick (platform admin; D12, implemented)
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       responses:
         "200": { description: OK }

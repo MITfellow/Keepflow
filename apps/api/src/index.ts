@@ -29,6 +29,10 @@ import { registerDevOidcExchangeRoutes } from "./routes/devOidcExchange.js";
 import { isOidcConfigured, oidcConfigFromEnv, type OidcConfig } from "./auth/oidc.js";
 import { registerDevReviewRoutes } from "./routes/devReview.js";
 import { registerDevPricingRoutes } from "./routes/devPricing.js";
+import { registerDevFinanceRoutes } from "./routes/devFinance.js";
+import { registerDevEngagementRoutes } from "./routes/devEngagement.js";
+import { registerDevPreviewRoutes } from "./routes/devPreview.js";
+import { startWebhookWorker } from "./engagement/service.js";
 import { registerDevAnalyticsRoutes } from "./routes/devAnalytics.js";
 import { startUploadSweeper } from "./catalog/uploads.js";
 import { publishDueScheduled } from "./catalog/reviewDecisions.js";
@@ -206,6 +210,9 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     // Pricing (D8) + analytics rollups (D10): registered by coordinator
     // after parallel build-out; tables are feature-local drizzle defs.
     registerDevPricingRoutes(instance, { databaseUrl: config.databaseUrl });
+    registerDevFinanceRoutes(instance, { databaseUrl: config.databaseUrl });
+    registerDevEngagementRoutes(instance, { databaseUrl: config.databaseUrl, oidcConfigured: isOidcConfigured(config.sso) });
+    registerDevPreviewRoutes(instance, { databaseUrl: config.databaseUrl });
     registerDevAnalyticsRoutes(instance, config.databaseUrl);
     // Outbox relay (D3): drains release events every 2s. Started only
     // with a database configured; failures to start are logged, never
@@ -222,6 +229,11 @@ export function buildApp(config: ApiConfig): FastifyInstance {
           const sweeper = startUploadSweeper(relayDb);
           instance.addHook("onClose", async () => {
             sweeper.stop();
+          });
+          // Webhook delivery worker (D11): due deliveries every 30s.
+          const webhookWorker = startWebhookWorker(relayDb);
+          instance.addHook("onClose", async () => {
+            webhookWorker.stop();
           });
           // Scheduled publishes (D6): sweep due submissions every 30s.
           // Unref'd so it never keeps a process (or test run) alive.
