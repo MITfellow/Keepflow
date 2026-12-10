@@ -9,7 +9,7 @@ export const metadata: Metadata = {
     template: "%s — Review Console",
   },
   description:
-    "Internal-only review console for AgentStore reviewers. D0 shell: no queue data is connected yet; reviewer SSO + hardware key gate lands in D6.",
+    "Internal-only review console for AgentStore reviewers. Reviewer SSO + hardware-key step-up are checked server-side on every review call.",
   robots: { index: false, follow: false },
 };
 

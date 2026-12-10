@@ -233,6 +233,145 @@ a:hover {
   font-size: 14px;
 }
 
+/* D6 review additions — token references only; no new raw colors. */
+.page-wide {
+  max-width: 1120px;
+}
+
+.form-stack {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.input,
+.textarea,
+.select {
+  min-height: 44px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  padding: var(--space-2) var(--space-3);
+}
+
+.textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.actions-row {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-4);
+}
+
+.btn-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.btn-danger {
+  background: var(--text);
+  color: var(--surface);
+}
+
+.alert {
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--bg-grouped);
+  color: var(--text);
+  padding: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.alert p {
+  margin: 0 0 var(--space-2);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 var(--space-3);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--surface);
+}
+
+.badge-danger {
+  background: var(--text);
+  color: var(--surface);
+  border-color: var(--text);
+}
+
+.badge-warn {
+  background: var(--bg-grouped);
+  color: var(--text);
+  border-color: var(--text-2);
+}
+
+.queue-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: var(--space-4);
+}
+
+.queue-table th,
+.queue-table td {
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-3);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.queue-table th {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.case-panel {
+  margin-top: var(--space-6);
+}
+
+.thread-list {
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  margin: var(--space-3) 0;
+  padding: 0;
+}
+
+.thread-item {
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  padding: var(--space-3) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  color: var(--text-2);
+  font-size: 14px;
+}
+
 @media (max-width: 640px) {
   .site-nav {
     margin-left: 0;

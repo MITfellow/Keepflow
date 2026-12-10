@@ -25,7 +25,9 @@ import { registerDevEvalsRoutes } from "./routes/devEvals.js";
 import { startOutboxRelay } from "./catalog/outbox.js";
 import { registerDevTokenRoutes } from "./routes/devTokens.js";
 import { registerDevOidcRoutes } from "./routes/devOidc.js";
-import { oidcConfigFromEnv, type OidcConfig } from "./auth/oidc.js";
+import { isOidcConfigured, oidcConfigFromEnv, type OidcConfig } from "./auth/oidc.js";
+import { registerDevReviewRoutes } from "./routes/devReview.js";
+import { publishDueScheduled } from "./catalog/reviewDecisions.js";
 import { registerTwoFactorRoutes } from "./routes/twoFactor.js";
 import { createDbTwoFactorStore } from "./auth/totpStore.js";
 import { errorResponses, jsonSchema } from "./openapi.js";
@@ -191,6 +193,12 @@ export function buildApp(config: ApiConfig): FastifyInstance {
       model: config.modelName,
     });
     registerDevTokenRoutes(instance, config.databaseUrl);
+    // Review Console (D6): SSO comes from the same config.sso the
+    // OIDC routes use; the reviewer gate fails closed in production
+    // when OIDC is not configured (catalog/reviewGate.ts).
+    registerDevReviewRoutes(instance, config.databaseUrl, {
+      oidcConfigured: isOidcConfigured(config.sso),
+    });
     // Outbox relay (D3): drains release events every 2s. Started only
     // with a database configured; failures to start are logged, never
     // fatal — the relay is unref'd and stopped on app close.
@@ -201,6 +209,22 @@ export function buildApp(config: ApiConfig): FastifyInstance {
           const relay = startOutboxRelay(relayDb);
           instance.addHook("onClose", async () => {
             relay.stop();
+          });
+          // Scheduled publishes (D6): sweep due submissions every 30s.
+          // Unref'd so it never keeps a process (or test run) alive.
+          const scheduledTimer = setInterval(() => {
+            void publishDueScheduled(relayDb).catch((err: unknown) => {
+              console.error(
+                JSON.stringify({
+                  msg: "scheduled publish sweep failed",
+                  error: String(err).slice(0, 200),
+                }),
+              );
+            });
+          }, 30_000);
+          scheduledTimer.unref();
+          instance.addHook("onClose", async () => {
+            clearInterval(scheduledTimer);
           });
         }
       } catch (err) {

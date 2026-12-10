@@ -142,6 +142,15 @@ export const agentVersions = pgTable(
     /** Local hashing embedding for semantic search (M13, pgvector). */
     embedding: vector("embedding", { dimensions: 384 }),
     publishedAt: timestamp("published_at", { withTimezone: true }),
+    /**
+     * Staged rollout + scheduling (D6, migration 0023): percent of
+     * installs the version is live for (null = not staged yet),
+     * rollout_state "full" | "staged" | "paused", and an approved
+     * future publish time (the version stays "submitted" until due).
+     */
+    rolloutPercent: integer("rollout_percent"),
+    rolloutState: text("rollout_state"),
+    scheduledPublishAt: timestamp("scheduled_publish_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [unique("agent_versions_agent_version_unique").on(table.agentId, table.version)],
@@ -1001,4 +1010,117 @@ export const evalRuns = pgTable(
     index("eval_runs_suite_created_idx").on(table.suiteId, table.createdAt),
     index("eval_runs_agent_created_idx").on(table.agentId, table.createdAt),
   ],
+);
+
+/* ------------------------------------------------------------------ */
+/* Review Console (D6, migration 0023): reviewer SSO + hardware-key   */
+/* enrollment (reviewer_access / reviewer_credentials), decision      */
+/* records with public/internal notes kept separate (review_decisions */
+/* reviewer_user_id nullable for system scheduled-publish rows),      */
+/* publisher<->reviewer threads (review_messages), and org discipline */
+/* (strikes / appeals). FKs restrictive except reviewer enrollment,   */
+/* which cascades with the reviewer user.                             */
+/* ------------------------------------------------------------------ */
+
+export const reviewerAccess = pgTable("reviewer_access", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  tier: text("tier").notNull(), // standard | senior
+  ssoSubject: text("sso_subject"),
+  enabled: boolean("enabled").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const reviewerCredentials = pgTable(
+  "reviewer_credentials",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    credentialId: text("credential_id").notNull().unique(),
+    publicKeyPem: text("public_key_pem").notNull(),
+    signCount: bigint("sign_count", { mode: "number" }).notNull().default(0),
+    label: text("label"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (table) => [index("reviewer_credentials_user_idx").on(table.userId)],
+);
+
+export const reviewDecisions = pgTable(
+  "review_decisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentVersionId: uuid("agent_version_id")
+      .notNull()
+      .references(() => agentVersions.id, { onDelete: "restrict" }),
+    reviewerUserId: uuid("reviewer_user_id").references(() => users.id, {
+      onDelete: "restrict",
+    }),
+    tier: text("tier"),
+    decision: text("decision").notNull(), // published|scheduled|changes_requested|rejected|suspended
+    publicMessage: text("public_message").notNull().default(""),
+    internalNotes: text("internal_notes").notNull().default(""),
+    requiresReapproval: boolean("requires_reapproval").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("review_decisions_version_created_idx").on(table.agentVersionId, table.createdAt)],
+);
+
+export const reviewMessages = pgTable(
+  "review_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    decisionId: uuid("decision_id")
+      .notNull()
+      .references(() => reviewDecisions.id, { onDelete: "restrict" }),
+    authorKind: text("author_kind").notNull(), // reviewer | publisher
+    authorId: text("author_id"),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("review_messages_decision_created_idx").on(table.decisionId, table.createdAt)],
+);
+
+export const strikes = pgTable(
+  "strikes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "restrict" }),
+    reason: text("reason").notNull(),
+    issuedBy: uuid("issued_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("strikes_organization_idx").on(table.organizationId)],
+);
+
+export const appeals = pgTable(
+  "appeals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    strikeId: uuid("strike_id")
+      .notNull()
+      .references(() => strikes.id, { onDelete: "restrict" }),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    submittedBy: uuid("submitted_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    body: text("body").notNull(),
+    status: text("status").notNull().default("open"), // open | decided
+    outcome: text("outcome"), // uphold | overturn
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "restrict" }),
+    decisionMessage: text("decision_message").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (table) => [index("appeals_status_created_idx").on(table.status, table.createdAt)],
 );

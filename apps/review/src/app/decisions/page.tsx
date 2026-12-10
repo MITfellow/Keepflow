@@ -10,17 +10,18 @@ export default function DecisionsPage() {
     <div className="page">
       <h1>Decisions</h1>
       <section className="panel" aria-labelledby="decisions-heading">
-        <h2 id="decisions-heading">Not connected yet</h2>
+        <h2 id="decisions-heading">No global decision history yet</h2>
         <p>
-          Decision history — one timeline per submission — will appear here
-          once D6 connects the review record.
+          Decision history is available per submission in the queue; a global
+          history endpoint lands later. There is no list-decisions endpoint in
+          this deployment, so this page lists nothing rather than inventing
+          one.
         </p>
         <p>
-          Until then there are no decisions to list, and nothing on this
-          page reports live data.
-        </p>
-        <p>
-          <Link href="/">Back to the review queue</Link>
+          Publishers see their own per-agent decision threads from the
+          developer portal. Reviewers work from the{" "}
+          <Link href="/">review queue</Link>, where each case shows its own
+          latest decision and message thread.
         </p>
       </section>
     </div>

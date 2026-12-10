@@ -673,3 +673,131 @@ export async function resolvePreviewToken(db: Db, token: string): Promise<Resolv
     },
   };
 }
+
+export interface CreateNewVersionInput {
+  orgId: string;
+  actorId: string;
+  slug: string;
+  newVersion: string;
+}
+
+export interface CreatedNewVersion {
+  id: string;
+  slug: string;
+  version: string;
+  state: string;
+  contentHash: string;
+  manifest: AgentDetail;
+}
+
+/**
+ * Create the next draft version of an org agent (D6): clone the latest
+ * version's manifest, set version=newVersion, rebuild the manifest
+ * versions array from the stored version rows (new current first,
+ * priors with current:false and their stored publishedAt/changelog),
+ * validate, and insert as "draft". 409 when the version already exists.
+ * This is the changes_requested loop's write path: a revision is always
+ * a NEW version (never an in-place reset of reviewed content).
+ */
+export async function createNewVersion(
+  db: Db,
+  input: CreateNewVersionInput,
+): Promise<CreatedNewVersion> {
+  await requireWriteMember(db, input.orgId, input.actorId);
+  const { agent } = await findOrgAgent(db, input.orgId, input.slug);
+
+  const existing = await db
+    .select({ id: agentVersions.id })
+    .from(agentVersions)
+    .where(and(eq(agentVersions.agentId, agent.id), eq(agentVersions.version, input.newVersion)));
+  if (existing[0]) {
+    throw new ListingError(409, "version_exists", `Version ${input.newVersion} already exists for this agent.`);
+  }
+
+  const rows = await db
+    .select()
+    .from(agentVersions)
+    .where(eq(agentVersions.agentId, agent.id))
+    .orderBy(desc(agentVersions.updatedAt), desc(agentVersions.createdAt));
+  const latest = rows[0];
+  if (!latest) throw new ListingError(404, "not_found", "Agent not found.");
+  const parsedLatest = AgentDetailSchema.safeParse(latest.manifest);
+  if (!parsedLatest.success) throw new ListingError(500, "server_error", "Stored listing is invalid.");
+
+  const priorEntries = rows
+    .filter((r) => r.version !== input.newVersion)
+    .map((r) => ({
+      version: r.version,
+      publishedAt: r.publishedAt ? r.publishedAt.toISOString() : "",
+      changelog: r.changelog ?? "",
+      current: false,
+    }));
+
+  let manifest: AgentDetail;
+  try {
+    manifest = validatePackage({
+      ...parsedLatest.data,
+      version: input.newVersion,
+      versions: [
+        { version: input.newVersion, publishedAt: "", changelog: "", current: true },
+        ...priorEntries,
+      ],
+    });
+  } catch (err) {
+    if (err instanceof PackageValidationError) {
+      throw new ListingError(
+        422,
+        "validation_failed",
+        "The new version did not pass validation. Fix the fields below and try again.",
+        err.issues.map((i) => ({ path: i.path, issue: i.code, message: i.message })),
+      );
+    }
+    throw err;
+  }
+
+  const hash = contentHashOf(manifest);
+  let insertedId: string;
+  try {
+    const [inserted] = await db
+      .insert(agentVersions)
+      .values({
+        agentId: agent.id,
+        version: manifest.version,
+        manifest,
+        changelog: "",
+        state: "draft",
+        contentHash: hash,
+        embedding: embedText(manifestSearchText(manifest)),
+      })
+      .returning({ id: agentVersions.id });
+    if (!inserted) throw new ListingError(500, "server_error", "Could not create the new version.");
+    insertedId = inserted.id;
+  } catch (err) {
+    if (err instanceof ListingError) throw err;
+    if (isUniqueViolation(err)) {
+      throw new ListingError(409, "version_exists", `Version ${input.newVersion} already exists for this agent.`);
+    }
+    throw err;
+  }
+
+  await recordAudit(db, {
+    actor: input.actorId,
+    action: "dev_agent.version_created",
+    target: "agent_version",
+    inputSummary: {
+      slug: input.slug,
+      version: manifest.version,
+      organizationId: input.orgId,
+      contentHash: hash.slice(0, 12),
+    },
+    result: "ok",
+  });
+  return {
+    id: insertedId,
+    slug: input.slug,
+    version: manifest.version,
+    state: "draft",
+    contentHash: hash,
+    manifest,
+  };
+}

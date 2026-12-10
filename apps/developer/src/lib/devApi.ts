@@ -1268,3 +1268,104 @@ export async function getEvalBaseline(
     items: Array.isArray(items) ? (items as EvalBaselineItem[]) : [],
   };
 }
+
+/* ---- D6 publisher review thread: decisions, strikes, new versions ---- */
+
+export interface ReviewDecisionMessageItem {
+  id?: string;
+  body?: string;
+  authorRole?: string;
+  authorId?: string;
+  createdAt?: string;
+  [key: string]: unknown;
+}
+
+export interface ReviewDecisionItem {
+  id: string;
+  decision: string;
+  versionId?: string;
+  version?: string;
+  publicMessage?: string | null;
+  requiresReapproval?: boolean;
+  messages?: ReviewDecisionMessageItem[];
+  createdAt?: string;
+  [key: string]: unknown;
+}
+
+export interface AgentStrikeItem {
+  id: string;
+  orgId?: string;
+  agentSlug?: string | null;
+  reason?: string;
+  createdAt?: string;
+  [key: string]: unknown;
+}
+
+export interface CreatedAgentVersion {
+  version: string;
+  state?: string;
+  slug?: string;
+  [key: string]: unknown;
+}
+
+function normalizeItems<T>(result: unknown): { items: T[] } {
+  if (Array.isArray(result)) {
+    return { items: result as T[] };
+  }
+  const items = asRecord(result)["items"];
+  return { items: Array.isArray(items) ? (items as T[]) : [] };
+}
+
+export async function listReviewDecisions(
+  orgId: string,
+  slug: string,
+): Promise<{ items: ReviewDecisionItem[] }> {
+  const result = await devApiRequest<unknown>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/review-decisions`,
+  );
+  return normalizeItems<ReviewDecisionItem>(result);
+}
+
+export async function replyReviewDecision(
+  orgId: string,
+  slug: string,
+  decisionId: string,
+  body: string,
+): Promise<ReviewDecisionMessageItem> {
+  return devApiRequest<ReviewDecisionMessageItem>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/review-decisions/${seg(decisionId)}/messages`,
+    { method: "POST", body: { body } },
+  );
+}
+
+export async function createAgentVersion(
+  orgId: string,
+  slug: string,
+  version: string,
+): Promise<CreatedAgentVersion> {
+  return devApiRequest<CreatedAgentVersion>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/versions`,
+    { method: "POST", body: { version } },
+  );
+}
+
+export async function listAgentStrikes(
+  orgId: string,
+  slug: string,
+): Promise<{ items: AgentStrikeItem[] }> {
+  const result = await devApiRequest<unknown>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/strikes`,
+  );
+  return normalizeItems<AgentStrikeItem>(result);
+}
+
+export async function submitStrikeAppeal(
+  orgId: string,
+  strikeId: string,
+  body: string,
+): Promise<Record<string, unknown>> {
+  return devApiRequest<Record<string, unknown>>(
+    `/dev/v1/organizations/${seg(orgId)}/strikes/${seg(strikeId)}/appeals`,
+    { method: "POST", body: { body } },
+  );
+}
