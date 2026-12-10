@@ -517,6 +517,12 @@ export default function AgentDetailPage() {
 
       {/* 9. Benchmarks */}
       <section aria-label="Benchmarks and evaluations" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
+        {a.editorial ? (
+          <p className="type-subhead mb-4">
+            <span className="rounded-full border border-line px-3 py-1 text-sm text-ink-2">{a.editorial.label}</span>
+            <span className="ml-2 text-ink-3">Editorial placement — not a rating or ranking.</span>
+          </p>
+        ) : null}
         <div className="flex items-end justify-between gap-4">
           <h2 className="type-title-2">{td("benchmarks")}</h2>
           <button

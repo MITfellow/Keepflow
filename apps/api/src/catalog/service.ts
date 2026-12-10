@@ -8,6 +8,7 @@ import {
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
 import { agents, agentVersions, publishers, agentFiles, evalResults, evalRuns } from "../db/schema.js";
+import { pgTable, text, uuid } from "drizzle-orm/pg-core";
 import { contentHashOf } from "./canonical.js";
 import { embedText, manifestSearchText } from "../search/embedding.js";
 import { assertEditable, assertTransition } from "./lifecycle.js";
@@ -20,6 +21,20 @@ import { validatePackage } from "./validate.js";
  * public catalog reads. Published versions are immutable; public reads
  * only ever expose published, non-suspended versions.
  */
+
+/**
+ * Editorial picks (D12, migration 0030): defined locally here (and
+ * canonically in preview/service.ts) because schema.ts is owned by
+ * the coordinator for this slice; the coordinator folds both into
+ * schema.ts at wiring. Only the public surfacing columns are read
+ * in catalog reads (placement/label — never notes/creator).
+ */
+const editorialPicks = pgTable("editorial_picks", {
+  id: uuid("id"),
+  agentId: uuid("agent_id"),
+  placement: text("placement"),
+  label: text("label"),
+});
 
 export class ImportError extends Error {
   constructor(
@@ -546,6 +561,33 @@ export async function getAgentDetail(
         date: r.createdAt.toISOString(),
       }));
     }
+  }
+
+  // D12 editorial surfacing: attach the platform curation record
+  // (placement/label only) when one exists for this agent. Additive
+  // and omitted when none is set. NOTE: the HTTP response schema
+  // for this detail (AgentDetailSchema in routes/catalog.ts) does
+  // not yet declare `editorial`, so Fastify serialization strips it
+  // until the coordinator extends the contracts schema — the field
+  // is present on the service-layer return value.
+  try {
+    const pickRows = await db
+      .select({ placement: editorialPicks.placement, label: editorialPicks.label })
+      .from(editorialPicks)
+      .where(eq(editorialPicks.agentId, agent.id))
+      .limit(1);
+    const pick = pickRows[0];
+    if (pick?.placement && pick?.label) {
+      (detail as AgentDetail & { editorial?: { placement: string; label: string } }).editorial = {
+        placement: pick.placement,
+        label: pick.label,
+      };
+    }
+  } catch (err) {
+    // Pre-0030 databases have no editorial_picks table; catalog
+    // reads must keep working there (editorial degrades to absent).
+    const errText = `${String(err)} ${String((err as { cause?: unknown })?.cause ?? "")} ${String((err as { code?: unknown })?.code ?? "")}`;
+    if (!/editorial_picks/.test(errText) && !/42P01/.test(errText)) throw err;
   }
   return detail;
 }

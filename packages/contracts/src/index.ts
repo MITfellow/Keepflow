@@ -129,6 +129,7 @@ export const AgentDetailSchema = AgentSummarySchema.extend({
   sourceUrl: z.string().nullable(),
   trialRunsLeft: z.number().int().nonnegative().nullable(),
   suspended: z.boolean().optional(),
+  editorial: z.object({ placement: z.string(), label: z.string() }).optional(),
   media: z.object({
     screenshots: z.array(z.string()).optional(),
     video: z.string().nullable().optional(),
