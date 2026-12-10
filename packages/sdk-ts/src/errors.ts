@@ -230,6 +230,14 @@ export class SagaIncompleteError extends AgentStoreError {
   }
 }
 
+/** Child run failed without a typed error body (05 App.A `CHILD_FAILED` subcode). */
+export class ChildAgentFailedError extends AgentStoreError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super("internal", message, { subcode: "child_failed", ...opts });
+    this.name = "ChildAgentFailedError";
+  }
+}
+
 /** Checkpoint state exceeds the configured checkpoint byte cap. */
 export class CheckpointTooLargeError extends AgentStoreError {
   constructor(message: string, opts: AgentStoreErrorOptions = {}) {
@@ -365,6 +373,9 @@ export function agentErrorFromWire(body: ArpErrorBodyLike): AgentStoreError {
   }
   if (body.code === "payload_too_large" && subcode === "checkpoint_too_large") {
     return new CheckpointTooLargeError(body.message, opts);
+  }
+  if (subcode === "child_failed") {
+    return new ChildAgentFailedError(body.message, opts);
   }
   if (body.code === "taint_violation" && subcode === "secret_exposure") {
     return new SecretExposureError(body.message, opts);

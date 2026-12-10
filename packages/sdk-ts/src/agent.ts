@@ -32,8 +32,10 @@ import {
 } from "./transport.js";
 import {
   AgentContextImpl,
+  normalizeExactAgentRef,
   validateWithSchema,
   type AgentContext,
+  type AgentRef,
   type HistoryEventLike,
   type ModelTier,
   type SchemaLike,
@@ -53,6 +55,8 @@ export interface AgentDefinition<I, O> {
   output: SchemaLike<O>;
   tiers?: ModelTier[];
   tools?: ReadonlyArray<ToolRef<unknown, unknown>>;
+  /** Declared child/composable pins (manifest `children[]`; 05 §2.15/App.C). Exact pins only. */
+  children?: readonly AgentRef[];
   run(ctx: AgentContext<I>): Promise<O> | O;
 }
 
@@ -87,7 +91,12 @@ export function defineAgent<I, O>(def: AgentDefinition<I, O>): AgentDefinition<I
       { subcode: "reserved_input_field" },
     );
   }
-  return Object.freeze({ ...def, name });
+  // Declared child pins are validated eagerly (exact pin or nothing, App.C).
+  const children =
+    def.children !== undefined
+      ? Object.freeze(def.children.map((c, i) => normalizeExactAgentRef(c, `defineAgent children[${i}]`)))
+      : undefined;
+  return Object.freeze({ ...def, name, ...(children !== undefined ? { children } : {}) });
 }
 
 export interface ServeOptions {
@@ -98,7 +107,7 @@ export interface ServeOptions {
   signal?: AbortSignal;
 }
 
-const DEFAULT_CAPABILITIES: readonly string[] = ["durable_replay"];
+const DEFAULT_CAPABILITIES: readonly string[] = ["durable_replay", "children", "a2a", "triggers"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -147,7 +156,7 @@ export async function serve<I, O>(
   const loopPromise = session.startReceiveLoop();
 
   const defMode = normalizeAgentMode(agentDef.mode);
-  const defaultCaps = defMode === "checkpoint" ? ["checkpoint"] : [...DEFAULT_CAPABILITIES];
+  const defaultCaps = defMode === "checkpoint" ? ["checkpoint", "children", "a2a", "triggers"] : [...DEFAULT_CAPABILITIES];
   const connectOpts: ConnectOptions = {
     ...(opts.sdk !== undefined ? { sdk: opts.sdk } : {}),
     capabilities: [...(opts.capabilities ?? defaultCaps)],
@@ -324,6 +333,7 @@ export async function serve<I, O>(
         input: validatedInput,
         ...(agentDef.tiers !== undefined ? { tiers: agentDef.tiers } : {}),
         ...(agentDef.tools !== undefined ? { tools: agentDef.tools } : {}),
+        ...(agentDef.children !== undefined ? { children: agentDef.children } : {}),
         grantedCapabilities: granted,
         limits,
         abortController,

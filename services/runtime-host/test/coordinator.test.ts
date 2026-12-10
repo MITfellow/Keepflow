@@ -294,9 +294,11 @@ describe("(d) secret.get existence-hiding + $secret_ref substitution into declar
     expect(gateway.calls).toHaveLength(1);
     expect((gateway.calls[0]?.args as Record<string, unknown>)["credential"]).toBe("s3cr3t-value-xyz");
     // ...but the agent-visible result (fake gateway echoes args) is redacted.
+    // M5: canonical marker is [REDACTED:secret] (06 §6) — assertion updated
+    // to the new marker with identical intent (value absent, marker visible).
     const goodRespJson = JSON.stringify(agent.responsesById.get(goodSlot.id as string));
     expect(goodRespJson).not.toContain("s3cr3t-value-xyz");
-    expect(goodRespJson).toContain("[redacted]");
+    expect(goodRespJson).toContain("[REDACTED:secret]");
   });
 });
 

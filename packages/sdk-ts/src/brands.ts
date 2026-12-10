@@ -117,6 +117,22 @@ export function hasSecretLabel(value: unknown): boolean {
 }
 
 /**
+ * True when any node other than a SecretHandle / `$secret_ref` slot object
+ * is branded `secret` — i.e. plain secret-labelled data (for example a host
+ * tool result stamped `["secret"]`). Credential-slot handles are the only
+ * sanctioned secret carriage into `tool.call`; plain secret-branded data
+ * must throw before the wire even at slot-capable sinks.
+ */
+export function hasSecretBrandedData(value: unknown): boolean {
+  let found = false;
+  walkValues(value, (v) => {
+    if (found || v instanceof SecretHandle || isSecretRefObject(v)) return;
+    if (directLabels(v).includes("secret")) found = true;
+  });
+  return found;
+}
+
+/**
  * Throw SecretExposureError if the value contains a SecretHandle, a
  * `$secret_ref` object, or any object branded `secret`. Call BEFORE
  * serializing anything into a non-credential sink.

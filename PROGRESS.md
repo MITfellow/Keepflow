@@ -2,6 +2,17 @@
 
 Read this first at the start of every session. Updated after every meaningful unit of work.
 
+## 2026-12-10 — SDK M5 complete: security, budgets, multi-agent, tool servers — red-team gate passed
+
+- **Budgets:** PG two-phase ledger (migration 0004; atomic conditional reserve tested 50-way race: exactly 3×300 succeed against 1000 cap) with in-memory parity; settle actuals, release remainders; spawn escrow atomic.
+- **Taint/security:** host lineage fingerprints gate mutating/high-risk args (approval park or deny per policy), secret handles slot-only, model data-practice gating, `pii⊔tainted→secret` join; canary scrubber on every outbound sink (gateway receives real secret, agent frame sees `[REDACTED:secret]` — proven).
+- **Multi-agent:** real `spawn_child`/`agent.call` execution (real sdk-ts child E2E in `m5.test.ts`), exact-pin refs, intersect-or-deny attenuation, depth cap 8, revenue-split recorder hook (no money movement; catalog `composable` gate fail-closed until M6 manifests).
+- **Triggers:** schedule/webhook/event registration, cron subset via tick due-scan, keyed concurrency lanes (allow/skip/queue/cancel_previous/debounce), dead-letter store.
+- **Tool servers:** `@agentstore/tool-server` + `agentstore-tool-server` (Python) — typed tools, idempotency middleware (replay by call-count), dry-run contracts, streaming progress, MCP bridge both directions (wrap external MCP servers as `mcp.*` tools; expose AgentStore tools as MCP). Py risk vocab + validation code aligned to TS peer by coordinator.
+- **Red-team §24 A1–A5:** 11/11 passing (history poisoning, budget race wire+PG, taint exfiltration channels, fork-bomb/stream-DoS, mid-saga kill/resume LIFO exactly-once).
+- **Verified:** root `pnpm verify` **exit 0** — API 399 serial (new vitest timeouts config after a load-timeout cascade; assertions unchanged), runtime-host 138, sdk-ts 77, sdk-py 112, tool-servers 31+37, agent-ui 23, arp-spec 114, Go vet/build/test. Evidence: `docs/evidence/sdk-m5.md`.
+- Next: M6 Layer 2/3 patterns + templates, Studio Agent IR interpreter, local emulator + Dev Console + time-travel debugger, `@agentstore/test` harness, `agentstore eval`/`replay-test` in CLI.
+
 ## 2026-12-10 — SDK M4 complete: memory, artifacts, HITL, Agent UI + S-UI Run Console
 
 - **Host:** migration 0002/0003 — PG + in-memory memory stores at parity (namespaces run/session/user/agent/team with host-derived scope keys, CAS, TTL, deterministic recorded queries, export) and content-addressed artifacts (dedupe, range reads, 256 KiB spillover to `$artifact` refs); coordinator handlers for all `memory.*`/`artifact.*` methods.

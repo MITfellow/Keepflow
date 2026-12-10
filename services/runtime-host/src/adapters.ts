@@ -25,17 +25,27 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  HostError,
   ModelGatewayError,
   SandboxUnavailableError,
   ToolGatewayError,
   asRecord,
+  deepClone,
   isRecord,
+  makeErrorBody,
+  type AgentResolver,
+  type ChildAgentRunner,
+  type ChildRunRequest,
+  type ChildRunResult,
   type KernelDecision,
   type KernelEvaluateRequest,
   type KernelPolicy,
   type ModelGateway,
   type ModelGenerateRequest,
   type ModelGenerateResult,
+  type ResolvedAgent,
+  type RevenueLedger,
+  type RevenueSplitRecord,
   type SandboxRunner,
   type SandboxRunRequest,
   type SandboxRunResult,
@@ -449,5 +459,126 @@ export class ToolGatewayAdapter implements ToolGateway {
   private loadModule(): Promise<ModuleRecord | null> {
     this.modulePromise ??= loadAppsApiModule(this.opts.importCandidates ?? GATEWAY_SERVICE_CANDIDATES);
     return this.modulePromise;
+  }
+}
+
+// ------------------------------------------------------------ children (M5)
+
+/**
+ * Honest default child runner: no child sessions execute until a runner
+ * is explicitly injected (tests serve a real sdk-ts agent; production
+ * wiring is coordinator M6+ sandbox work). Never fakes a completion.
+ */
+export class UnavailableChildRunner implements ChildAgentRunner {
+  async run(_req: ChildRunRequest): Promise<ChildRunResult> {
+    throw new HostError(
+      makeErrorBody("unavailable", "child runner is not configured for this runtime host", {
+        retryable: true,
+        subcode: "child_runner_not_configured",
+      }),
+    );
+  }
+}
+
+// ------------------------------------------------------------ agent resolver (M5)
+
+/** In-memory AgentResolver for tests/dev fixtures. Keyed by agentId. */
+export class InMemoryAgentResolver implements AgentResolver {
+  private readonly entries = new Map<string, ResolvedAgent>();
+
+  constructor(entries: ResolvedAgent[] = []) {
+    for (const e of entries) this.register(e);
+  }
+
+  register(entry: ResolvedAgent): void {
+    this.entries.set(entry.agentId, entry);
+  }
+
+  async resolve(agentId: string, exactVersion?: string, digest?: string): Promise<ResolvedAgent | null> {
+    const entry = this.entries.get(agentId);
+    if (entry === undefined) return null;
+    if (exactVersion !== undefined && entry.exactVersion !== undefined && entry.exactVersion !== exactVersion) return null;
+    if (digest !== undefined && entry.digest !== undefined && entry.digest !== digest) return null;
+    return entry;
+  }
+}
+
+const CATALOG_SERVICE_CANDIDATES = [
+  "../../../apps/api/src/catalog/service.js",
+  "../../../apps/api/src/catalog/service.ts",
+] as const;
+
+/**
+ * AgentResolver over apps/api catalog `getAgentDetail(db, slug, version?)`
+ * (apps/api/src/catalog/service.ts) via the same dynamic-import seam as the
+ * kernel/tool adapters. Fail-closed: a missing module/db, an absent or
+ * unpublished listing, or an unrecognized shape resolves null (not_found
+ * at the call site). `composable` is only true when the detail/manifest
+ * explicitly declares it — apps/api manifests declare no such flag today,
+ * so catalog resolution fails closed to permission_denied until a
+ * composable declaration exists (M6/finance). Execution itself is never
+ * faked: the resolved runner is UnavailableChildRunner.
+ */
+export class CatalogAgentResolver implements AgentResolver {
+  private modulePromise: Promise<ModuleRecord | null> | null = null;
+
+  constructor(
+    private readonly db: unknown,
+    private readonly opts: { importCandidates?: readonly string[] } = {},
+  ) {}
+
+  async resolve(agentId: string, exactVersion?: string, digest?: string): Promise<ResolvedAgent | null> {
+    if (this.db === null || this.db === undefined) return null;
+    const mod = await this.loadModule();
+    const getAgentDetail = mod?.["getAgentDetail"];
+    if (typeof getAgentDetail !== "function") return null;
+    let detail: unknown;
+    try {
+      detail = await getAgentDetail(this.db, agentId, exactVersion);
+    } catch {
+      return null;
+    }
+    if (detail === null || detail === undefined || !isRecord(detail)) return null;
+    const manifest = isRecord(detail["manifest"]) ? (detail["manifest"] as Record<string, unknown>) : detail;
+    const versions = Array.isArray(detail["versions"]) ? (detail["versions"] as unknown[]) : [];
+    const current = versions.find((v) => isRecord(v) && v["current"] === true);
+    const resolvedVersion =
+      exactVersion ??
+      (typeof detail["version"] === "string" ? (detail["version"] as string) : undefined) ??
+      (isRecord(current) && typeof current["version"] === "string" ? (current["version"] as string) : undefined);
+    const resolvedDigest =
+      digest ??
+      (typeof detail["digest"] === "string" ? (detail["digest"] as string) : undefined) ??
+      (typeof detail["contentDigest"] === "string" ? (detail["contentDigest"] as string) : undefined) ??
+      (typeof manifest["digest"] === "string" ? (manifest["digest"] as string) : undefined);
+    void resolvedDigest;
+    return {
+      agentId,
+      ...(resolvedVersion !== undefined ? { exactVersion: resolvedVersion } : {}),
+      ...(resolvedDigest !== undefined ? { digest: resolvedDigest } : {}),
+      composable: detail["composable"] === true || manifest["composable"] === true,
+      ...(manifest["inputSchema"] !== undefined ? { inputSchema: manifest["inputSchema"] } : {}),
+      runner: new UnavailableChildRunner(),
+    };
+  }
+
+  private loadModule(): Promise<ModuleRecord | null> {
+    this.modulePromise ??= loadAppsApiModule(this.opts.importCandidates ?? CATALOG_SERVICE_CANDIDATES);
+    return this.modulePromise;
+  }
+}
+
+// ------------------------------------------------------------ revenue hook (M5)
+
+/**
+ * In-memory revenue-split recorder (dev/test sink for the S-072 hook).
+ * Records hook calls only — it never posts ledger entries or moves money.
+ * Production settlement is an apps/api billing-ledger adapter (M6+).
+ */
+export class InMemoryRevenueRecorder implements RevenueLedger {
+  readonly records: RevenueSplitRecord[] = [];
+
+  async recordSplit(rec: RevenueSplitRecord): Promise<void> {
+    this.records.push(deepClone(rec));
   }
 }

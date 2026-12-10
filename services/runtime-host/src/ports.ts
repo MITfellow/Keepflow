@@ -458,6 +458,8 @@ export interface ModelGenerateResult {
   /** Honest labelling: e.g. "deterministic-echo" for test/dev echo gateways. */
   providerKind?: string;
   costMinor?: number;
+  /** Gateway-declared output labels (host lineage takes the join with input labels). */
+  labels?: string[];
   usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
 }
 
@@ -742,4 +744,183 @@ export interface ArtifactStore {
   get(tenant: TenantRef, artifactId: string, opts?: ArtifactGetOptions): Promise<ArtifactGetResult | null>;
   list(tenant: TenantRef, opts?: ArtifactListOptions): Promise<ArtifactListResult>;
   delete(tenant: TenantRef, artifactId: string): Promise<boolean>;
+}
+
+// --------------------------------------------------------------------- budget ledger (SDK M5)
+// PG-backed run-budget ledger (migration 0004) with an in-memory parity
+// implementation. Amounts are integer minor units of the account currency
+// (S-067); this is the RUN budget ledger, not real-money movement (ADR-0009
+// boundary: revenue settlement hooks out via RevenueLedger, never posted here).
+
+export interface BudgetOpenInput {
+  currency: string;
+  /** Account total in minor units. */
+  totalMinor: number;
+}
+
+export interface BudgetReserveInput {
+  reservationId: string;
+  amountMinor: number;
+  currency?: string;
+  purpose?: string;
+  stepPath?: string;
+  expiresAtIso?: string | null;
+}
+
+export interface BudgetSplitResult {
+  parent: BudgetSnapshot;
+  child: BudgetSnapshot;
+  reservationId: string;
+}
+
+export interface BudgetLedger {
+  /** Idempotent account creation; returns the existing account when already open. */
+  open(key: RunKey, init: BudgetOpenInput): Promise<BudgetSnapshot>;
+  /** Atomic reserve: succeeds only when reserved+spent+amount <= total, else HostError(budget_exceeded). */
+  reserve(key: RunKey, input: BudgetReserveInput): Promise<BudgetSnapshot>;
+  /** Settle a reservation: spent += actualMinor, reserved -= full reservation amount, remainder released (S-062). */
+  settle(key: RunKey, reservationId: string, actualMinor: number): Promise<BudgetSnapshot>;
+  /** Release a reservation (fully, or amountMinor partially when given). */
+  release(key: RunKey, reservationId: string, amountMinor?: number): Promise<BudgetSnapshot>;
+  /** Escrow split: parent reserved += amount; child account created with total = amount. */
+  split(parentKey: RunKey, childKey: RunKey, amountMinor: number, opts?: { reservationId?: string; stepPath?: string }): Promise<BudgetSplitResult>;
+  /** Direct spend with no reservation (atomic budget check). */
+  spendDirect(key: RunKey, amountMinor: number): Promise<BudgetSnapshot>;
+  snapshot(key: RunKey): Promise<BudgetSnapshot | null>;
+  /** Release every open reservation (continueAsNew close, 04 §15.3). */
+  releaseAll(key: RunKey): Promise<BudgetSnapshot>;
+  /** Reset an account to a fresh total with reserved/spent zeroed (after releaseAll). */
+  resetAccount(key: RunKey, init: BudgetOpenInput): Promise<BudgetSnapshot>;
+  /** Copy an account's total+spent to a successor runId with reserved zeroed (carry.budget). */
+  copyAccount(fromKey: RunKey, toKey: RunKey): Promise<BudgetSnapshot>;
+  close?(): Promise<void>;
+}
+
+// --------------------------------------------------------------------- children / agent.call (SDK M5)
+
+export interface ChildRunRequest {
+  tenant: TenantRef;
+  parentRunId: string;
+  childRunId: string;
+  rootRunId: string;
+  /** 1-based spawn depth of this child (root = 0). */
+  depth: number;
+  agentId?: string;
+  agentVersion?: string;
+  input: unknown;
+  /** Attenuated scopes (host-computed parent ∩ requested; never widened). */
+  grantedScopes: string[];
+  capabilities: string[];
+  budgetCapMinor: number;
+  currency: string;
+  triggerId?: string;
+  source: "spawn_child" | "agent.call" | "trigger";
+}
+
+export interface ChildRunResult {
+  status: "completed" | "failed" | "cancelled";
+  output?: unknown;
+  error?: ArpErrorBody;
+  costMinor?: number;
+  budgetSnapshot?: BudgetSnapshot;
+  labels?: string[];
+}
+
+/**
+ * Child-session execution port (M5). Default: UnavailableChildRunner.
+ * Tests inject a runner that serves a real sdk-ts agent over a fresh
+ * child coordinator + transport pair (labelled in the test file).
+ */
+export interface ChildAgentRunner {
+  run(req: ChildRunRequest): Promise<ChildRunResult>;
+}
+
+export interface ResolvedAgent {
+  agentId: string;
+  exactVersion?: string;
+  digest?: string;
+  composable: boolean;
+  inputSchema?: unknown;
+  labels?: string[];
+  runner: ChildAgentRunner;
+}
+
+/** agent.call resolution port (S-070). Null = not found (existence-hiding). */
+export interface AgentResolver {
+  resolve(agentId: string, exactVersion?: string, digest?: string): Promise<ResolvedAgent | null>;
+}
+
+/**
+ * Revenue attribution hook (S-072): emitted by the host on agent.call
+ * settle; finance settles later. This port never moves money — the
+ * production adapter to the apps/api billing ledger is coordinator M6+
+ * work (documented, never faked here). Default: in-memory recorder.
+ */
+export interface RevenueSplitRecord {
+  payerTenant: TenantRef;
+  payerRunId: string;
+  targetAgentId: string;
+  targetVersion?: string;
+  childRunId?: string;
+  basis: string;
+  amountMinor: number;
+  currency: string;
+  at: string;
+}
+
+export interface RevenueLedger {
+  recordSplit(rec: RevenueSplitRecord): Promise<void>;
+}
+
+// --------------------------------------------------------------------- triggers (SDK M5)
+
+export type TriggerKind = "schedule" | "webhook" | "event";
+
+export interface OverlapPolicy {
+  mode: "allow" | "skip" | "queue" | "cancel_previous" | "debounce";
+  /** queue mode: max pending fires held per lane (default 1). */
+  maxDepth?: number;
+  /** debounce mode: coalescing window in ms (tick-driven). */
+  windowMs?: number;
+}
+
+export interface TriggerRecord {
+  triggerId: string;
+  tenantKind: string;
+  tenantId: string;
+  ownerRunId: string;
+  kind: TriggerKind;
+  cron?: string;
+  timezone?: string;
+  path?: string;
+  webhookToken?: string;
+  eventName?: string;
+  concurrencyKey?: string | undefined;
+  overlapPolicy: OverlapPolicy;
+  input: unknown;
+  enabled: boolean;
+  lastFiredAt: string | null;
+  createdAt: string;
+}
+
+export interface DeadLetterRecord {
+  deadLetterId: string;
+  tenantKind: string;
+  tenantId: string;
+  triggerId: string;
+  payload: unknown;
+  error: { code: string; message: string };
+  createdAt: string;
+}
+
+export interface TriggerStore {
+  put(rec: TriggerRecord): Promise<TriggerRecord>;
+  get(tenant: TenantRef, triggerId: string): Promise<TriggerRecord | null>;
+  delete(tenant: TenantRef, triggerId: string): Promise<boolean>;
+  findByToken(tenant: TenantRef, token: string): Promise<TriggerRecord | null>;
+  listByTenant(tenant: TenantRef): Promise<TriggerRecord[]>;
+  touchFired(tenant: TenantRef, triggerId: string, atIso: string): Promise<void>;
+  insertDeadLetter(rec: DeadLetterRecord): Promise<DeadLetterRecord>;
+  listDeadLetters(tenant: TenantRef, limit?: number): Promise<DeadLetterRecord[]>;
+  close?(): Promise<void>;
 }

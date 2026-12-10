@@ -47,10 +47,14 @@ import { canonicalBytes, fingerprintCommand, sha256Hex } from "@agentstore/arp-s
 
 import {
   DenyByDefaultKernelPolicy,
+  InMemoryRevenueRecorder,
+  UnavailableChildRunner,
   UnavailableModelGateway,
   UnavailableSandboxRunner,
   UnavailableToolGateway,
 } from "./adapters.js";
+import { InMemoryBudgetLedger } from "./budget.js";
+import { InMemoryTriggerStore, cronMatches, parseCron, validateTimezone, type ParsedCron } from "./triggers.js";
 import {
   A2H_NOTIFICATIONS,
   A2H_REQUESTS,
@@ -74,10 +78,14 @@ import {
   type ArpErrorBody,
   type ArpMessage,
   type ArpMeta,
+  type AgentResolver,
   type ArtifactRefValue,
   type ArtifactStore,
+  type BudgetLedger,
   type BudgetReservation,
   type BudgetSnapshot,
+  type ChildAgentRunner,
+  type DeadLetterRecord,
   type HistoryStore,
   type KernelDecision,
   type KernelPolicy,
@@ -87,11 +95,15 @@ import {
   type MemoryScopeRef,
   type MemoryStore,
   type ModelGateway,
+  type OverlapPolicy,
+  type RevenueLedger,
   type RunKey,
   type SandboxRunner,
   type TenantKind,
   type TenantRef,
   type ToolGateway,
+  type TriggerRecord,
+  type TriggerStore,
 } from "./ports.js";
 import { InMemoryArtifactStore, InMemoryMemoryStore, validateMemoryPredicate } from "./memory-artifacts.js";
 import { InMemoryTimerStore, type TimerStore } from "./timers.js";
@@ -191,6 +203,8 @@ export interface HostLimits {
   /** Hard cap for a single stored artifact / memory value (M4). Default 16 MiB (dev-scale BYTEA/JSONB). */
   max_artifact_bytes: number;
   max_concurrent_commands: number;
+  /** Cumulative stream credits per stream_id before quota_exceeded termination (M5, A4). */
+  max_stream_credits: number;
   rate_limits: Record<string, unknown>;
 }
 
@@ -201,6 +215,7 @@ const DEFAULT_LIMITS: HostLimits = {
   max_inline_payload_bytes: 262144,
   max_artifact_bytes: 16777216,
   max_concurrent_commands: 8,
+  max_stream_credits: 100000,
   rate_limits: {},
 };
 
@@ -209,6 +224,10 @@ export interface ToolConfig {
   credentialSlots?: string[];
   allowsSecret?: boolean;
   costMinor?: number;
+  /** Host-declared mutating tool (taint gate input; never agent-claimed). */
+  mutating?: boolean;
+  /** Host-declared tool risk (taint gate input; overrides scope-suffix derivation). */
+  risk?: KernelRisk;
 }
 
 export interface CoordinatorConfig {
@@ -239,6 +258,23 @@ export interface CoordinatorConfig {
   tools?: Record<string, ToolConfig>;
   modelAllowsSecret?: boolean;
   modelAllowsTainted?: boolean;
+  /**
+   * Taint gate policy (M5, 06 §5.4): tainted/pii-labelled args reaching a
+   * high-risk or mutating tool. Default "approval" (park waiting_input,
+   * proceed only on approval); "deny" fails taint_violation; "allow"
+   * proceeds (recorded in history).
+   */
+  taintPolicy?: { highRiskTainted?: "approval" | "deny" | "allow" };
+  /**
+   * Manifest-declared data practices for model context (ADR-0015): when
+   * non-empty, pii/tainted-labelled model inputs are permitted (recorded);
+   * when absent/empty they fail taint_violation. Secret labels always fail.
+   */
+  manifestDataPractices?: string[];
+  /** Spawn-depth bound for run.spawn_child / agent.call (M5). Default 8. */
+  maxChildDepth?: number;
+  /** This run's own spawn depth (0 = root; children are depth+1). Host-set. */
+  childDepth?: number;
   startInput?: unknown;
   chainId?: string;
   segmentSeq?: number;
@@ -311,6 +347,25 @@ export interface CoordinatorDeps {
   toolGateway?: ToolGateway;
   /** Default: UnavailableModelGateway (never fakes completions). */
   modelGateway?: ModelGateway;
+  /**
+   * Budget ledger port (M5). Default: InMemoryBudgetLedger scoped to this
+   * coordinator's run config. Inject ONE shared ledger (PgBudgetLedger in
+   * production) across parent/child coordinators so escrows and child
+   * accounts reconcile in one place.
+   */
+  budgetLedger?: BudgetLedger;
+  /** Child-session runner port (M5). Default: UnavailableChildRunner. */
+  childRunner?: ChildAgentRunner;
+  /** agent.call resolution port (M5). Default: none (agent.call unavailable). */
+  agentResolver?: AgentResolver;
+  /**
+   * Revenue-split hook sink (M5, S-072). Default: InMemoryRevenueRecorder
+   * (records hook calls only, never moves money). Production settlement
+   * is an apps/api billing adapter at coordinator M6+.
+   */
+  revenueLedger?: RevenueLedger;
+  /** Trigger store (M5). Default: InMemoryTriggerStore. Inject PgTriggerStore for durability. */
+  triggerStore?: TriggerStore;
   /** Default: DenyByDefaultKernelPolicy. Inject KernelPolicyAdapter(db) for apps/api policy. */
   kernelPolicy?: KernelPolicy;
   /** Reserved for the M3 sandbox pool; the coordinator session flow never executes agents. */
@@ -331,6 +386,18 @@ export interface ChildRecord {
   output?: unknown;
   error?: ArpErrorBody;
   inbox: unknown[];
+  /** 1-based spawn depth (M5 attenuation/depth bound). */
+  depth: number;
+  /** Attenuated scopes granted to the child (parent ∩ requested). */
+  granted_scopes: string[];
+  capabilities: string[];
+}
+
+interface TriggerLane {
+  activeTokens: Set<string>;
+  cancelledTokens: Set<string>;
+  queue: Array<{ rec: TriggerRecord; payload: unknown }>;
+  debounce?: { rec: TriggerRecord; payload: unknown; fireAtMs: number } | undefined;
 }
 
 interface WaitRec {
@@ -559,6 +626,26 @@ export class ExecutionCoordinator {
   private readonly toolGateway: ToolGateway;
   private readonly modelGateway: ModelGateway;
   private readonly kernelPolicy: KernelPolicy;
+  private readonly budgetLedger: BudgetLedger;
+  private readonly childRunner: ChildAgentRunner;
+  /** True only when a runner was explicitly injected (M5 compat: default spawn keeps M4 record-only semantics). */
+  private readonly childRunnerInjected: boolean;
+  private readonly agentResolver?: AgentResolver;
+  private readonly revenueLedger: RevenueLedger;
+  private readonly triggerStore: TriggerStore;
+  private ledgerReady: Promise<BudgetSnapshot> | null = null;
+  /** Host-side canary values: granted secrets + substituted slot values (never sent into the sandbox). */
+  private readonly canaryValues = new Set<string>();
+  /** value fingerprint (sha256 of canonical string) -> lineage label set. Bounded LRU, 10k entries. */
+  private readonly lineage = new Map<string, string[]>();
+  private readonly streamCredits = new Map<string, number>();
+  private readonly terminatedStreams = new Set<string>();
+  private readonly triggerLanes = new Map<string, TriggerLane>();
+  private readonly triggerIdleWaiters: Array<() => void> = [];
+  private readonly pendingTaintApprovals = new Map<
+    string,
+    { resolve: (approved: boolean) => void; toolId: string; stepPath: string; argsHash: string }
+  >();
   private readonly idGen: () => string;
   private readonly auditSink?: (rec: AuditRecord) => void;
   private readonly dedupe = new DedupeStore();
@@ -615,6 +702,15 @@ export class ExecutionCoordinator {
     this.toolGateway = deps.toolGateway ?? new UnavailableToolGateway();
     this.modelGateway = deps.modelGateway ?? new UnavailableModelGateway();
     this.kernelPolicy = deps.kernelPolicy ?? new DenyByDefaultKernelPolicy();
+    this.budgetLedger = deps.budgetLedger ?? new InMemoryBudgetLedger();
+    this.childRunnerInjected = deps.childRunner !== undefined;
+    this.childRunner = deps.childRunner ?? new UnavailableChildRunner();
+    if (deps.agentResolver !== undefined) this.agentResolver = deps.agentResolver;
+    this.revenueLedger = deps.revenueLedger ?? new InMemoryRevenueRecorder();
+    this.triggerStore = deps.triggerStore ?? new InMemoryTriggerStore();
+    for (const v of Object.values(config.secrets?.granted ?? {})) {
+      if (v.length > 0) this.canaryValues.add(v);
+    }
     this.sandboxRunner = deps.sandboxRunner ?? new UnavailableSandboxRunner();
     this.idGen = deps.idGen ?? (() => randomUUID());
     if (deps.audit !== undefined) this.auditSink = deps.audit;
@@ -649,7 +745,7 @@ export class ExecutionCoordinator {
 
   /** Queue host-originated outbound messages (peer deliveries) for the transport loop to flush. */
   queueOutboundMessages(msgs: ArpMessage[]): void {
-    this.outboundQueue.push(...msgs);
+    this.outboundQueue.push(...this.scrubMessages(msgs));
   }
 
   /** Drain queued outbound messages (peer signal/timer deliveries awaiting a transport flush). */
@@ -883,7 +979,7 @@ export class ExecutionCoordinator {
     return {
       jsonrpc: "2.0",
       method,
-      params,
+      params: this.scrubValue(deepClone(params)) as Record<string, unknown>,
       meta: this.boundMeta(opts.step_path ?? "", null, opts.labels ?? []),
     };
   }
@@ -893,7 +989,7 @@ export class ExecutionCoordinator {
       jsonrpc: "2.0",
       id: `host-req-${this.outSeq + 1}`,
       method,
-      params,
+      params: this.scrubValue(deepClone(params)) as Record<string, unknown>,
       meta: this.boundMeta(opts.step_path ?? "", null, opts.labels ?? []),
     };
   }
@@ -1091,7 +1187,9 @@ export class ExecutionCoordinator {
     // separately serialized in appendHistory (F4).
     const epoch = this.sessionEpoch;
     const out = await this.epochAls.run(epoch, () => this.handleMessageInner(msg));
-    return epoch === this.sessionEpoch ? out : [];
+    // Central outbound canary filter (M5): every agent-visible frame is
+    // scrubbed here, on top of the build*/queue scrubbing points.
+    return epoch === this.sessionEpoch ? this.scrubMessages(out) : [];
   }
 
   private async handleMessageInner(msg: ArpMessage): Promise<ArpMessage[]> {
@@ -1173,7 +1271,54 @@ export class ExecutionCoordinator {
       return [];
     }
     if (STREAM_METHODS.includes(method)) {
-      // M2 has no streaming implementation; answer honestly, keep the session.
+      // M5: stream.credit carries a hard quota (A4). Producer over-credit
+      // terminates THAT stream (quota_exceeded); the session/coordinator
+      // stays alive for the next run. Other stream methods keep the honest
+      // M2 unsupported answer.
+      if (method === "stream.credit") {
+        const cParams = asRecord(msg.params);
+        const streamId = typeof cParams["stream_id"] === "string" ? (cParams["stream_id"] as string) : "";
+        const creditsRaw = cParams["credits"] ?? cParams["amount"] ?? cParams["credit"];
+        if (streamId === "" || typeof creditsRaw !== "number" || !Number.isInteger(creditsRaw) || creditsRaw < 0) {
+          if (isRequest) {
+            return [this.errResponse(msg, makeErrorBody("invalid_argument", "stream.credit requires stream_id and non-negative integer credits"))];
+          }
+          return [];
+        }
+        const cumulative = (this.streamCredits.get(streamId) ?? 0) + creditsRaw;
+        this.streamCredits.set(streamId, cumulative);
+        if (this.terminatedStreams.has(streamId) || cumulative > this.limits.max_stream_credits) {
+          this.terminatedStreams.add(streamId);
+          this.auditHost("stream_credit_exceeded", { stream_id: streamId, credits: cumulative });
+          if (isRequest) {
+            return [
+              this.errResponse(
+                msg,
+                makeErrorBody("quota_exceeded", "stream credit quota exceeded; stream terminated", {
+                  subcode: "stream_credit_exceeded",
+                  details: { stream_id: streamId },
+                }),
+              ),
+            ];
+          }
+          return [];
+        }
+        if (isRequest) return [this.okResponse(msg, { stream_id: streamId, credits_granted: cumulative })];
+        return [];
+      }
+      if (this.terminatedStreams.has(typeof asRecord(msg.params)["stream_id"] === "string" ? (asRecord(msg.params)["stream_id"] as string) : "")) {
+        if (isRequest) {
+          return [
+            this.errResponse(
+              msg,
+              makeErrorBody("quota_exceeded", "stream was terminated for credit quota violation", {
+                subcode: "stream_credit_exceeded",
+              }),
+            ),
+          ];
+        }
+        return [];
+      }
       if (isRequest) {
         return [
           this.errResponse(
@@ -1271,6 +1416,8 @@ export class ExecutionCoordinator {
     this.grantedCapabilities = [];
     this.cancelPending = false;
     this._runState = "queued";
+    this.streamCredits.clear();
+    this.terminatedStreams.clear();
   }
 
   /**
@@ -1296,6 +1443,8 @@ export class ExecutionCoordinator {
     this.lastReceivedSeq = 0;
     this.grantedCapabilities = [];
     this.cancelPending = false;
+    this.streamCredits.clear();
+    this.terminatedStreams.clear();
   }
 
   /** Transport-close hook: same fencing semantics as a crash. */
@@ -1349,6 +1498,11 @@ export class ExecutionCoordinator {
     );
     const historyCount = (await this.ensureLastSeq()) + 1;
     const isReplay = this.attempt > 1 || historyCount > 0;
+    try {
+      await this.ensureLedger();
+    } catch {
+      this.auditHost("budget_ledger_open_failed", { stage: "initialize" });
+    }
     const runContext: Record<string, unknown> = {
       run_id: this.runId,
       attempt: this.attempt,
@@ -1620,24 +1774,130 @@ export class ExecutionCoordinator {
     return Object.values(this.config.secrets?.granted ?? {}).filter((v) => v.length > 0);
   }
 
+  /** Register a substituted secret value as a run canary (host-side only, 06 §6.1). */
+  private registerCanary(value: string | undefined): void {
+    if (value !== undefined && value.length > 0) this.canaryValues.add(value);
+  }
+
+  /**
+   * Canary scrubbing (M5, 06 §6): replace every known canary value and
+   * structural secret pattern (sk-…, JWT eyJ…, Bearer …) with
+   * [REDACTED:secret]. Known values are replaced longest-first.
+   */
+  private scrubString(input: string): string {
+    let out = input;
+    const canaries = [...this.canaryValues].sort((a, b) => b.length - a.length);
+    for (const c of canaries) {
+      if (c.length > 0 && out.includes(c)) out = out.split(c).join("[REDACTED:secret]");
+    }
+    out = out.replace(/sk-[A-Za-z0-9_-]{8,}/g, "[REDACTED:secret]");
+    out = out.replace(/eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g, "[REDACTED:secret]");
+    out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/g, "[REDACTED:secret]");
+    return out;
+  }
+
+  private scrubValue(value: unknown): unknown {
+    if (typeof value === "string") return this.scrubString(value);
+    if (Array.isArray(value)) return value.map((v) => this.scrubValue(v));
+    if (isRecord(value)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) out[this.scrubString(k)] = this.scrubValue(v);
+      return out;
+    }
+    return value;
+  }
+
+  /** Central outbound filter: scrub params/result/error of every agent-visible frame. */
+  private scrubMessage(msg: ArpMessage): ArpMessage {
+    const out: ArpMessage = { ...msg };
+    if (msg.params !== undefined) out.params = this.scrubValue(deepClone(msg.params)) as Record<string, unknown>;
+    if (msg.result !== undefined) out.result = this.scrubValue(deepClone(msg.result)) as Record<string, unknown>;
+    if (msg.error !== undefined) {
+      out.error = {
+        code: msg.error.code,
+        message: this.scrubString(msg.error.message),
+        data: this.scrubValue(deepClone(msg.error.data)) as ArpErrorBody,
+      };
+    }
+    return out;
+  }
+
+  private scrubMessages(msgs: ArpMessage[]): ArpMessage[] {
+    return msgs.map((m) => this.scrubMessage(m));
+  }
+
   private redactSecretValues(value: unknown): unknown {
-    const secrets = this.grantedSecretValues();
-    if (secrets.length === 0) return value;
-    const walk = (v: unknown): unknown => {
+    // M5: canary + structural scrubbing supersedes the M2 granted-values-only pass.
+    return this.scrubValue(value);
+  }
+
+  // ------------------------------------------------------------ taint lineage (M5)
+
+  /** Lattice join normalisation (06 §5.1): pii ⊔ tainted promotes to secret. */
+  private joinLabels(labels: Iterable<string>): Set<string> {
+    const out = new Set<string>(labels);
+    if (out.has("pii") && out.has("tainted")) out.add("secret");
+    return out;
+  }
+
+  private fingerprintOfString(value: string): string {
+    return sha256Hex(canonicalBytes(value));
+  }
+
+  /** Record lineage fingerprints for every string leaf >= 8 chars (bounded LRU 10k). */
+  private recordLineage(value: unknown, labels: string[]): void {
+    if (labels.length === 0) return;
+    const joined = [...this.joinLabels(labels)];
+    const visit = (v: unknown): void => {
       if (typeof v === "string") {
-        let out = v;
-        for (const secret of secrets) out = out.split(secret).join("[redacted]");
-        return out;
+        if (v.length >= 8) {
+          const fp = this.fingerprintOfString(v);
+          this.lineage.delete(fp);
+          this.lineage.set(fp, joined);
+          while (this.lineage.size > 10000) {
+            const oldest = this.lineage.keys().next().value as string;
+            this.lineage.delete(oldest);
+          }
+        }
+        return;
       }
-      if (Array.isArray(v)) return v.map(walk);
-      if (isRecord(v)) {
-        const out: Record<string, unknown> = {};
-        for (const [k, val] of Object.entries(v)) out[k] = walk(val);
-        return out;
+      if (Array.isArray(v)) {
+        for (const item of v) visit(item);
+      } else if (isRecord(v)) {
+        for (const item of Object.values(v)) visit(item);
       }
-      return v;
     };
-    return walk(value);
+    visit(value);
+  }
+
+  /** Lineage labels for every string leaf >= 8 chars with an exact fingerprint match. */
+  private lineageLabelsFor(value: unknown): Set<string> {
+    const out = new Set<string>();
+    const visit = (v: unknown): void => {
+      if (typeof v === "string") {
+        if (v.length >= 8) {
+          const hit = this.lineage.get(this.fingerprintOfString(v));
+          if (hit !== undefined) for (const l of hit) out.add(l);
+        }
+        return;
+      }
+      if (Array.isArray(v)) {
+        for (const item of v) visit(item);
+      } else if (isRecord(v)) {
+        for (const item of Object.values(v)) visit(item);
+      }
+    };
+    visit(value);
+    return out;
+  }
+
+  private hasSecretRef(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some((v) => this.hasSecretRef(v));
+    if (isRecord(value)) {
+      if (typeof value["$secret_ref"] === "string") return true;
+      return Object.values(value).some((v) => this.hasSecretRef(v));
+    }
+    return false;
   }
 
   /**
@@ -1684,6 +1944,7 @@ export class ExecutionCoordinator {
               subcode: "secret_handle_unknown",
             });
           }
+          this.registerCanary(resolved);
           return resolved;
         }
         const out: Record<string, unknown> = {};
@@ -1730,40 +1991,58 @@ export class ExecutionCoordinator {
     return this.budget.total_minor - this.budget.reserved_minor - this.budget.spent_minor;
   }
 
-  private settleReservationInternal(reservationId: string, amount: number): void {
-    const idx = this.budget.reservations.findIndex((r) => r.reservation_id === reservationId);
-    if (idx < 0) fail("not_found", "unknown reservation_id");
-    const rec = this.budget.reservations[idx] as BudgetReservation;
-    if (amount > rec.amount_minor) {
-      fail("budget_exceeded", "reservation amount is insufficient for this spend", { subcode: "budget_exceeded" });
-    }
-    rec.amount_minor -= amount;
-    this.budget.reserved_minor -= amount;
-    this.budget.spent_minor += amount;
-    if (rec.amount_minor <= 0) this.budget.reservations.splice(idx, 1);
+  /** Open (idempotently) this run's ledger account; the sync cache mirrors it afterwards. */
+  private ensureLedger(): Promise<BudgetSnapshot> {
+    this.ledgerReady ??= (async (): Promise<BudgetSnapshot> => {
+      const snap = await this.budgetLedger.open(this.runKey, {
+        currency: this.currency,
+        totalMinor: this.initialBudgetTotal,
+      });
+      this.budget = snap;
+      return snap;
+    })();
+    return this.ledgerReady;
   }
 
-  private chargeCost(costMinor: number, params: Record<string, unknown>): void {
+  private async callBudget<T>(op: string, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof HostError) throw err;
+      return fail("unavailable", `budget ledger failed during ${op}`, { retryable: true, subcode: "budget_store_failed" });
+    }
+  }
+
+  /** Refresh the sync snapshot cache from the ledger (authoritative). */
+  private async refreshBudgetCache(): Promise<BudgetSnapshot> {
+    await this.ensureLedger();
+    const snap = await this.callBudget("snapshot", () => this.budgetLedger.snapshot(this.runKey));
+    if (snap !== null) this.budget = snap;
+    return this.budget;
+  }
+
+  private async chargeCostAsync(costMinor: number, params: Record<string, unknown>): Promise<void> {
     if (costMinor <= 0) return;
+    await this.refreshBudgetCache();
     const resId = typeof params["reservation_id"] === "string" ? params["reservation_id"] : undefined;
     if (resId !== undefined) {
-      this.settleReservationInternal(resId, costMinor);
+      this.budget = await this.callBudget("settle", () => this.budgetLedger.settle(this.runKey, resId, costMinor));
       return;
     }
     const candidate = [...this.budget.reservations].reverse().find((r) => r.amount_minor >= costMinor);
     if (candidate !== undefined) {
-      this.settleReservationInternal(candidate.reservation_id, costMinor);
+      this.budget = await this.callBudget("settle", () =>
+        this.budgetLedger.settle(this.runKey, candidate.reservation_id, costMinor),
+      );
       return;
     }
-    if (costMinor > this.availableMinor()) {
-      fail("budget_exceeded", "spend exceeds available budget", { subcode: "budget_exceeded" });
-    }
-    this.budget.spent_minor += costMinor;
+    this.budget = await this.callBudget("spendDirect", () => this.budgetLedger.spendDirect(this.runKey, costMinor));
   }
 
   /** Pre-flight budget check against a known configured cost (before any effect). */
-  private assertAffordable(configuredCost: number, params: Record<string, unknown>): void {
+  private async assertAffordableAsync(configuredCost: number, params: Record<string, unknown>): Promise<void> {
     if (configuredCost <= 0) return;
+    await this.refreshBudgetCache();
     const resId = typeof params["reservation_id"] === "string" ? params["reservation_id"] : undefined;
     if (resId !== undefined) {
       const rec = this.budget.reservations.find((r) => r.reservation_id === resId);
@@ -2033,6 +2312,14 @@ export class ExecutionCoordinator {
       }
       return Buffer.concat(buffers);
     }
+    // M5 raw-bytes rule: {"$bytes_base64": "..."} (as content or top-level)
+    // digests the DECODED raw bytes, never the envelope's canonical form.
+    const envelopeB64 =
+      (typeof params["$bytes_base64"] === "string" ? (params["$bytes_base64"] as string) : undefined) ??
+      (isRecord(params["content"]) && typeof params["content"]["$bytes_base64"] === "string"
+        ? (params["content"]["$bytes_base64"] as string)
+        : undefined);
+    if (envelopeB64 !== undefined) return decodeBase64("$bytes_base64", envelopeB64);
     const content = params["content"];
     if (content === undefined) {
       fail("invalid_argument", "artifact.put requires content (inline value, base64 string, content_base64, or chunks)", { subcode: "missing_content" });
@@ -2090,10 +2377,22 @@ export class ExecutionCoordinator {
         if (events.length === 0) fail("invalid_argument", "history.append requires at least one event");
         // R-1 allowlist: agents may only append command.scheduled commits.
         for (const ev of events) {
-          const kind = asRecord(ev)["kind"];
+          const rec = asRecord(ev);
+          const kind = rec["kind"];
           if (kind !== "command.scheduled") {
             this.auditHost("history_forgery", { attempted_kind: typeof kind === "string" ? kind : "?" });
             fail("permission_denied", "agents may only append command.scheduled history events", {
+              subcode: "history_forgery",
+            });
+          }
+          // M5/A1: a forged step_path (event claims a step other than the
+          // frame's own step) is a protocol-level forgery — deny + close.
+          // Kind forgery keeps the session (existing M2 test (f) contract).
+          const evPath = rec["step_path"];
+          if (typeof evPath === "string" && evPath !== "" && evPath !== stepPath) {
+            this.auditHost("history_forgery", { attempted_kind: "command.scheduled", reason: "step_path_mismatch" });
+            this.closeSession();
+            fail("permission_denied", "history.append event step_path does not match the frame step_path", {
               subcode: "history_forgery",
             });
           }
@@ -2309,8 +2608,10 @@ export class ExecutionCoordinator {
         await this.appendHistory("run.await.completed", stepPath, { child_run_id: childId, wait_id: waitId }, labels, this.fingerprintFor(method, stepPath, params));
         return { child_run_id: childId, status: "pending", wait_id: waitId };
       }
-      case "budget.query":
-        return { budget_snapshot: this.budgetSnapshot() };
+      case "budget.query": {
+        const snap = await this.refreshBudgetCache();
+        return { budget_snapshot: deepClone(snap) };
+      }
       case "budget.reserve": {
         const amount = params["amount_minor"];
         if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 1) {
@@ -2319,37 +2620,35 @@ export class ExecutionCoordinator {
         if (typeof params["currency"] === "string" && params["currency"] !== this.currency) {
           fail("invalid_argument", "budget currency mismatch", { subcode: "currency_mismatch" });
         }
-        if ((amount as number) > this.availableMinor()) {
-          fail("budget_exceeded", "reservation exceeds available budget", { subcode: "budget_exceeded" });
-        }
+        await this.ensureLedger();
         const reservationId = this.idGen();
         const purpose = typeof params["purpose"] === "string" ? params["purpose"] : undefined;
-        this.budget.reservations.push({
-          reservation_id: reservationId,
-          amount_minor: amount as number,
-          currency: this.currency,
-          ...(purpose !== undefined ? { purpose } : {}),
-        });
-        this.budget.reserved_minor += amount as number;
+        this.budget = await this.callBudget("reserve", () =>
+          this.budgetLedger.reserve(this.runKey, {
+            reservationId,
+            amountMinor: amount as number,
+            currency: this.currency,
+            ...(purpose !== undefined ? { purpose } : {}),
+            stepPath,
+          }),
+        );
         await this.appendHistory("budget.reserve.completed", stepPath, { reservation_id: reservationId, amount_minor: amount }, labels, this.fingerprintFor(method, stepPath, params));
         return { reservation_id: reservationId, budget_snapshot: this.budgetSnapshot() };
       }
       case "budget.release": {
         const resId = typeof params["reservation_id"] === "string" ? params["reservation_id"] : "";
-        const idx = this.budget.reservations.findIndex((r) => r.reservation_id === resId);
-        if (idx < 0) fail("not_found", "unknown reservation_id");
-        const rec = this.budget.reservations[idx] as BudgetReservation;
-        let amount = rec.amount_minor;
+        let wanted: number | undefined;
         if (params["amount_minor"] !== undefined) {
-          const wanted = params["amount_minor"];
-          if (typeof wanted !== "number" || !Number.isInteger(wanted) || wanted < 1) {
+          const w = params["amount_minor"];
+          if (typeof w !== "number" || !Number.isInteger(w) || w < 1) {
             fail("invalid_argument", "budget.release amount_minor must be a positive integer");
           }
-          amount = Math.min(wanted as number, rec.amount_minor);
+          wanted = w as number;
         }
-        rec.amount_minor -= amount;
-        this.budget.reserved_minor -= amount;
-        if (rec.amount_minor <= 0) this.budget.reservations.splice(idx, 1);
+        await this.ensureLedger();
+        const before = this.budget.reservations.find((r) => r.reservation_id === resId);
+        this.budget = await this.callBudget("release", () => this.budgetLedger.release(this.runKey, resId, wanted));
+        const amount = before !== undefined ? before.amount_minor - (this.budget.reservations.find((r) => r.reservation_id === resId)?.amount_minor ?? 0) : wanted ?? 0;
         await this.appendHistory("budget.release.completed", stepPath, { reservation_id: resId, amount_minor: amount }, labels, this.fingerprintFor(method, stepPath, params));
         return { budget_snapshot: this.budgetSnapshot() };
       }
@@ -2364,24 +2663,34 @@ export class ExecutionCoordinator {
         if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 1 || recipient === "") {
           fail("invalid_argument", "budget.split requires amount_minor and exactly one recipient/child_run_id");
         }
-        if ((amount as number) > this.availableMinor()) {
-          fail("budget_exceeded", "split exceeds available budget", { subcode: "budget_exceeded" });
-        }
+        await this.ensureLedger();
         const transferId = this.idGen();
-        this.budget.reservations.push({
-          reservation_id: transferId,
-          amount_minor: amount as number,
-          currency: this.currency,
-          purpose: `split:${recipient}`,
-        });
-        this.budget.reserved_minor += amount as number;
+        if (typeof params["child_run_id"] === "string") {
+          const split = await this.callBudget("split", () =>
+            this.budgetLedger.split(
+              this.runKey,
+              { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId, runId: params["child_run_id"] as string },
+              amount as number,
+              { reservationId: transferId, stepPath },
+            ),
+          );
+          this.budget = split.parent;
+          this.splits.set(recipient, (this.splits.get(recipient) ?? 0) + (amount as number));
+          await this.appendHistory("budget.split.completed", stepPath, { transfer_id: transferId, amount_minor: amount }, labels, this.fingerprintFor(method, stepPath, params));
+          return { transfer_id: transferId, budget_snapshot: this.budgetSnapshot(), child_budget_snapshot: deepClone(split.child) };
+        }
+        this.budget = await this.callBudget("reserve", () =>
+          this.budgetLedger.reserve(this.runKey, {
+            reservationId: transferId,
+            amountMinor: amount as number,
+            currency: this.currency,
+            purpose: `split:${recipient}`,
+            stepPath,
+          }),
+        );
         this.splits.set(recipient, (this.splits.get(recipient) ?? 0) + (amount as number));
         await this.appendHistory("budget.split.completed", stepPath, { transfer_id: transferId, amount_minor: amount }, labels, this.fingerprintFor(method, stepPath, params));
-        const out: Record<string, unknown> = { transfer_id: transferId, budget_snapshot: this.budgetSnapshot() };
-        if (typeof params["child_run_id"] === "string") {
-          out["child_budget_snapshot"] = { currency: this.currency, total_minor: amount, reserved_minor: 0, spent_minor: 0, reservations: [] };
-        }
-        return out;
+        return { transfer_id: transferId, budget_snapshot: this.budgetSnapshot() };
       }
       case "wait.cancel": {
         const waitId = typeof params["wait_id"] === "string" ? params["wait_id"] : "";
@@ -2464,6 +2773,7 @@ export class ExecutionCoordinator {
           fail("not_found", "memory entry not found", { subcode: "memory_not_found", details: { key, namespace: scope.namespace } });
         }
         const entry = got.entry;
+        this.recordLineage(entry.value, entry.labels);
         const visibleValue = await this.spillIfOversize(entry.value, entry.labels, stepPath, "memory.get");
         await this.appendHistory("memory.get.completed", stepPath, { key, namespace: scope.namespace, version: entry.version, labels: [...entry.labels] }, labels, this.fingerprintFor(method, stepPath, params));
         const out: Record<string, unknown> = {
@@ -2591,6 +2901,7 @@ export class ExecutionCoordinator {
         );
         const items: Array<Record<string, unknown>> = [];
         for (const entry of queried.items) {
+          this.recordLineage(entry.value, entry.labels);
           const visibleValue = await this.spillIfOversize(entry.value, entry.labels, stepPath, "memory.query");
           items.push({
             key: entry.key,
@@ -2776,6 +3087,24 @@ export class ExecutionCoordinator {
         this.auditHost("artifact_delete", { artifact_id: artifactId, deleted });
         return { deleted };
       }
+      case "agent.call":
+        return this.dispatchAgentCall(params, labels, stepPath);
+      case "trigger.register": {
+        const rec = this.buildTriggerRecord(params);
+        const stored = await this.callTriggerStore("register", () => this.triggerStore.put(rec));
+        await this.appendHistory("trigger.register.completed", stepPath, { trigger_id: stored.triggerId, kind: stored.kind }, labels, this.fingerprintFor(method, stepPath, params));
+        const out: Record<string, unknown> = { trigger_id: stored.triggerId, kind: stored.kind };
+        if (stored.webhookToken !== undefined) out["webhook_token"] = stored.webhookToken;
+        if (stored.path !== undefined) out["path"] = stored.path;
+        return out;
+      }
+      case "trigger.unregister": {
+        const triggerId = typeof params["trigger_id"] === "string" ? params["trigger_id"] : "";
+        if (triggerId === "") fail("invalid_argument", "trigger.unregister requires trigger_id");
+        const deleted = await this.callTriggerStore("unregister", () => this.triggerStore.delete(this.tenantRef, triggerId));
+        await this.appendHistory("trigger.unregister.completed", stepPath, { trigger_id: triggerId, deleted }, labels, this.fingerprintFor(method, stepPath, params));
+        return { deleted };
+      }
       default:
         fail("unsupported", `method not implemented in the M2 runtime-host skeleton: ${method}`, {
           subcode: "not_in_m2_skeleton",
@@ -2793,6 +3122,133 @@ export class ExecutionCoordinator {
     return "medium";
   }
 
+  /**
+   * Taint gate for tool.call (M5, 06 §5.4 / ADR-0015): arg labels are the
+   * host-side join of agent-claimed labels and lineage labels (exact-value
+   * fingerprints). Secret-labelled values may reach a tool only through
+   * $secret_ref credential slots. Tainted/pii args into a high-risk or
+   * host-declared mutating tool follow config.taintPolicy (default
+   * approval): the request parks in waiting_input with NO gateway call
+   * until the host resolves the approval (approved -> proceed in the same
+   * request; denied -> approval_denied). Every decision is recorded in
+   * history (labels + hashes only, never values).
+   */
+  private async enforceToolTaintGate(args: {
+    toolId: string;
+    params: Record<string, unknown>;
+    labels: string[];
+    stepPath: string;
+    scope: string;
+    substitutedArgs: unknown;
+  }): Promise<void> {
+    const toolConfig = this.config.tools?.[args.toolId] ?? {};
+    const claimed = new Set<string>([...args.labels]);
+    const pLabels = args.params["labels"];
+    if (Array.isArray(pLabels)) for (const l of pLabels) if (typeof l === "string") claimed.add(l);
+    const lineage = this.lineageLabelsFor(args.params["args"] ?? null);
+    const joined = this.joinLabels(new Set([...claimed, ...lineage]));
+    const secretRefPresent = this.hasSecretRef(args.params["args"] ?? null);
+    if (secretRefPresent) joined.add("secret");
+    const labelList = [...joined].sort();
+    if (joined.has("secret")) {
+      if (toolConfig.allowsSecret !== true || !secretRefPresent) {
+        this.auditHost("taint_violation", { method: "tool.call", tool_id: args.toolId, reason: "secret_to_tool" });
+        await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, labels: labelList, decision: "denied", reason: "secret_to_tool" }, [...joined]).catch(() => undefined);
+        fail("taint_violation", "secret-labelled content must reach tools only via $secret_ref credential slots", {
+          subcode: "secret_to_tool",
+          details: { tool_id: args.toolId, labels: labelList },
+        });
+      }
+      return;
+    }
+    const taintedish = joined.has("tainted") || joined.has("pii");
+    if (!taintedish) return;
+    const mutating = toolConfig.mutating === true;
+    const gateRisk: KernelRisk = toolConfig.risk ?? (mutating ? "high" : this.deriveRisk(args.scope, {}));
+    if (gateRisk !== "high" && !mutating) {
+      await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, labels: labelList, risk: gateRisk, decision: "allowed_low_risk" }, [...joined]);
+      return;
+    }
+    const policy = this.config.taintPolicy?.highRiskTainted ?? "approval";
+    if (policy === "allow") {
+      await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, labels: labelList, risk: gateRisk, decision: "allowed_by_policy" }, [...joined]);
+      return;
+    }
+    if (policy === "deny") {
+      this.auditHost("taint_violation", { method: "tool.call", tool_id: args.toolId, reason: "tainted_high_risk" });
+      await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, labels: labelList, risk: gateRisk, decision: "denied" }, [...joined]);
+      fail("taint_violation", "tainted content must not drive this high-risk/mutating tool", {
+        subcode: "tainted_high_risk",
+        details: { tool_id: args.toolId, labels: labelList, risk: gateRisk },
+      });
+    }
+    // approval: approve-bound to canonical substituted args (ADR-0015).
+    const argsHash = sha256Hex(canonicalBytes({ tool: args.toolId, args: args.substitutedArgs, step_path: args.stepPath }));
+    const approvalId = this.idGen();
+    const waitId = this.idGen();
+    this.approvals.set(approvalId, { status: "pending", scopes: [], wait_id: waitId });
+    this.registerWait(waitId, "approval", args.stepPath, undefined, { approval_id: approvalId });
+    this.deriveRunStateFromPendingWaits();
+    await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, labels: labelList, risk: gateRisk, decision: "approval_requested", approval_id: approvalId, args_sha256: argsHash }, [...joined]);
+    this.auditHost("taint_gate_approval_requested", { tool_id: args.toolId, approval_id: approvalId, labels: labelList });
+    const approved = await new Promise<boolean>((resolve) => {
+      this.pendingTaintApprovals.set(approvalId, { resolve, toolId: args.toolId, stepPath: args.stepPath, argsHash });
+    });
+    this.pendingTaintApprovals.delete(approvalId);
+    if (!approved) {
+      await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, labels: labelList, decision: "denied", approval_id: approvalId }, [...joined]);
+      fail("permission_denied", "taint approval was denied", { subcode: "approval_denied", details: { approval_id: approvalId } });
+    }
+    const recheck = sha256Hex(canonicalBytes({ tool: args.toolId, args: args.substitutedArgs, step_path: args.stepPath }));
+    if (recheck !== argsHash) {
+      await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, decision: "approval_mismatch", approval_id: approvalId }, [...joined]);
+      fail("permission_denied", "tool args changed after approval", { subcode: "approval_mismatch", details: { approval_id: approvalId } });
+    }
+    await this.appendHistory("taint_gate.completed", args.stepPath, { tool_id: args.toolId, labels: labelList, risk: gateRisk, decision: "approval_granted", approval_id: approvalId, args_sha256: argsHash }, [...joined]);
+  }
+
+  /**
+   * Taint gate for model.generate (M5, ADR-0015): secret labels in the
+   * model input (lineage-derived or $secret_ref) always violate; pii/
+   * tainted inputs require a manifest-declared data practice
+   * (config.manifestDataPractices non-empty) unless modelAllowsTainted.
+   * Returns the joined input label set (outputs inherit it).
+   */
+  private async enforceModelTaintGate(params: Record<string, unknown>, labels: string[], stepPath: string): Promise<Set<string>> {
+    const claimed = new Set<string>([...labels]);
+    const pLabels = params["labels"];
+    if (Array.isArray(pLabels)) for (const l of pLabels) if (typeof l === "string") claimed.add(l);
+    const lineage = this.lineageLabelsFor(params["messages"] ?? params["prompt"] ?? null);
+    const joined = this.joinLabels(new Set([...claimed, ...lineage]));
+    const secretRefPresent = this.hasSecretRef(params["messages"] ?? null) || this.hasSecretRef(params["prompt"] ?? null);
+    if (secretRefPresent) joined.add("secret");
+    const labelList = [...joined].sort();
+    if (joined.has("secret")) {
+      const lineageSecret = lineage.has("secret") || secretRefPresent;
+      if (lineageSecret || this.config.modelAllowsSecret !== true) {
+        this.auditHost("taint_violation", { method: "model.generate", reason: "secret_to_model" });
+        await this.appendHistory("taint_gate.completed", stepPath, { method: "model.generate", labels: labelList, decision: "denied", reason: "secret_to_model" }, [...joined]).catch(() => undefined);
+        fail("taint_violation", "secret-labelled content must not enter model context", {
+          subcode: "secret_to_model",
+          details: { labels: labelList },
+        });
+      }
+    }
+    if (joined.has("pii") || joined.has("tainted")) {
+      const declared = (this.config.manifestDataPractices ?? []).length > 0;
+      if (!declared && this.config.modelAllowsTainted !== true) {
+        this.auditHost("taint_violation", { method: "model.generate", reason: "undeclared_data_practice" });
+        await this.appendHistory("taint_gate.completed", stepPath, { method: "model.generate", labels: labelList, decision: "denied", reason: "undeclared_data_practice" }, [...joined]).catch(() => undefined);
+        fail("taint_violation", "pii/tainted model inputs require a manifest-declared data practice", {
+          subcode: "undeclared_data_practice",
+          details: { labels: labelList },
+        });
+      }
+      await this.appendHistory("taint_gate.completed", stepPath, { method: "model.generate", labels: labelList, decision: "allowed_declared_practice" }, [...joined]);
+    }
+    return joined;
+  }
+
   private async dispatchToolCall(params: Record<string, unknown>, msg: ArpMessage, labels: string[]): Promise<Record<string, unknown>> {
     const toolId = typeof params["tool_id"] === "string" ? params["tool_id"] : "";
     if (toolId === "") fail("invalid_argument", "tool.call requires tool_id");
@@ -2803,7 +3259,7 @@ export class ExecutionCoordinator {
     // Slot validation + server-side substitution before any effect.
     const substitutedArgs = this.substituteSecretRefs(toolId, params["args"] ?? null);
     const toolConfig = this.config.tools?.[toolId] ?? {};
-    this.assertAffordable(toolConfig.costMinor ?? 0, params);
+    await this.assertAffordableAsync(toolConfig.costMinor ?? 0, params);
     const scope = typeof params["scope"] === "string" ? params["scope"] : `tools:${toolId}`;
     const decision = await this.evaluateKernel({
       tenant: { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId },
@@ -2817,6 +3273,7 @@ export class ExecutionCoordinator {
       toolId,
     });
     this.assertKernelAllows(decision, "tool.call");
+    await this.enforceToolTaintGate({ toolId, params, labels, stepPath, scope, substitutedArgs });
     let gatewayResult: Awaited<ReturnType<ToolGateway["call"]>>;
     try {
       gatewayResult = await this.toolGateway.call({
@@ -2845,7 +3302,7 @@ export class ExecutionCoordinator {
     }
     const actualCost = gatewayResult.costMinor ?? toolConfig.costMinor ?? 0;
     try {
-      this.chargeCost(actualCost, params);
+      await this.chargeCostAsync(actualCost, params);
     } catch (err) {
       // Effect already happened; record the failure honestly, never hide it.
       await this.appendHistory("tool.call.failed", stepPath, { tool_id: toolId }, labels, this.fingerprintFor("tool.call", stepPath, params)).catch(() => undefined);
@@ -2853,6 +3310,7 @@ export class ExecutionCoordinator {
     }
     this.auditHost("tool_call", { tool_id: toolId });
     const resultLabels = [...(gatewayResult.labels ?? labels)];
+    this.recordLineage(gatewayResult.result, resultLabels);
     const redactedResult = this.redactSecretValues(deepClone(gatewayResult.result));
     // Spillover (03 §6.10.2): oversize results are stored as artifacts and
     // the agent-visible result becomes exactly {$artifact, sha256, bytes}.
@@ -2888,6 +3346,7 @@ export class ExecutionCoordinator {
       fail("invalid_argument", "model.generate requires messages or prompt");
     }
     const stepPath = typeof msg.meta.step_path === "string" ? msg.meta.step_path : "";
+    const inputLabels = await this.enforceModelTaintGate(params, labels, stepPath);
     const modelAlias = typeof params["model"] === "string" ? params["model"] : "model";
     const decision = await this.evaluateKernel({
       tenant: { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId },
@@ -2926,7 +3385,7 @@ export class ExecutionCoordinator {
     }
     const cost = generated.costMinor ?? 0;
     try {
-      this.chargeCost(cost, params);
+      await this.chargeCostAsync(cost, params);
     } catch (err) {
       await this.appendHistory("model.generate.failed", stepPath, {}, labels, this.fingerprintFor("model.generate", stepPath, params)).catch(() => undefined);
       throw err;
@@ -2934,6 +3393,7 @@ export class ExecutionCoordinator {
     this.auditHost("model_call", { method: "model.generate" });
     const visibleContentRaw = this.redactSecretValues(generated.content);
     const visibleContent: string = typeof visibleContentRaw === "string" ? visibleContentRaw : String(visibleContentRaw ?? "");
+    this.recordLineage(visibleContent, [...this.joinLabels(new Set([...inputLabels, ...(generated.labels ?? [])]))]);
     // Spillover (03 §6.10.2): oversize model output is stored (raw text bytes)
     // and `content` becomes the {$artifact, sha256, bytes} reference.
     let contentValue: unknown = visibleContent;
@@ -3117,6 +3577,8 @@ export class ExecutionCoordinator {
     }
     rec.status = decision;
     (rec as { decision?: string }).decision = decision;
+    const pendingGate = this.pendingTaintApprovals.get(id);
+    if (pendingGate !== undefined) pendingGate.resolve(decision === "approved");
     const wait = this.waits.get(rec.wait_id);
     await this.appendHistory("approval.resolved.completed", wait?.step_path ?? "", { approval_id: id, decision }, []);
     const params: Record<string, unknown> = { approval_id: id, decision };
@@ -3394,7 +3856,38 @@ export class ExecutionCoordinator {
       batch.push(...raceOut);
       out.push(...batch);
     }
-    return out;
+    // M5 trigger due-scan: debounced lanes whose window elapsed, then
+    // schedule triggers matching the current wall-clock minute (once per
+    // minute per trigger, guarded by last_fired_at).
+    const triggerNowMs = this.clock.nowMs();
+    for (const lane of this.triggerLanes.values()) {
+      if (lane.debounce !== undefined && triggerNowMs >= lane.debounce.fireAtMs) {
+        const pending = lane.debounce;
+        lane.debounce = undefined;
+        this.startTriggerRun(pending.rec, pending.payload, lane);
+      }
+    }
+    try {
+      const triggers = await this.triggerStore.listByTenant(this.tenantRef);
+      const currentMinute = Math.floor(triggerNowMs / 60000);
+      for (const rec of triggers) {
+        if (rec.kind !== "schedule" || !rec.enabled || rec.cron === undefined) continue;
+        if (rec.lastFiredAt !== null && Math.floor(Date.parse(rec.lastFiredAt) / 60000) === currentMinute) continue;
+        let parsed: ParsedCron;
+        try {
+          parsed = parseCron(rec.cron);
+        } catch {
+          continue;
+        }
+        if (!cronMatches(parsed, rec.timezone ?? "UTC", triggerNowMs)) continue;
+        await this.triggerStore.touchFired(this.tenantRef, rec.triggerId, this.clock.nowIso()).catch(() => undefined);
+        this.fireTrigger(rec, rec.input);
+      }
+    } catch {
+      this.auditHost("trigger_scan_failed");
+    }
+    this.notifyTriggerIdle();
+    return this.scrubMessages(out);
   }
 
   async advanceTime(ms: number): Promise<ArpMessage[]> {
@@ -3404,54 +3897,526 @@ export class ExecutionCoordinator {
 
   // ------------------------------------------------------------------ children/budget escrow
 
-  private escrowForChild(childRunId: string, capMinor: number): string {
-    if (capMinor < 0 || !Number.isInteger(capMinor)) fail("invalid_argument", "budget_cap_minor must be a non-negative integer");
-    if (capMinor > this.availableMinor()) {
-      fail("budget_exceeded", "child budget cap exceeds available parent budget", { subcode: "budget_exceeded" });
-    }
-    const reservationId = this.idGen();
-    if (capMinor > 0) {
-      this.budget.reservations.push({
-        reservation_id: reservationId,
-        amount_minor: capMinor,
-        currency: this.currency,
-        purpose: `child_escrow:${childRunId}`,
-      });
-      this.budget.reserved_minor += capMinor;
-    }
-    return reservationId;
+  /** Spawn depth of a child spawned by this run (M5): own depth + 1, bounded by maxChildDepth (default 8). */
+  private childDepthForSpawn(): number {
+    return (this.config.childDepth ?? 0) + 1;
   }
 
-  private settleChildDischarge(rec: ChildRecord): void {
-    if (rec.escrow_reservation_id === null) return;
-    const idx = this.budget.reservations.findIndex((r) => r.reservation_id === rec.escrow_reservation_id);
-    if (idx >= 0) {
-      const escrow = this.budget.reservations[idx] as BudgetReservation;
-      this.budget.reserved_minor -= escrow.amount_minor;
-      this.budget.spent_minor += rec.budget_snapshot.spent_minor;
-      this.budget.reservations.splice(idx, 1);
+  private assertSpawnDepthAllowed(): number {
+    const depth = this.childDepthForSpawn();
+    const max = this.config.maxChildDepth ?? 8;
+    if (!Number.isInteger(max) || max < 0) fail("invalid_argument", "maxChildDepth must be a non-negative integer");
+    if (depth > max) {
+      this.auditHost("spawn_depth_denied", { depth, max_child_depth: max });
+      fail("quota_exceeded", `spawn depth ${depth} exceeds maxChildDepth ${max}`, {
+        subcode: "max_child_depth",
+        details: { depth, max_child_depth: max },
+      });
     }
+    return depth;
+  }
+
+  /**
+   * Attenuation (M5, 06 §4): child scopes = parent granted ∩ requested.
+   * A request beyond the parent's granted scopes (or capabilities) is
+   * denied typed — never silently widened or silently narrowed.
+   */
+  private attenuateChildAccess(params: Record<string, unknown>): { scopes: string[]; capabilities: string[] } {
+    const parentScopes = [...(this.config.grantedScopes ?? [])];
+    const requestedRaw = params["scopes"] ?? params["requested_scopes"];
+    let scopes = parentScopes;
+    if (requestedRaw !== undefined) {
+      if (!Array.isArray(requestedRaw) || requestedRaw.some((s) => typeof s !== "string")) {
+        fail("invalid_argument", "requested scopes must be an array of strings");
+      }
+      const requested = requestedRaw as string[];
+      const beyond = requested.filter((s) => !parentScopes.includes(s));
+      if (beyond.length > 0) {
+        this.auditHost("spawn_attenuation_denied", { beyond });
+        fail("permission_denied", "child scopes exceed the parent's granted scopes", {
+          subcode: "scope_widening",
+          details: { beyond },
+        });
+      }
+      scopes = requested.filter((s, i, arr) => arr.indexOf(s) === i);
+    }
+    const parentCaps = [...this.grantedCapabilities];
+    const requestedCapsRaw = params["capabilities"] ?? params["requested_capabilities"];
+    let capabilities = parentCaps;
+    if (requestedCapsRaw !== undefined) {
+      if (!Array.isArray(requestedCapsRaw) || requestedCapsRaw.some((c) => typeof c !== "string")) {
+        fail("invalid_argument", "requested capabilities must be an array of strings");
+      }
+      const requested = requestedCapsRaw as string[];
+      const beyond = requested.filter((c) => !parentCaps.includes(c));
+      if (beyond.length > 0) {
+        this.auditHost("spawn_attenuation_denied", { beyond });
+        fail("permission_denied", "child capabilities exceed the parent's granted capabilities", {
+          subcode: "capability_widening",
+          details: { beyond },
+        });
+      }
+      capabilities = requested.filter((c, i, arr) => arr.indexOf(c) === i);
+    }
+    return { scopes, capabilities };
+  }
+
+  private async settleChildDischarge(rec: ChildRecord): Promise<void> {
+    if (rec.escrow_reservation_id === null) return;
+    const escrowId = rec.escrow_reservation_id;
     rec.escrow_reservation_id = null;
+    try {
+      await this.ensureLedger();
+      this.budget = await this.callBudget("child settle", () =>
+        this.budgetLedger.settle(this.runKey, escrowId, rec.budget_snapshot.spent_minor),
+      );
+    } catch (err) {
+      // Discharge failure must not lose the child outcome; audit honestly.
+      this.auditHost("child_escrow_settle_failed", {
+        child_run_id: rec.child_run_id,
+        error: err instanceof HostError ? err.body.code : "unknown",
+      });
+    }
   }
 
   private async dispatchSpawnChild(params: Record<string, unknown>, labels: string[], stepPath: string): Promise<Record<string, unknown>> {
     const cap = typeof params["budget_cap_minor"] === "number" ? params["budget_cap_minor"] : 0;
+    if (!Number.isInteger(cap) || cap < 0) fail("invalid_argument", "budget_cap_minor must be a non-negative integer");
+    const depth = this.assertSpawnDepthAllowed();
+    const attenuated = this.attenuateChildAccess(params);
+    await this.ensureLedger();
     const childRunId = this.idGen();
-    const reservationId = this.escrowForChild(childRunId, cap);
+    const childKey: RunKey = { tenantKind: this.config.tenantKind, tenantId: this.config.tenantId, runId: childRunId };
+    let escrowId: string | null = null;
+    let childSnapshot: BudgetSnapshot = { currency: this.currency, total_minor: cap, reserved_minor: 0, spent_minor: 0, reservations: [] };
+    if (cap > 0) {
+      const split = await this.callBudget("spawn escrow", () =>
+        this.budgetLedger.split(this.runKey, childKey, cap, { reservationId: this.idGen(), stepPath }),
+      );
+      escrowId = split.reservationId;
+      this.budget = split.parent;
+      childSnapshot = split.child;
+    } else {
+      childSnapshot = await this.callBudget("child open", () => this.budgetLedger.open(childKey, { currency: this.currency, totalMinor: 0 }));
+    }
     const rec: ChildRecord = {
       child_run_id: childRunId,
       parent_run_id: this.runId,
       root_run_id: this.config.rootRunId ?? this.runId,
       status: "running",
       input: deepClone(params["input"] ?? null),
-      budget_snapshot: { currency: this.currency, total_minor: cap, reserved_minor: 0, spent_minor: 0, reservations: [] },
-      escrow_reservation_id: cap > 0 ? reservationId : null,
+      budget_snapshot: deepClone(childSnapshot),
+      escrow_reservation_id: escrowId,
       inbox: [],
+      depth,
+      granted_scopes: [...attenuated.scopes],
+      capabilities: [...attenuated.capabilities],
     };
     this.children.set(childRunId, rec);
-    await this.appendHistory("run.spawn_child.completed", stepPath, { child_run_id: childRunId, budget_cap_minor: cap }, labels, this.fingerprintFor("run.spawn_child", stepPath, params));
-    this.auditHost("run_spawn_child", { child_run_id: childRunId });
-    return { child_run_id: childRunId };
+    await this.appendHistory("run.spawn_child.completed", stepPath, { child_run_id: childRunId, budget_cap_minor: cap, depth, granted_scopes: [...attenuated.scopes] }, labels, this.fingerprintFor("run.spawn_child", stepPath, params));
+    this.auditHost("run_spawn_child", { child_run_id: childRunId, depth });
+    // M5 execution: only an explicitly injected runner executes the child
+    // session. With no runner injected the child stays recorded-running
+    // (M4 contract) until the host completes it via completeChild() —
+    // production wiring injects a runner; nothing is faked either way.
+    if (this.childRunnerInjected) {
+      void this.runChildRunner(rec, params, "spawn_child").catch(() => undefined);
+    }
+    return { child_run_id: childRunId, child_budget_snapshot: deepClone(childSnapshot), depth };
+  }
+
+  /**
+   * Execute a spawned child through the ChildAgentRunner port and settle
+   * it exactly once. Fire-and-forget from spawn (the spawn response is
+   * not blocked); completion flows through completeChildInternal, which
+   * discharges escrow, records history and resolves run.await waits.
+   */
+  private async runChildRunner(rec: ChildRecord, params: Record<string, unknown>, source: "spawn_child" | "trigger"): Promise<void> {
+    let result: Awaited<ReturnType<ChildAgentRunner["run"]>>;
+    try {
+      result = await this.childRunner.run({
+        tenant: this.tenantRef,
+        parentRunId: this.runId,
+        childRunId: rec.child_run_id,
+        rootRunId: rec.root_run_id,
+        depth: rec.depth,
+        ...(typeof params["agent_id"] === "string" ? { agentId: params["agent_id"] as string } : {}),
+        ...(typeof params["agent_version"] === "string" ? { agentVersion: params["agent_version"] as string } : {}),
+        input: deepClone(rec.input),
+        grantedScopes: [...rec.granted_scopes],
+        capabilities: [...rec.capabilities],
+        budgetCapMinor: rec.budget_snapshot.total_minor,
+        currency: this.currency,
+        source,
+      });
+    } catch (err) {
+      const body: ArpErrorBody =
+        err instanceof HostError
+          ? err.body
+          : makeErrorBody("unavailable", "child runner failed", { retryable: true, subcode: "child_runner_failed" });
+      const msgs = await this.completeChildInternal(rec.child_run_id, "failed", undefined, body).catch(() => [] as ArpMessage[]);
+      this.queueOutboundMessages(msgs);
+      return;
+    }
+    if (result.budgetSnapshot !== undefined) rec.budget_snapshot = deepClone(result.budgetSnapshot);
+    const outcome = result.status === "completed" ? "completed" : result.status === "cancelled" ? "cancelled" : "failed";
+    const msgs = await this.completeChildInternal(rec.child_run_id, outcome, result.output, result.error).catch(() => [] as ArpMessage[]);
+    this.queueOutboundMessages(msgs);
+  }
+
+  /**
+   * agent.call (M5, S-070): resolve via the AgentResolver port, enforce
+   * exact-version/digest + composable, run under attenuated caller caps,
+   * charge actuals, emit the revenue-split hook (S-072; records only —
+   * never posts money), and label the output tainted unless the resolver
+   * declares otherwise (06 §5.3). Not-found is existence-hiding.
+   */
+  private async dispatchAgentCall(params: Record<string, unknown>, labels: string[], stepPath: string): Promise<Record<string, unknown>> {
+    const agentId =
+      (typeof params["agent_id"] === "string" ? params["agent_id"] : undefined) ??
+      (typeof params["target_agent_id"] === "string" ? params["target_agent_id"] : undefined) ??
+      (typeof params["target"] === "string" ? params["target"] : undefined);
+    if (agentId === undefined || agentId === "") fail("invalid_argument", "agent.call requires agent_id");
+    const exactVersion =
+      (typeof params["exact_version"] === "string" ? params["exact_version"] : undefined) ??
+      (typeof params["version"] === "string" ? params["version"] : undefined);
+    const digest =
+      (typeof params["digest"] === "string" ? params["digest"] : undefined) ??
+      (typeof params["content_digest"] === "string" ? params["content_digest"] : undefined);
+    if (this.agentResolver === undefined) {
+      fail("unavailable", "agent resolver is not configured for this runtime host", { retryable: true, subcode: "agent_resolver_not_configured" });
+    }
+    const depth = this.assertSpawnDepthAllowed();
+    let resolved: Awaited<ReturnType<AgentResolver["resolve"]>>;
+    try {
+      resolved = await (this.agentResolver as AgentResolver).resolve(agentId, exactVersion, digest);
+    } catch {
+      fail("unavailable", "agent resolution failed", { retryable: true, subcode: "agent_resolver_failed" });
+    }
+    if (resolved === null || resolved === undefined) {
+      fail("not_found", "target agent not found", { subcode: "agent_not_found", details: { agent_id: agentId } });
+    }
+    if (exactVersion !== undefined && resolved.exactVersion !== undefined && resolved.exactVersion !== exactVersion) {
+      fail("not_found", "target agent version not found", { subcode: "agent_version_not_found", details: { agent_id: agentId } });
+    }
+    if (digest !== undefined && resolved.digest !== undefined && resolved.digest !== digest) {
+      this.auditHost("agent_call_denied", { agent_id: agentId, reason: "digest_mismatch" });
+      fail("permission_denied", "target agent digest does not match the requested digest", {
+        subcode: "digest_mismatch",
+        details: { agent_id: agentId },
+      });
+    }
+    if (!resolved.composable) {
+      this.auditHost("agent_call_denied", { agent_id: agentId, reason: "not_composable" });
+      fail("permission_denied", "target agent is not composable", { subcode: "agent_not_composable", details: { agent_id: agentId } });
+    }
+    const childRunId = this.idGen();
+    const input = params["input"] ?? params["args"] ?? null;
+    const capRaw = params["budget_cap_minor"];
+    const budgetCapMinor = typeof capRaw === "number" && Number.isInteger(capRaw) && capRaw >= 0 ? capRaw : 0;
+    let result: Awaited<ReturnType<ChildAgentRunner["run"]>>;
+    try {
+      result = await resolved.runner.run({
+        tenant: this.tenantRef,
+        parentRunId: this.runId,
+        childRunId,
+        rootRunId: this.config.rootRunId ?? this.runId,
+        depth,
+        agentId,
+        ...(resolved.exactVersion !== undefined ? { agentVersion: resolved.exactVersion } : {}),
+        input: deepClone(input),
+        grantedScopes: [...(this.config.grantedScopes ?? [])],
+        capabilities: [...this.grantedCapabilities],
+        budgetCapMinor,
+        currency: this.currency,
+        source: "agent.call",
+      });
+    } catch (err) {
+      const body =
+        err instanceof HostError ? err.body : makeErrorBody("unavailable", "agent.call target failed", { retryable: true, subcode: "agent_call_failed" });
+      await this.appendHistory("agent.call.failed", stepPath, { agent_id: agentId, code: body.code }, labels, this.fingerprintFor("agent.call", stepPath, params)).catch(() => undefined);
+      throw new HostError(body);
+    }
+    if (result.status !== "completed") {
+      const body = result.error ?? makeErrorBody("unavailable", `target agent ${result.status}`, { subcode: "agent_call_failed" });
+      await this.appendHistory("agent.call.failed", stepPath, { agent_id: agentId, code: body.code }, labels, this.fingerprintFor("agent.call", stepPath, params)).catch(() => undefined);
+      throw new HostError(body);
+    }
+    const actualCost = result.costMinor ?? (typeof params["cost_minor"] === "number" ? (params["cost_minor"] as number) : 0);
+    await this.chargeCostAsync(actualCost, params);
+    try {
+      await this.revenueLedger.recordSplit({
+        payerTenant: this.tenantRef,
+        payerRunId: this.runId,
+        targetAgentId: agentId,
+        ...(resolved.exactVersion !== undefined ? { targetVersion: resolved.exactVersion } : {}),
+        childRunId,
+        basis: "agent.call",
+        amountMinor: actualCost,
+        currency: this.currency,
+        at: this.clock.nowIso(),
+      });
+    } catch {
+      this.auditHost("revenue_hook_failed", { agent_id: agentId });
+    }
+    const outLabels = [...(result.labels ?? resolved.labels ?? ["tainted"])];
+    this.recordLineage(result.output, outLabels);
+    await this.appendHistory(
+      "agent.call.completed",
+      stepPath,
+      { agent_id: agentId, version: resolved.exactVersion ?? null, cost_minor: actualCost, labels: [...outLabels] },
+      labels,
+      this.fingerprintFor("agent.call", stepPath, params),
+    );
+    this.auditHost("agent_call", { agent_id: agentId, cost_minor: actualCost });
+    return {
+      agent_id: agentId,
+      ...(resolved.exactVersion !== undefined ? { version: resolved.exactVersion } : {}),
+      output: deepClone(result.output ?? null),
+      labels: [...outLabels],
+      cost_minor: actualCost,
+    };
+  }
+
+  // ------------------------------------------------------------------ triggers (M5)
+
+  private async callTriggerStore<T>(op: string, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof HostError) throw err;
+      return fail("unavailable", `trigger store failed during ${op}`, { retryable: true, subcode: "trigger_store_failed" });
+    }
+  }
+
+  private buildTriggerRecord(params: Record<string, unknown>): TriggerRecord {
+    const kindRaw = params["kind"] ?? params["type"] ?? params["trigger_kind"];
+    if (kindRaw !== "schedule" && kindRaw !== "webhook" && kindRaw !== "event") {
+      fail("invalid_argument", "trigger.register requires kind schedule|webhook|event", { subcode: "invalid_trigger_kind" });
+    }
+    const kind = kindRaw as TriggerRecord["kind"];
+    const triggerId = typeof params["trigger_id"] === "string" && params["trigger_id"] !== "" ? (params["trigger_id"] as string) : this.idGen();
+    const overlapRaw = isRecord(params["overlap_policy"]) ? params["overlap_policy"] : {};
+    const modeRaw = overlapRaw["mode"] ?? params["overlap_mode"] ?? "allow";
+    if (modeRaw !== "allow" && modeRaw !== "skip" && modeRaw !== "queue" && modeRaw !== "cancel_previous" && modeRaw !== "debounce") {
+      fail("invalid_argument", "overlap_policy.mode must be allow|skip|queue|cancel_previous|debounce", { subcode: "invalid_overlap_policy" });
+    }
+    const overlapPolicy: OverlapPolicy = { mode: modeRaw as OverlapPolicy["mode"] };
+    const maxDepth = overlapRaw["maxDepth"] ?? overlapRaw["max_depth"] ?? params["overlap_max_depth"];
+    if (maxDepth !== undefined) {
+      if (typeof maxDepth !== "number" || !Number.isInteger(maxDepth) || maxDepth < 0) {
+        fail("invalid_argument", "overlap_policy.maxDepth must be a non-negative integer");
+      }
+      overlapPolicy.maxDepth = maxDepth;
+    }
+    const windowMs = overlapRaw["windowMs"] ?? overlapRaw["window_ms"] ?? params["overlap_window_ms"];
+    if (windowMs !== undefined) {
+      if (typeof windowMs !== "number" || !Number.isInteger(windowMs) || windowMs < 0) {
+        fail("invalid_argument", "overlap_policy.windowMs must be a non-negative integer");
+      }
+      overlapPolicy.windowMs = windowMs;
+    }
+    if (overlapPolicy.mode === "debounce" && overlapPolicy.windowMs === undefined) overlapPolicy.windowMs = 1000;
+    const rec: TriggerRecord = {
+      triggerId,
+      tenantKind: this.config.tenantKind,
+      tenantId: this.config.tenantId,
+      ownerRunId: this.runId,
+      kind,
+      concurrencyKey:
+        typeof params["concurrency_key"] === "string"
+          ? (params["concurrency_key"] as string)
+          : typeof params["concurrencyKey"] === "string"
+            ? (params["concurrencyKey"] as string)
+            : undefined,
+      overlapPolicy,
+      input: deepClone(params["input"] ?? null),
+      enabled: params["enabled"] !== false,
+      lastFiredAt: null,
+      createdAt: this.clock.nowIso(),
+    };
+    if (kind === "schedule") {
+      const cron = typeof params["cron"] === "string" ? params["cron"] : undefined;
+      if (cron === undefined) fail("invalid_argument", "schedule trigger requires cron", { subcode: "invalid_trigger" });
+      parseCron(cron);
+      rec.cron = cron;
+      rec.timezone = validateTimezone(typeof params["timezone"] === "string" ? (params["timezone"] as string) : "UTC");
+    } else if (kind === "webhook") {
+      const path = (typeof params["path"] === "string" ? params["path"] : undefined) ?? (typeof params["url_path"] === "string" ? params["url_path"] : undefined);
+      if (path === undefined || path === "") fail("invalid_argument", "webhook trigger requires path", { subcode: "invalid_trigger" });
+      rec.path = path;
+      rec.webhookToken = typeof params["webhook_token"] === "string" && params["webhook_token"] !== "" ? (params["webhook_token"] as string) : this.idGen();
+    } else {
+      const eventName =
+        (typeof params["event_name"] === "string" ? params["event_name"] : undefined) ??
+        (typeof params["event"] === "string" ? params["event"] : undefined) ??
+        (typeof params["name"] === "string" ? params["name"] : undefined);
+      if (eventName === undefined || eventName === "") fail("invalid_argument", "event trigger requires event_name", { subcode: "invalid_trigger" });
+      rec.eventName = eventName;
+    }
+    return rec;
+  }
+
+  private laneFor(rec: TriggerRecord): { laneKey: string; lane: TriggerLane } {
+    const laneKey = `${this.config.tenantKind}\u0000${this.config.tenantId}\u0000${rec.concurrencyKey ?? rec.triggerId}`;
+    let lane = this.triggerLanes.get(laneKey);
+    if (lane === undefined) {
+      lane = { activeTokens: new Set<string>(), cancelledTokens: new Set<string>(), queue: [] };
+      this.triggerLanes.set(laneKey, lane);
+    }
+    return { laneKey, lane };
+  }
+
+  private notifyTriggerIdle(): void {
+    for (const lane of this.triggerLanes.values()) {
+      if (lane.activeTokens.size > 0 || lane.queue.length > 0 || lane.debounce !== undefined) return;
+    }
+    const waiters = this.triggerIdleWaiters.splice(0, this.triggerIdleWaiters.length);
+    for (const w of waiters) w();
+  }
+
+  /** Resolves when no trigger-spawned run is active/queued/debouncing in this coordinator. */
+  whenTriggersIdle(): Promise<void> {
+    for (const lane of this.triggerLanes.values()) {
+      if (lane.activeTokens.size > 0 || lane.queue.length > 0 || lane.debounce !== undefined) {
+        return new Promise<void>((resolve) => this.triggerIdleWaiters.push(resolve));
+      }
+    }
+    return Promise.resolve();
+  }
+
+  /** Dead letters for this tenant (host control API; portal reads later). */
+  async listDeadLetters(limit = 100): Promise<DeadLetterRecord[]> {
+    return this.callTriggerStore("listDeadLetters", () => this.triggerStore.listDeadLetters(this.tenantRef, limit));
+  }
+
+  /** Revenue hook records observed by this coordinator (ledger-hook visibility for tests/console). */
+  revenueRecords(): unknown[] {
+    const rec = this.revenueLedger as RevenueLedger & { records?: unknown[] };
+    return Array.isArray(rec.records) ? deepClone(rec.records) : [];
+  }
+
+  private async insertDeadLetter(rec: TriggerRecord, payload: unknown, code: string, message: string): Promise<void> {
+    try {
+      await this.triggerStore.insertDeadLetter({
+        deadLetterId: this.idGen(),
+        tenantKind: this.config.tenantKind,
+        tenantId: this.config.tenantId,
+        triggerId: rec.triggerId,
+        payload: deepClone(payload ?? null),
+        error: { code, message },
+        createdAt: this.clock.nowIso(),
+      });
+    } catch {
+      this.auditHost("dead_letter_persist_failed", { trigger_id: rec.triggerId });
+    }
+    this.auditHost("trigger_dead_letter", { trigger_id: rec.triggerId, code });
+  }
+
+  private startTriggerRun(rec: TriggerRecord, payload: unknown, lane: TriggerLane): string {
+    const token = this.idGen();
+    lane.activeTokens.add(token);
+    const childRunId = this.idGen();
+    void (async (): Promise<void> => {
+      try {
+        const depth = (this.config.childDepth ?? 0) + 1;
+        const max = this.config.maxChildDepth ?? 8;
+        if (depth > max) {
+          await this.insertDeadLetter(rec, payload, "quota_exceeded", `spawn depth ${depth} exceeds maxChildDepth ${max}`);
+          return;
+        }
+        const result = await this.childRunner.run({
+          tenant: this.tenantRef,
+          parentRunId: this.runId,
+          childRunId,
+          rootRunId: this.config.rootRunId ?? this.runId,
+          depth,
+          input: deepClone(payload ?? rec.input),
+          grantedScopes: [...(this.config.grantedScopes ?? [])],
+          capabilities: [...this.grantedCapabilities],
+          budgetCapMinor: 0,
+          currency: this.currency,
+          triggerId: rec.triggerId,
+          source: "trigger",
+        });
+        if (lane.cancelledTokens.has(token)) {
+          this.auditHost("trigger_run_cancelled_previous", { trigger_id: rec.triggerId, child_run_id: childRunId });
+          return;
+        }
+        if (result.status !== "completed") {
+          await this.insertDeadLetter(rec, payload, result.error?.code ?? "unavailable", result.error?.message ?? `trigger-spawned run ${result.status}`);
+        }
+      } catch (err) {
+        if (lane.cancelledTokens.has(token)) {
+          this.auditHost("trigger_run_cancelled_previous", { trigger_id: rec.triggerId, child_run_id: childRunId });
+          return;
+        }
+        const code = err instanceof HostError ? err.body.code : "unavailable";
+        const message = err instanceof Error ? err.message : "trigger-spawned run failed";
+        await this.insertDeadLetter(rec, payload, code, message);
+      } finally {
+        lane.activeTokens.delete(token);
+        lane.cancelledTokens.delete(token);
+        const next = lane.queue.shift();
+        if (next !== undefined) this.startTriggerRun(next.rec, next.payload, lane);
+        this.notifyTriggerIdle();
+      }
+    })();
+    return token;
+  }
+
+  /** Apply the trigger's overlap policy; returns the lane disposition. */
+  private fireTrigger(rec: TriggerRecord, payload: unknown): "started" | "queued" | "skipped" | "debounced" | "dead" {
+    const { lane } = this.laneFor(rec);
+    const mode = rec.overlapPolicy.mode;
+    if (mode === "skip" && lane.activeTokens.size > 0) {
+      this.auditHost("trigger_skipped", { trigger_id: rec.triggerId, reason: "lane_active" });
+      return "skipped";
+    }
+    if (mode === "debounce") {
+      lane.debounce = { rec, payload: deepClone(payload ?? null), fireAtMs: this.clock.nowMs() + (rec.overlapPolicy.windowMs ?? 1000) };
+      this.auditHost("trigger_debounced", { trigger_id: rec.triggerId });
+      return "debounced";
+    }
+    if (mode === "cancel_previous" && lane.activeTokens.size > 0) {
+      for (const t of lane.activeTokens) lane.cancelledTokens.add(t);
+      lane.activeTokens.clear();
+      this.auditHost("trigger_cancel_previous", { trigger_id: rec.triggerId });
+    }
+    if (mode === "queue" && lane.activeTokens.size > 0) {
+      const maxDepth = rec.overlapPolicy.maxDepth ?? 1;
+      if (lane.queue.length >= maxDepth) {
+        void this.insertDeadLetter(rec, payload, "quota_exceeded", "trigger lane queue is full");
+        return "dead";
+      }
+      lane.queue.push({ rec, payload: deepClone(payload ?? null) });
+      return "queued";
+    }
+    this.startTriggerRun(rec, payload, lane);
+    return "started";
+  }
+
+  /**
+   * Public webhook delivery (portal/transport wiring lands later): looks
+   * up the trigger by token for this tenant and fires it through the lane
+   * policy. Unknown tokens answer delivered:false (no existence leak).
+   */
+  async deliverWebhookTrigger(token: string, payload: unknown): Promise<{ delivered: boolean; trigger_id?: string; status?: string }> {
+    const rec = await this.callTriggerStore("findByToken", () => this.triggerStore.findByToken(this.tenantRef, token));
+    if (rec === null || !rec.enabled) return { delivered: false };
+    await this.callTriggerStore("touchFired", () => this.triggerStore.touchFired(this.tenantRef, rec.triggerId, this.clock.nowIso())).catch(() => undefined);
+    const status = this.fireTrigger(rec, payload);
+    return { delivered: status !== "dead", trigger_id: rec.triggerId, status };
+  }
+
+  /** Public event delivery: fires the first enabled event trigger with this name for the tenant. */
+  async deliverEventTrigger(eventName: string, payload: unknown): Promise<{ delivered: boolean; trigger_id?: string; status?: string }> {
+    const all = await this.callTriggerStore("listByTenant", () => this.triggerStore.listByTenant(this.tenantRef));
+    const rec = all.find((t) => t.kind === "event" && t.eventName === eventName && t.enabled);
+    if (rec === undefined) return { delivered: false };
+    await this.callTriggerStore("touchFired", () => this.triggerStore.touchFired(this.tenantRef, rec.triggerId, this.clock.nowIso())).catch(() => undefined);
+    const status = this.fireTrigger(rec, payload);
+    return { delivered: status !== "dead", trigger_id: rec.triggerId, status };
   }
 
   private async completeChildInternal(childRunId: string, outcome: string, output: unknown, error?: ArpErrorBody): Promise<ArpMessage[]> {
@@ -3461,7 +4426,7 @@ export class ExecutionCoordinator {
     rec.status = outcome as ChildRecord["status"];
     if (output !== undefined) rec.output = deepClone(output);
     if (error !== undefined) rec.error = deepClone(error);
-    this.settleChildDischarge(rec);
+    await this.settleChildDischarge(rec);
     await this.appendHistory("child.completed.completed", "", { child_run_id: childRunId, outcome }, []);
     const params: Record<string, unknown> = { child_run_id: childRunId, outcome };
     if (output !== undefined) params["output"] = deepClone(output);
@@ -3599,10 +4564,27 @@ export class ExecutionCoordinator {
     this._runState = "continued_as_new";
     this.terminated = true;
     // Settle/release open reservations at close (balance carries iff carry.budget).
-    this.budget.reservations = [];
-    this.budget.reserved_minor = 0;
-    if (carry["budget"] === false) {
-      this.budget = { currency: this.currency, total_minor: this.initialBudgetTotal, reserved_minor: 0, spent_minor: 0, reservations: [] };
+    // M5: performed against the BudgetLedger port (old run account released;
+    // successor account copied when carrying, fresh when not).
+    try {
+      await this.callBudget("close releaseAll", () => this.budgetLedger.releaseAll(oldRunKey));
+      if (carry["budget"] === true) {
+        this.budget = await this.callBudget("close copyAccount", () => this.budgetLedger.copyAccount(oldRunKey, successorRunKey));
+      } else {
+        await this.callBudget("close resetAccount", () =>
+          this.budgetLedger.resetAccount(successorRunKey, { currency: this.currency, totalMinor: this.initialBudgetTotal }),
+        );
+        this.budget = { currency: this.currency, total_minor: this.initialBudgetTotal, reserved_minor: 0, spent_minor: 0, reservations: [] };
+      }
+      this.ledgerReady = Promise.resolve(this.budget);
+    } catch (err) {
+      this.auditHost("budget_carry_failed", { error: err instanceof HostError ? err.body.code : "unknown" });
+      this.budget.reservations = [];
+      this.budget.reserved_minor = 0;
+      if (carry["budget"] === false) {
+        this.budget = { currency: this.currency, total_minor: this.initialBudgetTotal, reserved_minor: 0, spent_minor: 0, reservations: [] };
+      }
+      this.ledgerReady = null;
     }
     // Memory carry (M4): contents stay in the MemoryStore (§8.3) and need no
     // segment action — the `run` namespace is keyed by chain_id and the

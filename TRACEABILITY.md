@@ -49,12 +49,12 @@ yet; claiming otherwise would violate the evidence rule.
 | S-039…S-045 (F. Concurrency) | \packages/sdk-ts/src/context.ts\ | E2 permutation suite | \docs/evidence/sdk-m3.md\ | implemented |
 | S-046…S-052 (G. continueAsNew) | coordinator segment close + SDKs | E6 soak 5000 | \docs/evidence/sdk-m3.md\ | implemented |
 | S-053…S-060 (H. Memory/artifacts) | \services/runtime-host/src/memory-artifacts.ts\, SDK memory/artifacts | runtime-host 99 + sdk-ts/py suites | \docs/evidence/sdk-m4.md\ | implemented |
-| S-061…S-067 (I. Budgets) | coordinator ledger (in-memory) + SDK budget surface | budget suites | \docs/evidence/sdk-m3.md\ | implemented (PG ledger holds = M5) |
-| S-068…S-074 (J. Multi-agent) | — (M5) | — | — | planned |
-| S-075…S-081 (K. Triggers) | — (M3/M5) | — | — | planned |
+| S-061…S-067 (I. Budgets) | \services/runtime-host/src/budget.ts\ (PG ledger) + coordinator wiring | redteam A2 + budget suites | \docs/evidence/sdk-m5.md\ | implemented |
+| S-068…S-074 (J. Multi-agent) | coordinator children/agent.call + sdk-ts spawn/callAgent | m5.test.ts (real sdk-ts child) + redteam A4 | \docs/evidence/sdk-m5.md\ | implemented |
+| S-075…S-081 (K. Triggers) | \services/runtime-host/src/triggers.ts\ + coordinator lanes | triggers/redteam tests | \docs/evidence/sdk-m5.md\ | implemented |
 | S-082…S-088 (L. Agent UI) | \packages/agent-ui\, \pps/web\ RunConsoleSui | agent-ui 23 + web 38 + sui e2e (mock; real gated) | \docs/evidence/sdk-m4.md\ | implemented |
-| S-089…S-096 (M. Security) | — (M5) | — | — | planned |
-| S-097…S-103 (N. Tool server) | — (M5) | — | — | planned |
+| S-089…S-096 (M. Security) | coordinator taint gates + canary scrubber + lint-ts | redteam A1/A3/A4/A5 | \docs/evidence/sdk-m5.md\ | implemented |
+| S-097…S-103 (N. Tool server) | \packages/tool-server-ts\, \packages/tool-server-py\ | conformance 31 + py 37 | \docs/evidence/sdk-m5.md\ | implemented |
 | S-104…S-111 (O. SDK surface) | \packages/sdk-ts\, \packages/sdk-py\, \packages/sdk-go\ | sdk-ts 23, py 41, go vet/test | \docs/evidence/sdk-m2.md\ | implemented |
 | S-112…S-118 (P. Testing/eval) | — (M2/M3) | — | — | planned |
 | S-119…S-125 (Q. Emulator/CLI) | — (M6/M7) | — | — | planned |

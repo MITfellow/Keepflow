@@ -1,0 +1,30 @@
+# agentstore-tool-server (SDK M5). Stdlib-only: no runtime dependencies.
+# Build backend mirrors packages/sdk-py (setuptools, checked on the dev
+# machine with Python 3.11.9): setuptools >= 61 is importable; isolated
+# builds need it fetched, local dev/tests put src/ on sys.path.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentstore-tool-server"
+version = "0.1.0"
+description = "Tool-server authoring kit for AgentStore tools (stdlib-only Python 3.11)"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = { text = "MIT" }
+authors = [{ name = "AgentStore" }]
+keywords = ["agentstore", "tools", "mcp"]
+dependencies = []
+
+[project.optional-dependencies]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+agentstore_tool_server = ["py.typed"]
+
+[tool.mypy]
+python_version = "3.11"
+files = "src/agentstore_tool_server"

@@ -8,8 +8,11 @@
  * `race`/`scope`/`shield`), budgets, `continueAsNew`, `patched()` and
  * checkpoint mode. M4 adds wire-backed memory, artifacts, context
  * budgeting/compaction, S-UI builders/render, notify, and secret handles
- * (execution of secrets stays gateway-side, M5). Children/metrics remain
- * honest `unsupported` stubs — never faked.
+ * (execution of secrets stays gateway-side). M5 adds wire-backed child
+ * agents (`spawnChild`/`callAgent`), trigger registration, taint-label
+ * propagation on every wire send path, raw-bytes artifact digests for
+ * `$bytes_base64` forms (coordinator rule), and per-branch budget splits
+ * in `parallel`. Metrics remain an honest `unsupported` stub — never faked.
  *
  * Replay model (04 §2.1/§3.4, 03 R-1/R-4): the host is the sole appender
  * of completion events. Live, the SDK records each completed command by
@@ -36,7 +39,7 @@
  * `ctx.checkpoint(state)` persists explicit boundaries instead.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { canonicalBytes, canonicalize, createDetRandom, fingerprintCommand, sha256Hex, type DetRandom } from "@agentstore/arp-spec";
 import {
   AgentStoreError,
@@ -46,6 +49,7 @@ import {
   BudgetExceededError,
   CancelledError,
   CheckpointTooLargeError,
+  ChildAgentFailedError,
   ContinueAsNewSignal,
   InputRejectedError,
   InputTimeoutError,
@@ -62,9 +66,10 @@ import {
   UnsupportedError,
   WaitTimeoutError,
   agentErrorFromWire,
+  type ArpErrorBodyLike,
 } from "./errors.js";
 import { VALID_LABELS, type ArpMessageOut, type ArpSession } from "./client.js";
-import { assertNoSecret, brandValue, isSecretHandle, SecretHandle, transformSecretHandles, valueLabels } from "./brands.js";
+import { assertNoSecret, brandValue, hasSecretBrandedData, isSecretHandle, SecretHandle, transformSecretHandles, valueLabels } from "./brands.js";
 import { zodToJsonSchema } from "./zod-schema.js";
 import {
   ALL_COMPONENT_FIELDS,
@@ -305,10 +310,11 @@ export interface InputRequestNamespace {
   request<T>(opts: InputRequestOptions<T>): Promise<T>;
 }
 
-/** A child handle usable as a wait source (produced by spawnChild in M4; ids/handles also accepted). */
+/** A child handle usable as a wait source (produced by spawnChild in M5; ids/handles also accepted). */
 export interface ChildHandleLike {
   readonly childRunId: string;
   readonly child_run_id?: string;
+  readonly runId?: string;
 }
 
 export type WaitSource =
@@ -367,6 +373,127 @@ export interface BudgetLike {
   split(amountMinor: number, recipient: string): Promise<{ transferId: string; amountMinor: number; recipient?: string; snapshot: BudgetSnapshotLike }>;
   readonly remaining: Promise<number>;
   onWarning(cb: BudgetWarningCallback): () => void;
+}
+
+// ------------------------------------------------------------ M5: children + triggers
+
+/** Exact pinned agent reference (05 App.C freeze; wire `AgentRef`/`ChildPin` shape). */
+export interface AgentRef {
+  readonly agent_id: string;
+  readonly agent_version: string;
+  readonly content_digest: string;
+}
+
+/** CamelCase spelling accepted at the SDK edge, normalized to {@link AgentRef}. */
+export interface AgentRefCamel {
+  readonly agentId: string;
+  readonly agentVersion?: string;
+  readonly contentDigest?: string;
+}
+
+/**
+ * Selector form for `callAgent`: resolves through a declared manifest pin
+ * (`children[]`) — App.C froze ranges at publish/codegen time, so at runtime
+ * the selector must match a declared pin or it throws `unpinned_agent_ref`.
+ */
+export interface AgentSelector {
+  readonly agentId?: string;
+  readonly agent_id?: string;
+  readonly versionRange?: string;
+  readonly version_range?: string;
+  readonly agentVersion?: string;
+  readonly agent_version?: string;
+  readonly contentDigest?: string;
+  readonly content_digest?: string;
+}
+
+export type AgentRefInput = AgentRef | AgentRefCamel | AgentSelector;
+
+export interface ChildCallOptions<O = unknown> {
+  /** Escrow cap in integer minor units (wire `budget_cap_minor`, host-escrowed atomically per 03 R-11). */
+  budget?: number | { amountMinor: number; currency?: string };
+  /** Alias of `budget` amount. */
+  budgetMinor?: number;
+  /** Alias of `budget` amount. */
+  budgetCapMinor?: number;
+  /** Requested attenuation scopes. The host intersects with the parent grant (06 §4) — never widens. */
+  scopes?: readonly string[];
+  /** Host-side child/wait timeout in ms (wire `timeout_ms`); also the RPC deadline for fused `agent.call`. */
+  timeoutMs?: number;
+  /** Alias of `timeoutMs`. */
+  timeout?: number;
+  /** Declared child output schema; validates and types the awaited output. Absent = `unknown` output. */
+  outputSchema?: SchemaLike<O>;
+  /** Alias of `outputSchema` (accepted at runtime). */
+  output?: SchemaLike<O>;
+}
+
+export type SpawnChildOptions<O = unknown> = ChildCallOptions<O>;
+export type CallAgentOptions<O = unknown> = ChildCallOptions<O>;
+
+export interface ChildAwaitOptions {
+  /** SDK-side wait timeout (raced `timeout` source); host child timeout is the spawn `timeoutMs`. */
+  timeoutMs?: number;
+}
+
+/** Handle to a spawned child run (05 §2.15 shape plus `runId`/`agentRef`). */
+export interface ChildHandle<O = unknown> extends ChildHandleLike {
+  readonly childRunId: string;
+  readonly child_run_id: string;
+  readonly runId: string;
+  readonly agentRef: AgentRef;
+  /** Await via `run.await` (existing waitFor child-source integration). */
+  await(opts?: ChildAwaitOptions): Promise<O>;
+  /** Alias of `await()` (05 EX-27 spelling). */
+  result(opts?: ChildAwaitOptions): Promise<O>;
+  /** Request child cancellation (`child.cancel` wire). Resolves the granted flag. */
+  cancel(reason?: string): Promise<boolean>;
+}
+
+export type TriggerSpecInput =
+  | { kind: "schedule"; cron: string; timezone?: string }
+  | { kind: "webhook"; path: string; url?: string }
+  | { kind: "event"; name: string; filter?: Record<string, unknown> };
+
+export interface TriggerOverlapPolicyObject {
+  /** Host overlap mode name (runtime-host: allow|skip|queue|cancel_previous|debounce). */
+  mode: string;
+  maxDepth?: number;
+  windowMs?: number;
+  [key: string]: unknown;
+}
+
+export interface TriggerRegisterOptions {
+  /** Passthrough routing key sent as wire `concurrency_key` (host-enforced). */
+  concurrencyKey?: string;
+  /**
+   * Passthrough overlap policy (host-enforced): a mode string (sent as
+   * `overlap_policy:{mode}` + flat `overlap_mode`) or a policy object passed
+   * through verbatim as wire `overlap_policy`.
+   */
+  overlapPolicy?: string | TriggerOverlapPolicyObject;
+}
+
+/** A `trigger.fired` delivery to this run (host-spawned per-trigger runs use `ctx.meta`/`ctx.input` instead). */
+export interface TriggerFiredEvent {
+  triggerId: string;
+  eventId?: string;
+  firedAt?: string;
+  payload: unknown;
+}
+
+export type TriggerHandler = (event: TriggerFiredEvent) => Promise<void> | void;
+
+export interface TriggerRegisterResult {
+  readonly triggerId: string;
+  unregister(): Promise<boolean>;
+}
+
+/** Dual-purpose `ctx.trigger` (05 App.C style, like `signal`/`approval`): wait-source builder + `register`. */
+export interface TriggerNamespace {
+  (id: string): { kind: "trigger"; triggerId: string };
+  register(spec: TriggerSpecInput, handler?: TriggerHandler, opts?: TriggerRegisterOptions): Promise<TriggerRegisterResult>;
+  register(spec: TriggerSpecInput, opts?: TriggerRegisterOptions): Promise<TriggerRegisterResult>;
 }
 
 // ------------------------------------------------------------ M4: memory
@@ -749,7 +876,7 @@ export interface AgentContext<I> {
   waitFor(sources: readonly WaitSource[]): Promise<WaitResult>;
   waitFor(...sources: WaitSource[]): Promise<WaitResult>;
   timeout(ms: number): { kind: "timeout"; ms: number };
-  trigger(id: string): { kind: "trigger"; triggerId: string };
+  readonly trigger: TriggerNamespace;
   child(handle: ChildHandleLike | string): { kind: "child"; childRunId: string };
   inputSource(id: string): { kind: "input"; inputId: string };
   inputSource(opts: InputRequestOptions<unknown>): { kind: "input"; request: InputRequestOptions<unknown> };
@@ -787,8 +914,8 @@ export interface AgentContext<I> {
   };
   /** Alias of `signal` kept from the M2 stub surface. */
   readonly signals: AgentContext<I>["signal"];
-  spawnChild(...args: unknown[]): Promise<never>;
-  callAgent(...args: unknown[]): Promise<never>;
+  spawnChild<O = unknown>(ref: AgentRef | AgentRefCamel, input: unknown, opts?: SpawnChildOptions<O>): Promise<ChildHandle<O>>;
+  callAgent<O = unknown>(ref: AgentRefInput, input: unknown, opts?: CallAgentOptions<O>): Promise<O>;
   readonly secrets: SecretsLike;
   checkpoint(state: unknown): Promise<void>;
   continueAsNew(state: unknown, opts?: { carryMemory?: boolean; carryBudget?: boolean; carry?: { memory?: boolean; budget?: boolean } }): Promise<never>;
@@ -866,12 +993,232 @@ function unsupportedNow(primitive: string): UnsupportedError {
   });
 }
 
+// ------------------------------------------------------------ M5 helpers (pins, ranges, trigger specs)
+
+function refField(value: Record<string, unknown>, snake: string, camel: string): string | undefined {
+  const v = value[snake] ?? value[camel];
+  if (v === undefined || v === null || v === "") return undefined;
+  if (typeof v !== "string") {
+    throw new InvalidArgumentError(`agent ref field "${snake}" must be a string`, { subcode: "validation_failed" });
+  }
+  return v;
+}
+
+/** Validate + normalize an exact agent pin (snake or camel spelling). Missing fields throw `unpinned_agent_ref`. */
+export function normalizeExactAgentRef(value: unknown, what = "agent ref"): AgentRef {
+  if (!isRecord(value)) {
+    throw new InvalidArgumentError(`${what} must be an exact pin object {agent_id, agent_version, content_digest}`, {
+      subcode: "unpinned_agent_ref",
+    });
+  }
+  const agentId = refField(value, "agent_id", "agentId");
+  const agentVersion = refField(value, "agent_version", "agentVersion");
+  const digest = refField(value, "content_digest", "contentDigest");
+  const missing: string[] = [];
+  if (agentId === undefined) missing.push("agent_id");
+  if (agentVersion === undefined) missing.push("agent_version");
+  if (digest === undefined) missing.push("content_digest");
+  if (missing.length > 0) {
+    throw new InvalidArgumentError(`${what} is not an exact pin: missing ${missing.join(", ")}`, {
+      subcode: "unpinned_agent_ref",
+      details: { missing_fields: missing },
+    });
+  }
+  if (!/^[a-f0-9]{64}$/.test(digest as string)) {
+    throw new InvalidArgumentError(`${what} content_digest must be 64 lowercase hex chars`, {
+      subcode: "validation_failed",
+      details: { field: "content_digest" },
+    });
+  }
+  return { agent_id: agentId as string, agent_version: agentVersion as string, content_digest: digest as string };
+}
+
+function tryNormalizeExactAgentRef(value: unknown): AgentRef | null {
+  try {
+    return normalizeExactAgentRef(value);
+  } catch {
+    return null;
+  }
+}
+
+function parseVersionParts(v: string): [number, number, number] | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
+  return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function compareVersionParts(a: readonly [number, number, number], b: readonly [number, number, number]): number {
+  for (let i = 0; i < 3; i += 1) {
+    const d = (a[i] as number) - (b[i] as number);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * Minimal semver range check (exact, caret, tilde, comparators, wildcards/partials; no `||`).
+ * Prerelease/build suffixes on the candidate version are ignored (documented limitation).
+ */
+export function satisfiesVersionRange(version: string, range: string): boolean {
+  const v = parseVersionParts(version);
+  if (v === null) return false;
+  const r = range.trim();
+  if (r === "" || r === "*" || r === "x" || r === "X") return true;
+  const tokens = r.split(/\s+/).filter((t) => t !== "");
+  if (tokens.length === 0 || tokens.some((t) => t === "||")) return false;
+  for (const tok of tokens) {
+    if (tok === "*" || tok === "x" || tok === "X") continue;
+    const m = /^(>=|<=|>|<|=|!=|\^|~)?(.+)$/.exec(tok);
+    if (m === null) return false;
+    const op = m[1] ?? "=";
+    const raw = m[2] as string;
+    const rawParts = raw.split(".");
+    const isWild = rawParts.some((p) => p === "x" || p === "X" || p === "*");
+    if (isWild) {
+      if (op !== "=") return false;
+      for (let i = 0; i < rawParts.length; i += 1) {
+        const p = rawParts[i] as string;
+        if (p === "x" || p === "X" || p === "*") break;
+        if (!/^\d+$/.test(p) || v[i] !== Number(p)) return false;
+      }
+      continue;
+    }
+    const nums: number[] = [];
+    let bad = false;
+    for (const p of rawParts) {
+      if (!/^\d+$/.test(p)) bad = true;
+      else nums.push(Number(p));
+    }
+    if (bad || nums.length === 0 || nums.length > 3) return false;
+    while (nums.length < 3) nums.push(0);
+    const target = nums as [number, number, number];
+    if (op === "^") {
+      if (compareVersionParts(v, target) < 0) return false;
+      if (target[0] > 0) {
+        if (v[0] !== target[0]) return false;
+      } else if (target[1] > 0) {
+        if (v[0] !== 0 || v[1] !== target[1]) return false;
+      } else if (v[0] !== 0 || v[1] !== 0 || v[2] !== target[2]) {
+        return false;
+      }
+      continue;
+    }
+    if (op === "~") {
+      if (compareVersionParts(v, target) < 0) return false;
+      if (v[0] !== target[0]) return false;
+      if (rawParts.length >= 2 && v[1] !== target[1]) return false;
+      continue;
+    }
+    if (op === "=" && rawParts.length < 3) {
+      for (let i = 0; i < rawParts.length; i += 1) {
+        if (v[i] !== target[i]) return false;
+      }
+      continue;
+    }
+    const cmp = compareVersionParts(v, target);
+    const ok =
+      op === ">=" ? cmp >= 0 : op === "<=" ? cmp <= 0 : op === ">" ? cmp > 0 : op === "<" ? cmp < 0 : op === "!=" ? cmp !== 0 : cmp === 0;
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function triggerSpecToWire(spec: TriggerSpecInput): Record<string, unknown> {
+  if (!isRecord(spec)) {
+    throw new InvalidArgumentError("trigger.register requires a spec object", { subcode: "validation_failed" });
+  }
+  const kind = spec["kind"];
+  if (kind === "schedule") {
+    const cron = spec["cron"];
+    if (typeof cron !== "string" || cron === "") {
+      throw new InvalidArgumentError('trigger spec {kind:"schedule"} requires a non-empty cron string', { subcode: "validation_failed" });
+    }
+    const timezone = spec["timezone"];
+    if (timezone !== undefined && (typeof timezone !== "string" || timezone === "")) {
+      throw new InvalidArgumentError("trigger schedule timezone must be a non-empty string", { subcode: "validation_failed" });
+    }
+    return { kind: "schedule", cron, ...(typeof timezone === "string" ? { timezone } : {}) };
+  }
+  if (kind === "webhook") {
+    const p =
+      typeof spec["url"] === "string" && spec["url"] !== "" ? (spec["url"] as string) : typeof spec["path"] === "string" ? (spec["path"] as string) : undefined;
+    if (p === undefined || p === "") {
+      throw new InvalidArgumentError('trigger spec {kind:"webhook"} requires a non-empty path (or url)', { subcode: "validation_failed" });
+    }
+    // Wire TriggerSpec pins `url`; SDK spec speaks `path`. Send both (loose wire):
+    // schema-validating hosts read `url`, path-shaped hosts read `path`.
+    return { kind: "webhook", url: p, path: p };
+  }
+  if (kind === "event") {
+    const specRec = spec as unknown as Record<string, unknown>;
+    const name =
+      typeof specRec["name"] === "string" && specRec["name"] !== ""
+        ? (specRec["name"] as string)
+        : typeof specRec["event_name"] === "string"
+          ? (specRec["event_name"] as string)
+          : undefined;
+    if (name === undefined || name === "") {
+      throw new InvalidArgumentError('trigger spec {kind:"event"} requires a non-empty name', { subcode: "validation_failed" });
+    }
+    const filter = spec["filter"];
+    if (filter !== undefined && !isRecord(filter)) {
+      throw new InvalidArgumentError("trigger event filter must be a plain object", { subcode: "validation_failed" });
+    }
+    return { kind: "event", event_name: name, name, ...(filter !== undefined ? { filter } : {}) };
+  }
+  throw new InvalidArgumentError(`unknown trigger kind: ${String(kind)}`, { subcode: "validation_failed" });
+}
+
+function parallelBudgetShares(amountMinor: number, n: number): number[] {
+  const base = Math.floor(amountMinor / n);
+  const remainder = amountMinor - base * n;
+  return Array.from({ length: n }, (_, i) => base + (i < remainder ? 1 : 0));
+}
+
+/**
+ * Declared-child source of truth: `defineAgent` children (deps) union any
+ * host-supplied `run_context.children` pins. `undefined` means no SDK-layer
+ * declaration (host gate is the only backstop); an explicit empty list means
+ * no children are declared and every spawn/call is denied pre-wire.
+ */
+function resolveDeclaredChildren(depsChildren: readonly AgentRef[] | undefined, rc: Record<string, unknown>): readonly AgentRef[] | undefined {
+  const out: AgentRef[] = [];
+  const seen = new Set<string>();
+  let anySource = false;
+  const add = (ref: AgentRef): void => {
+    const k = `${ref.agent_id}@${ref.agent_version}#${ref.content_digest}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(ref);
+    }
+  };
+  if (depsChildren !== undefined) {
+    anySource = true;
+    for (const c of depsChildren) {
+      const n = tryNormalizeExactAgentRef(c);
+      if (n !== null) add(n);
+    }
+  }
+  if (isRecord(rc) && "children" in rc) {
+    anySource = true;
+    const arr = rc["children"];
+    if (Array.isArray(arr)) {
+      for (const e of arr) {
+        const n = tryNormalizeExactAgentRef(e);
+        if (n !== null) add(n);
+      }
+    }
+  }
+  return anySource ? Object.freeze(out) : undefined;
+}
+
 export interface AgentContextDeps {
   session: ArpSession;
   runContext: Record<string, unknown>;
   input: unknown;
   tiers?: readonly string[];
   tools?: readonly ToolRef<unknown, unknown>[];
+  /** Declared exact child pins (manifest `children[]`, from `defineAgent`). */
+  children?: readonly AgentRef[];
   grantedCapabilities: string[];
   limits: Record<string, unknown>;
   abortController: AbortController;
@@ -940,6 +1287,7 @@ interface CompactRecord {
   evictedIds: string[];
   summary?: string;
   summaryId?: string;
+  summaryLabels?: string[];
   artifactRef?: ArtifactRef | null;
 }
 
@@ -970,6 +1318,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   readonly approval: AgentContext<I>["approval"];
   readonly signal: AgentContext<I>["signal"];
   readonly signals: AgentContext<I>["signal"];
+  readonly trigger: TriggerNamespace;
   /** Loaded checkpoint payload (checkpoint mode resume); undefined for fresh runs. */
   checkpointState: unknown;
 
@@ -990,6 +1339,9 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   private readonly instanceNonce: string;
   private readonly declaredTiers: readonly string[] | undefined;
   private readonly declaredTools: readonly ToolRef<unknown, unknown>[] | undefined;
+  private readonly declaredChildren: readonly AgentRef[] | undefined;
+  private readonly triggerHandlers = new Map<string, TriggerHandler>();
+  private readonly triggerSeenEvents = new Set<string>();
   private readonly limits: Record<string, unknown>;
   private readonly deployedPatches: ReadonlySet<string>;
   private readonly recordedPatches = new Map<string, boolean>();
@@ -1005,7 +1357,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   private readonly budgetWarningCallbacks = new Set<BudgetWarningCallback>();
   private readonly historyWarningCallbacks = new Set<(params: Record<string, unknown>) => void>();
   private lastBudgetSnapshot: BudgetSnapshotLike | null = null;
-  private readonly contextSegments: Array<{ id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean }> = [];
+  private readonly contextSegments: Array<{ id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean; labels: string[] }> = [];
   private contextSegCounter = 0;
   private readonly renderedComponents = new Map<string, UiComponent>();
   private renderedOrder: string[] = [];
@@ -1048,6 +1400,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     this.limits = deps.limits;
     this.declaredTiers = deps.tiers;
     this.declaredTools = deps.tools;
+    this.declaredChildren = resolveDeclaredChildren(deps.children, deps.runContext);
     this.instanceNonce = randomBytes(8).toString("hex");
     if (deps.onBudgetWarning !== undefined) this.budgetWarningCallbacks.add(deps.onBudgetWarning);
     this.checkpointState = deps.checkpointState;
@@ -1118,7 +1471,9 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         assertNoSecret([args.title, args.detail ?? ""], "status.set");
         const params: Record<string, unknown> = { title: args.title, step_path: args.stepPath ?? self.currentPath() };
         if (args.detail !== undefined) params["detail"] = args.detail;
-        void self.session.notify("status.set", params, { stepPath: params["step_path"] as string }).catch(() => undefined);
+        void self
+          .session.notify("status.set", params, { stepPath: params["step_path"] as string, labels: self.advisoryLabelsOf([args.title, args.detail ?? ""]) })
+          .catch(() => undefined);
       },
     };
     this.history = {
@@ -1201,6 +1556,15 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     ) as AgentContext<I>["signal"];
     this.signal = signalNamespace;
     this.signals = signalNamespace;
+
+    const triggerNamespace: TriggerNamespace = Object.assign(
+      ((id: string) => ({ kind: "trigger" as const, triggerId: id })) as TriggerNamespace,
+      {
+        register: (spec: TriggerSpecInput, handlerOrOpts?: TriggerHandler | TriggerRegisterOptions, ropts?: TriggerRegisterOptions) =>
+          self.triggerRegister(spec, handlerOrOpts, ropts),
+      },
+    ) as TriggerNamespace;
+    this.trigger = triggerNamespace;
 
     this.memory = self.buildMemoryLike();
     this.artifacts = self.buildArtifactsLike();
@@ -1754,6 +2118,15 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         throw new PermissionDeniedError(`tool ${ref.name} is not declared by this agent`, { subcode: "tool_not_declared" });
       }
     }
+    // Plain secret-branded data (e.g. a host result stamped ["secret"]) is
+    // never a credential slot: only SecretHandles / $secret_ref objects may
+    // carry secret material into a tool call (ADR-0014/0015, M5 taint audit).
+    if (hasSecretBrandedData(input)) {
+      throw new SecretExposureError(
+        `secret-labelled data must not be sent to tool ${ref.name} as a plain argument; secret handles are only valid in declared credential slots`,
+        { subcode: "secret_exposure", details: { sink: "tool.call", tool_id: ref.name } },
+      );
+    }
     // SecretHandles serialize to {$secret_ref} for declared credential
     // slots (ADR-0014); the host gateway enforces slot allowlists. The
     // transformed shape is what the declared input schema validates.
@@ -1847,7 +2220,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     target: unknown,
     timeoutMs?: number,
     labels: string[] = [],
-  ): Promise<{ text: string; usage?: UsageLike }> {
+  ): Promise<{ text: string; usage?: UsageLike; labels: string[] }> {
     const wireParams = labels.length > 0 ? { ...params, labels } : params;
     const res = await this.runRecordedCommand<Record<string, unknown>>("model.generate", stepPath, target, async () => {
       const wire = await this.session.request<Record<string, unknown>>("model.generate", wireParams, {
@@ -1860,11 +2233,29 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       if (wire["streaming"] === true) {
         throw new ModelFailedError("model.generate returned a streaming result; streaming is not in SDK M2", { subcode: "streaming_unsupported" });
       }
-      return wire;
+      // Recorded wrapper carries host response labels across replay (tool.call pattern).
+      return { __raw: wire, __labels: this.strArray(wire["labels"]) };
     });
-    const out: { text: string; usage?: UsageLike } = { text: this.contentToText(res["content"]) };
-    if (isRecord(res["usage"])) out.usage = res["usage"] as UsageLike;
-    return out;
+    const unwrapped =
+      isRecord(res) && "__raw" in res && Array.isArray(res["__labels"]) && Object.keys(res).length === 2
+        ? res
+        : { __raw: res, __labels: [] as string[] };
+    const wire = isRecord(unwrapped["__raw"]) ? (unwrapped["__raw"] as Record<string, unknown>) : {};
+    const out: { text: string; usage?: UsageLike } = { text: this.contentToText(wire["content"]) };
+    if (isRecord(wire["usage"])) out.usage = wire["usage"] as UsageLike;
+    const respLabels = Array.isArray(unwrapped["__labels"])
+      ? (unwrapped["__labels"] as unknown[]).filter((x): x is string => typeof x === "string")
+      : [];
+    return { ...out, labels: respLabels };
+  }
+
+  /** Union of labels captured on context segments (already advisory-filtered at add time). */
+  private segmentLabelsUnion(): string[] {
+    const out = new Set<string>();
+    for (const seg of this.contextSegments) {
+      for (const l of seg.labels) out.add(l);
+    }
+    return [...out];
   }
 
   private effectiveModelMessages(args: { prompt?: string; messages?: ModelMessageLike[]; useContext?: boolean }): Array<Record<string, unknown>> {
@@ -1876,16 +2267,29 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     return this.toWireMessages(args.prompt, args.messages);
   }
 
+  private modelInputLabels(args: { prompt?: string; messages?: ModelMessageLike[]; useContext?: boolean }, messages: Array<Record<string, unknown>>): string[] {
+    const labels = new Set<string>(this.advisoryLabelsOf(args.messages ?? args.prompt ?? ""));
+    if (args.useContext === true && args.messages === undefined && args.prompt === undefined) {
+      for (const l of this.segmentLabelsUnion()) labels.add(l);
+    }
+    for (const l of this.advisoryLabelsOf(messages)) labels.add(l);
+    return [...labels];
+  }
+
   private async modelGenerate(args: { tier: ModelTier; prompt?: string; messages?: ModelMessageLike[]; timeoutMs?: number; useContext?: boolean }): Promise<{ text: string; usage?: UsageLike }> {
     assertNoSecret(args.messages ?? args.prompt ?? "", "model.generate");
     const model = this.checkTier(args.tier);
     const messages = this.effectiveModelMessages(args);
-    const labels = this.advisoryLabelsOf(args.messages ?? args.prompt ?? "");
+    assertNoSecret(messages, "model.generate");
+    const labels = this.modelInputLabels(args, messages);
     const stepPath = this.currentPath();
-    return this.wireModelGenerate(stepPath, { model, messages }, { model, messages }, args.timeoutMs, labels);
+    const { text, usage, labels: respLabels } = await this.wireModelGenerate(stepPath, { model, messages }, { model, messages }, args.timeoutMs, labels);
+    const out: { text: string; usage?: UsageLike } = usage !== undefined ? { text, usage } : { text };
+    // Output inherits the join: input brands ∪ host response labels (never downgraded).
+    return brandValue(out, [...new Set([...labels, ...respLabels])]);
   }
 
-  private async modelCountTokens(args: { tier: ModelTier; text?: string; messages?: ModelMessageLike[]; timeoutMs?: number }): Promise<number> {
+  private async modelCountTokens(args: { tier: ModelTier; text?: string; messages?: ModelMessageLike[]; timeoutMs?: number; labels?: string[] }): Promise<number> {
     assertNoSecret(args.messages ?? args.text ?? "", "model.count_tokens");
     const model = this.checkTier(args.tier);
     const hasText = typeof args.text === "string";
@@ -1894,26 +2298,35 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       throw new InvalidArgumentError("model.countTokens requires text or messages", { subcode: "validation_failed" });
     }
     const input: unknown = hasMessages ? this.toWireMessages(undefined, args.messages) : (args.text as string);
+    const labels = [
+      ...new Set([
+        ...this.advisoryLabelsOf(args.messages ?? args.text ?? ""),
+        ...this.advisoryLabelsOf(input),
+        ...(args.labels ?? []),
+      ]),
+    ].filter((l) => VALID_LABELS.includes(l) && l !== "trusted" && l !== "secret");
+    assertNoSecret(input, "model.count_tokens");
     const stepPath = this.currentPath();
     const ordinal = this.peekOrdinal(stepPath, "model.count_tokens");
     return this.runRecordedCommand<number>(
       "model.count_tokens",
       stepPath,
       { model, input },
-      async () => this.countTokensPlainWire(model, input, stepPath, args.timeoutMs),
+      async () => this.countTokensPlainWire(model, input, stepPath, args.timeoutMs, labels),
       { ordinal },
     );
   }
 
   /** Plain (unrecorded) count wire — used inside composite recorded commands (compact). */
-  private async countTokensPlainWire(model: string, input: unknown, stepPath: string, timeoutMs?: number): Promise<number> {
+  private async countTokensPlainWire(model: string, input: unknown, stepPath: string, timeoutMs?: number, labels: string[] = []): Promise<number> {
     const res = await this.session.request<Record<string, unknown>>(
       "model.count_tokens",
-      { model, input },
+      { model, input, ...(labels.length > 0 ? { labels } : {}) },
       {
         stepPath,
         idempotencyKey: this.deriveKey("model.count_tokens", stepPath),
         signal: this.abortSignal,
+        labels,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       },
     );
@@ -1935,7 +2348,11 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   }): Promise<O> {
     assertNoSecret(args.messages ?? args.prompt ?? "", "model.object");
     const model = this.checkTier(args.tier);
-    const labels = this.advisoryLabelsOf(args.messages ?? args.prompt ?? "");
+    const baseLabelSet = new Set<string>(this.advisoryLabelsOf(args.messages ?? args.prompt ?? ""));
+    if (args.useContext === true && args.messages === undefined && args.prompt === undefined) {
+      for (const l of this.segmentLabelsUnion()) baseLabelSet.add(l);
+    }
+    const labels = [...baseLabelSet];
     // Convert once (throws UnsupportedSchemaError on unsupported Zod kinds).
     const responseSchema = zodToJsonSchema(args.schema as unknown);
     const maxRepair = Math.max(0, args.maxRepairAttempts ?? 2);
@@ -1957,7 +2374,8 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       const stepPath = this.currentPath();
       const params: Record<string, unknown> = { model, messages, response_schema: responseSchema };
       const target = { model, messages, response_schema: responseSchema };
-      const { text } = await this.wireModelGenerate(stepPath, params, target, args.timeoutMs, labels);
+      const attemptLabels = [...new Set([...labels, ...this.advisoryLabelsOf(messages)])];
+      const { text, labels: respLabels } = await this.wireModelGenerate(stepPath, params, target, args.timeoutMs, attemptLabels);
       let parsedJson: unknown;
       try {
         parsedJson = JSON.parse(text) as unknown;
@@ -1966,7 +2384,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         continue;
       }
       const parsed = args.schema.safeParse(parsedJson);
-      if (parsed.success) return parsed.data;
+      if (parsed.success) return brandValue(parsed.data, [...new Set([...attemptLabels, ...respLabels])]);
       lastIssues = formatIssues(parsed.error.issues);
     }
     throw new ModelOutputInvalidError(
@@ -1982,7 +2400,9 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     if (fields !== undefined) assertNoSecret(fields, "log");
     const params: Record<string, unknown> = { level, message, step_path: this.currentPath() };
     if (fields !== undefined) params["fields"] = fields;
-    void this.session.notify("log", params, { stepPath: this.currentPath() }).catch(() => undefined);
+    void this.session
+      .notify("log", params, { stepPath: this.currentPath(), labels: this.advisoryLabelsOf([message, fields ?? {}]) })
+      .catch(() => undefined);
   }
 
   /** Invoke a registered query handler with a frozen minimal snapshot (M2 stub). */
@@ -2160,7 +2580,10 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       }
       case "trigger.fired": {
         const id = typeof params["trigger_id"] === "string" ? params["trigger_id"] : typeof params["id"] === "string" ? params["id"] : "";
-        if (id !== "") this.resolveByKey(`trigger:${id}`, params);
+        if (id !== "") {
+          this.resolveByKey(`trigger:${id}`, params);
+          this.dispatchTriggerHandler(params, id);
+        }
         return;
       }
       case "wait.cancelled": {
@@ -2195,6 +2618,44 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       default:
         return;
     }
+  }
+
+  /**
+   * In-run trigger handler dispatch (M5 minimal): a handler registered in
+   * THIS run via `trigger.register(spec, handler)` fires for `trigger.fired`
+   * deliveries to this run, deduped by `event_id`. Canonical trigger flow is
+   * host-spawned separate runs per trigger; handler registration does not
+   * persist across runs (documented host assumption).
+   */
+  private dispatchTriggerHandler(params: Record<string, unknown>, triggerId: string): void {
+    const handler = this.triggerHandlers.get(triggerId);
+    if (handler === undefined) return;
+    const eventId = typeof params["event_id"] === "string" && params["event_id"] !== "" ? (params["event_id"] as string) : undefined;
+    if (eventId !== undefined) {
+      const key = `${triggerId}:${eventId}`;
+      if (this.triggerSeenEvents.has(key)) return;
+      if (this.triggerSeenEvents.size >= 10000) this.triggerSeenEvents.clear();
+      this.triggerSeenEvents.add(key);
+    }
+    const firedAt = typeof params["fired_at"] === "string" ? (params["fired_at"] as string) : undefined;
+    const event: TriggerFiredEvent = {
+      triggerId,
+      ...(eventId !== undefined ? { eventId } : {}),
+      ...(firedAt !== undefined ? { firedAt } : {}),
+      payload: params["payload"] ?? null,
+    };
+    void Promise.resolve()
+      .then(() => handler(event))
+      .catch((err: unknown) => {
+        try {
+          this.log("error", "trigger handler failed", {
+            trigger_id: triggerId,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        } catch {
+          // Handler failure reporting must never crash the notification path.
+        }
+      });
   }
 
   /** Flush fire-and-forget records (patched markers) before terminal messages. */
@@ -2352,10 +2813,6 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       throw new InvalidArgumentError("ctx.timeout(ms) requires a non-negative integer", { subcode: "validation_failed" });
     }
     return { kind: "timeout", ms };
-  }
-
-  trigger(id: string): { kind: "trigger"; triggerId: string } {
-    return { kind: "trigger", triggerId: id };
   }
 
   child(handle: ChildHandleLike | string): { kind: "child"; childRunId: string } {
@@ -2659,6 +3116,8 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     const name = typeof ref === "string" ? ref : ref.name;
     const schema = typeof ref === "string" ? undefined : (ref.payload ?? ref.schema);
     assertNoSecret(payload, "signal.send");
+    // Deep-scan the ORIGINAL payload: brands are lost by validation/clone below.
+    const labels = this.advisoryLabelsOf(payload);
     const validated = schema !== undefined ? validateWithSchema(schema, payload, `signal ${name} payload`) : payload;
     const stepPath = this.currentPath();
     const payloadJson = this.jsonCloneChecked(validated, `signal ${name} payload`);
@@ -2670,8 +3129,8 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       async () => {
         const res = await this.session.request<Record<string, unknown>>(
           "signal.send",
-          { signal_name: name, target: { kind: "self" }, payload: payloadJson },
-          { stepPath, idempotencyKey: this.deriveKey("signal.send", stepPath), signal: this.effectiveSignal() },
+          { signal_name: name, target: { kind: "self" }, payload: payloadJson, ...(labels.length > 0 ? { labels } : {}) },
+          { stepPath, idempotencyKey: this.deriveKey("signal.send", stepPath), signal: this.effectiveSignal(), labels },
         );
         return res;
       },
@@ -3340,6 +3799,18 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     return exec;
   }
 
+  private parallelBudgetOf(opts: ParallelOptions): { amountMinor: number; currency: string } | undefined {
+    const amount =
+      typeof opts.budget === "number" ? opts.budget : opts.budget !== undefined && typeof opts.budget === "object" ? opts.budget.amountMinor : opts.budgetMinor;
+    if (amount === undefined) return undefined;
+    if (!Number.isInteger(amount) || amount < 1) {
+      throw new InvalidArgumentError("parallel budget amountMinor must be a positive integer", { subcode: "validation_failed" });
+    }
+    const currency =
+      typeof opts.budget === "object" && opts.budget !== undefined ? (opts.budget.currency ?? this.budgetCurrency()) : this.budgetCurrency();
+    return { amountMinor: amount, currency };
+  }
+
   private async runParallelFamilyInner(kind: "all" | "any" | "race", args: unknown[]): Promise<unknown> {
     const { thunks, opts } = this.resolveParallelArgs(args);
     const parentFrame = this.currentFrame();
@@ -3370,13 +3841,30 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         const savedQueue = this.queue;
         const savedIndex = this.replayIndex;
         const outcomes: Array<{ index: number; ok: boolean; result?: unknown; error?: unknown; rank: number }> = [];
+        const replayBudget = thunks.length > 0 ? this.parallelBudgetOf(opts) : undefined;
+        const replayShares = replayBudget !== undefined ? parallelBudgetShares(replayBudget.amountMinor, thunks.length) : undefined;
         for (let i = 0; i < thunks.length; i += 1) {
           const bucket = buckets[i] as RecordedCommand[];
           this.queue = [...bucket];
           this.replayIndex = 0;
+          let branchFrame: BudgetFrameState | null = null;
+          if (replayBudget !== undefined && replayShares !== undefined) {
+            // Per-branch split recorded at the branch path: consume it from this
+            // branch's bucket before replaying the branch body (live frontier
+            // splits execute for branches with no recorded split yet).
+            const share = replayShares[i] as number;
+            const split = await this.budgetSplitInternal(share, `parallel:${branchPaths[i]}`, undefined, replayBudget.currency, branchPaths[i] as string);
+            branchFrame = {
+              totalMinor: share,
+              remainingMinor: share,
+              currency: replayBudget.currency,
+              reservations: new Map<string, number>(),
+              ...(split.transferId !== "" ? { transferId: split.transferId } : {}),
+            };
+          }
           let outcome: { index: number; ok: boolean; result?: unknown; error?: unknown; rank: number };
           try {
-            const result = await this.invokeBranch(thunks[i] as () => Promise<unknown> | unknown, branchPaths[i] as string, parentFrame.abortSignal, null);
+            const result = await this.invokeBranch(thunks[i] as () => Promise<unknown> | unknown, branchPaths[i] as string, parentFrame.abortSignal, branchFrame);
             outcome = { index: i, ok: true, result, rank: 0 };
           } catch (err) {
             outcome = { index: i, ok: false, error: err, rank: 0 };
@@ -3426,27 +3914,42 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     }
     const failFast = opts.failFast ?? true;
 
-    // Optional budget split (one recorded budget.split, per-branch local shares).
-    let parentTransferId: string | undefined;
+    // Per-branch budget slices (M5): one recorded `budget.split` wire per
+    // branch (host escrow for that slice), recorded at the branch path so
+    // replay partitioning consumes each split with its branch. Each slice is
+    // settled (released) when its branch completes; unreleased slices are
+    // swept in the finally below.
     let branchBudgets: Array<BudgetFrameState | null> = branchPaths.map(() => null);
-    const budgetAmount =
-      typeof opts.budget === "number" ? opts.budget : opts.budget !== undefined && typeof opts.budget === "object" ? opts.budget.amountMinor : opts.budgetMinor;
-    if (budgetAmount !== undefined) {
-      if (!Number.isInteger(budgetAmount) || budgetAmount < 1) {
-        throw new InvalidArgumentError("parallel budget amountMinor must be a positive integer", { subcode: "validation_failed" });
+    const branchTransfers: string[] = branchPaths.map(() => "");
+    const budgetInfo = this.parallelBudgetOf(opts);
+    if (budgetInfo !== undefined) {
+      const shares = parallelBudgetShares(budgetInfo.amountMinor, n);
+      for (let i = 0; i < n; i += 1) {
+        const share = shares[i] as number;
+        const split = await this.budgetSplitInternal(share, `parallel:${branchPaths[i]}`, undefined, budgetInfo.currency, branchPaths[i] as string);
+        branchTransfers[i] = split.transferId;
+        branchBudgets[i] = {
+          totalMinor: share,
+          remainingMinor: share,
+          currency: budgetInfo.currency,
+          reservations: new Map<string, number>(),
+          ...(split.transferId !== "" ? { transferId: split.transferId } : {}),
+        };
       }
-      const currency = typeof opts.budget === "object" && opts.budget !== undefined ? (opts.budget.currency ?? this.budgetCurrency()) : this.budgetCurrency();
-      const split = await this.budgetSplitInternal(budgetAmount, `parallel:${parentFrame.path}`, undefined, currency, parentFrame.path);
-      parentTransferId = split.transferId;
-      const base = Math.floor(budgetAmount / n);
-      const remainder = budgetAmount - base * n;
-      branchBudgets = branchPaths.map((_, i) => ({
-        totalMinor: base + (i < remainder ? 1 : 0),
-        remainingMinor: base + (i < remainder ? 1 : 0),
-        currency,
-        reservations: new Map<string, number>(),
-      }));
     }
+    const releasedTransfers = new Set<number>();
+    const releasePromises: Promise<void>[] = [];
+    const settleBranchTransfer = (i: number): void => {
+      const tid = branchTransfers[i] as string;
+      if (tid === "" || releasedTransfers.has(i)) return;
+      releasedTransfers.add(i);
+      releasePromises.push(
+        this.budgetReleaseWireOnly(tid, undefined, branchPaths[i] as string).then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+    };
 
     const controllers = thunks.map(() => new AbortController());
     const parentSignal = parentFrame.abortSignal;
@@ -3480,10 +3983,12 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       const tracked: Promise<void> = promise.then(
         (result) => {
           outcomes.push({ index: i, ok: true, result, rank: this.completionSeq++ });
+          settleBranchTransfer(i);
           if (kind === "any" || kind === "race") abortAll();
         },
         (error) => {
           outcomes.push({ index: i, ok: false, error, rank: this.completionSeq++ });
+          settleBranchTransfer(i);
           if (kind === "race") abortAll();
           else if (kind === "all" && failFast) abortAll();
         },
@@ -3506,8 +4011,13 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       }
     } finally {
       for (const fn of unlink) fn();
-      if (parentTransferId !== undefined) {
-        await this.budgetReleaseWireOnly(parentTransferId, undefined, parentFrame.path).catch(() => undefined);
+      await Promise.allSettled(releasePromises);
+      for (let i = 0; i < n; i += 1) {
+        const tid = branchTransfers[i] as string;
+        if (tid !== "" && !releasedTransfers.has(i)) {
+          releasedTransfers.add(i);
+          await this.budgetReleaseWireOnly(tid, undefined, branchPaths[i] as string).catch(() => undefined);
+        }
       }
     }
     return this.applyCombinator(kind, outcomes);
@@ -3994,6 +4504,8 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         subcode: "wrong_execution_mode",
       });
     }
+    assertNoSecret(state, "checkpoint.save");
+    const labels = this.advisoryLabelsOf(state);
     const payload = this.jsonCloneChecked(state ?? null, "checkpoint state");
     const bytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
     const capCandidate =
@@ -4012,7 +4524,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     await this.session.request(
       "checkpoint.save",
       { payload, format_version: "1" },
-      { stepPath, idempotencyKey: this.deriveKey("checkpoint.save", stepPath), signal: this.effectiveSignal() },
+      { stepPath, idempotencyKey: this.deriveKey("checkpoint.save", stepPath), signal: this.effectiveSignal(), labels },
     );
     this.lastCheckpointState = payload;
     this.checkpointState = payload;
@@ -4303,9 +4815,12 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     key: string,
     valueClone: unknown,
     opts: MemoryPutOptions | MemoryCasOptions,
+    brandedLabels: string[] = [],
   ): { params: Record<string, unknown>; security: string[] } {
     const norm = this.normalizeLabelsInput(opts.labels, opts.tags);
-    const security = [...new Set([...norm.security, ...this.advisoryLabelsOf(valueClone)])];
+    // Union only (never downgrade): explicit opts labels ∪ brands deep-scanned
+    // from the ORIGINAL value (the clone above has already lost WeakMap brands).
+    const security = [...new Set([...norm.security, ...brandedLabels, ...this.advisoryLabelsOf(valueClone)])];
     const params: Record<string, unknown> = { key, value: valueClone, namespace: ns };
     const ttlMs = this.validateTtl(opts.ttlMs);
     if (ttlMs !== undefined) params["ttl_ms"] = ttlMs;
@@ -4319,8 +4834,9 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     const namespace = this.validateMemoryNamespace(nsRaw);
     const key = this.validateMemoryKey(keyRaw);
     assertNoSecret(value, "memory.put");
+    const brandedLabels = this.advisoryLabelsOf(value);
     const clone = this.jsonCloneCheckedStrict(value, "memory value");
-    const { params, security } = this.memoryWriteParams(namespace, key, clone, opts);
+    const { params, security } = this.memoryWriteParams(namespace, key, clone, opts, brandedLabels);
     if (opts.expectedVersion !== undefined) params["expected_version"] = opts.expectedVersion;
     if (opts.createOnly === true) params["create_only"] = true;
     const stepPath = this.currentPath();
@@ -4344,8 +4860,9 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       throw new InvalidArgumentError("memory.cas requires a non-empty expectedVersion string", { subcode: "validation_failed" });
     }
     assertNoSecret(value, "memory.cas");
+    const brandedLabels = this.advisoryLabelsOf(value);
     const clone = this.jsonCloneCheckedStrict(value, "memory value");
-    const { params, security } = this.memoryWriteParams(namespace, key, clone, opts);
+    const { params, security } = this.memoryWriteParams(namespace, key, clone, opts, brandedLabels);
     params["expected_version"] = expectedVersion;
     const stepPath = this.currentPath();
     const ordinal = this.peekOrdinal(stepPath, "memory.cas");
@@ -4578,8 +5095,16 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   // plain JSON strings; Uint8Array rides as {"$bytes_base64": "..."} (a
   // JsonValue envelope — the schema has no binary field). Streamed puts use
   // the schema's stream:true producer flow with the same per-chunk envelope;
-  // the host assembles content = [envelopes...] and sha256/bytes are over
-  // canonicalBytes(content), which is what artifact.get receivers verify.
+  // the host assembles content = [envelopes...].
+  //
+  // Digest rule (coordinator decision, M5): the host digests RAW bytes for
+  // $bytes_base64 envelope forms (single envelope or assembled chunk array:
+  // sha256/bytes over the decoded bytes), and canonicalBytes(content) for
+  // string/JSON content. Receivers verify against that rule.
+  // TRANSITIONAL: `artifactDigestPairs` also accepts the legacy pre-M5
+  // canonical-envelope pair so receipts from hosts that have not landed the
+  // raw rule yet still verify; remove the legacy pair once all hosts digest
+  // raw (integrity is still checked either way — both pairs hash the content).
   // Range reads: artifact.get.params has no range field, so the full content
   // is fetched (recorded) and sliced locally; offset/length are also sent as
   // tolerated extension params for future server-side ranging.
@@ -4641,6 +5166,20 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     }
   }
 
+  /** Digest pairs (primary host rule first) a receiver must accept for this content. */
+  private artifactDigestPairs(content: unknown): Array<{ sha256: string; bytes: number }> {
+    const canonical = { sha256: sha256Hex(canonicalBytes(content)), bytes: canonicalBytes(content).length };
+    const isEnv = (v: unknown): boolean => isRecord(v) && Object.keys(v).length === 1 && typeof v["$bytes_base64"] === "string";
+    const isEnvArray = Array.isArray(content) && content.every((el) => isEnv(el));
+    if (isEnv(content) || isEnvArray) {
+      const raw: Uint8Array =
+        Array.isArray(content) && content.length === 0 ? new Uint8Array(0) : this.decodeArtifactContent(content);
+      const rawPair = { sha256: sha256Hex(raw), bytes: raw.length };
+      return rawPair.sha256 === canonical.sha256 && rawPair.bytes === canonical.bytes ? [rawPair] : [rawPair, canonical];
+    }
+    return [canonical];
+  }
+
   private async artifactPutPlainWire(
     content: unknown,
     mediaType: string,
@@ -4668,6 +5207,14 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     if (typeof artifactId !== "string" || artifactId === "" || typeof sha !== "string" || typeof bytes !== "number") {
       throw new AgentStoreError("protocol_error", "artifact.put response carried no artifact identity", { subcode: "missing_artifact_id" });
     }
+    const pairs = this.artifactDigestPairs(content);
+    if (!pairs.some((p) => p.sha256 === sha && p.bytes === bytes)) {
+      const primary = pairs[0] as { sha256: string; bytes: number };
+      throw new AgentStoreError("protocol_error", "artifact.put response digest mismatch", {
+        subcode: "artifact_sha_mismatch",
+        details: { expected_sha256: primary.sha256, actual_sha256: sha },
+      });
+    }
     return this.exactArtifactRef(artifactId, sha, bytes);
   }
 
@@ -4679,11 +5226,13 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     if (opts.sha256 !== undefined && !/^[a-f0-9]{64}$/.test(opts.sha256)) {
       throw new InvalidArgumentError("artifacts.put sha256 must be 64 lowercase hex chars", { subcode: "validation_failed" });
     }
+    assertNoSecret(data, "artifacts.put");
     const norm = this.normalizeLabelsInput(opts.labels, undefined);
-    const security = norm.security.filter((l) => l !== "trusted" && l !== "secret");
     if (norm.security.includes("secret")) {
       throw new SecretExposureError("secret-labelled content must not be put as an artifact (R-14)", { subcode: "secret_exposure", details: { sink: "artifacts.put" } });
     }
+    // Union only: explicit opts labels ∪ brands deep-scanned from the data itself.
+    const security = [...new Set([...norm.security.filter((l) => l !== "trusted" && l !== "secret"), ...this.advisoryLabelsOf(data)])];
     const stepPath = this.currentPath();
 
     const isAsyncIterable =
@@ -4696,16 +5245,39 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         stepPath,
         { stream: true, media_type: mediaType, filename: opts.filename ?? null },
         async () => {
+          // Collect first (single-use generator): validate chunks, brands and
+          // the RAW-bytes digest BEFORE any wire is sent, so a sha256 mismatch
+          // or secret-branded chunk fails pre-wire. Envelopes are retained for
+          // sending (same buffering the pre-M5 codeload already did).
+          const envelopes: Array<{ $bytes_base64: string }> = [];
+          const rawHash = createHash("sha256");
+          let rawBytesTotal = 0;
+          const chunkSecurity = new Set<string>(security);
+          for await (const chunk of data as AsyncIterable<Uint8Array>) {
+            if (!(chunk instanceof Uint8Array)) {
+              throw new InvalidArgumentError("artifacts.put stream chunks must be Uint8Array", { subcode: "validation_failed" });
+            }
+            assertNoSecret(chunk, "artifacts.put");
+            for (const l of this.advisoryLabelsOf(chunk)) chunkSecurity.add(l);
+            rawHash.update(chunk);
+            rawBytesTotal += chunk.length;
+            envelopes.push({ $bytes_base64: Buffer.from(chunk).toString("base64") });
+          }
+          const rawSha = rawHash.digest("hex");
+          if (opts.sha256 !== undefined && rawSha !== opts.sha256) {
+            throw new InvalidArgumentError("artifacts.put sha256 does not match the streamed bytes", { subcode: "artifact_sha_mismatch" });
+          }
+          const streamSecurity = [...chunkSecurity];
           const credits = { chunks: 1024, bytes: 16 * 1024 * 1024 };
           const params: Record<string, unknown> = { stream: true, media_type: mediaType, initial_stream_credits: credits };
           if (opts.filename !== undefined) params["filename"] = opts.filename;
-          if (security.length > 0) params["labels"] = security;
+          if (streamSecurity.length > 0) params["labels"] = streamSecurity;
           if (Object.keys(norm.discovery).length > 0) params["memory_labels"] = norm.discovery;
           const ack = await this.session.request<Record<string, unknown>>("artifact.put", params, {
             stepPath,
             idempotencyKey: this.deriveKey("artifact.put", stepPath),
             signal: this.abortSignal,
-            labels: security,
+            labels: streamSecurity,
           });
           const streamId = ack["stream_id"];
           if (ack["streaming"] !== true || typeof streamId !== "string" || streamId === "") {
@@ -4719,14 +5291,8 @@ export class AgentContextImpl<I> implements AgentContext<I> {
               ? { chunks: grantedRaw["chunks"] as number, bytes: grantedRaw["bytes"] as number }
               : credits;
           this.session.registerProducer(streamId, granted);
-          const envelopes: Array<{ $bytes_base64: string }> = [];
           try {
-            for await (const chunk of data as AsyncIterable<Uint8Array>) {
-              if (!(chunk instanceof Uint8Array)) {
-                throw new InvalidArgumentError("artifacts.put stream chunks must be Uint8Array", { subcode: "validation_failed" });
-              }
-              const env = { $bytes_base64: Buffer.from(chunk).toString("base64") };
-              envelopes.push(env);
+            for (const env of envelopes) {
               await this.session.sendStreamChunk(streamId, env);
             }
             await this.session.endProducerStream(streamId, "completed");
@@ -4735,28 +5301,31 @@ export class AgentContextImpl<I> implements AgentContext<I> {
             throw err;
           }
           // The schema gives a streaming put no completion response carrying the
-          // artifact id; discover it by the digest the host computes over the
-          // assembled chunk array (ordered transport: stream.end precedes list).
-          const expectedSha = sha256Hex(canonicalBytes(envelopes));
-          const expectedBytes = canonicalBytes(envelopes).length;
+          // artifact id; discover it by digest (ordered transport: stream.end
+          // precedes list). Primary rule: RAW concatenated bytes; legacy
+          // canonical-envelope digest accepted during the host transition.
+          const canonicalSha = sha256Hex(canonicalBytes(envelopes));
+          const canonicalBytesLen = canonicalBytes(envelopes).length;
           const list = await this.session.request<Record<string, unknown>>(
             "artifact.list",
             { limit: 1000 },
             { stepPath, idempotencyKey: this.deriveKey("artifact.list", stepPath), signal: this.abortSignal },
           );
           const items = Array.isArray(list["items"]) ? (list["items"] as Array<Record<string, unknown>>) : [];
-          let foundId: string | undefined;
-          for (const item of items) {
-            if (item["sha256"] === expectedSha && typeof item["artifact_id"] === "string") foundId = item["artifact_id"] as string;
-          }
-          if (foundId === undefined) {
+          const found =
+            items.find((item) => item["sha256"] === rawSha && typeof item["artifact_id"] === "string") ??
+            items.find((item) => item["sha256"] === canonicalSha && typeof item["artifact_id"] === "string");
+          if (found === undefined) {
             throw new AgentStoreError(
               "protocol_error",
               "streaming artifact.put completed but its artifact id could not be discovered by digest (host assumption: artifact.list exposes sha256 per item)",
-              { subcode: "artifact_stream_discovery_failed", details: { expected_sha256: expectedSha } },
+              { subcode: "artifact_stream_discovery_failed", details: { expected_sha256: rawSha } },
             );
           }
-          return this.exactArtifactRef(foundId, expectedSha, expectedBytes);
+          const foundId = found["artifact_id"] as string;
+          const foundSha = typeof found["sha256"] === "string" ? (found["sha256"] as string) : rawSha;
+          const foundBytes = typeof found["bytes"] === "number" ? (found["bytes"] as number) : foundSha === rawSha ? rawBytesTotal : canonicalBytesLen;
+          return this.exactArtifactRef(foundId, foundSha, foundBytes);
         },
         { ordinal },
       );
@@ -4764,11 +5333,13 @@ export class AgentContextImpl<I> implements AgentContext<I> {
 
     let content: unknown;
     if (typeof data === "string") {
-      if (opts.sha256 !== undefined && sha256Hex(Buffer.from(data, "utf8")) !== opts.sha256) {
-        throw new InvalidArgumentError("artifacts.put sha256 does not match the string bytes", { subcode: "artifact_sha_mismatch" });
+      // String/JSON content keeps the canonicalBytes digest per schema (host rule).
+      if (opts.sha256 !== undefined && sha256Hex(canonicalBytes(data)) !== opts.sha256) {
+        throw new InvalidArgumentError("artifacts.put sha256 does not match the canonical string content", { subcode: "artifact_sha_mismatch" });
       }
       content = data;
     } else if (data instanceof Uint8Array) {
+      // $bytes_base64 envelope form digests the RAW decoded bytes (host rule).
       if (opts.sha256 !== undefined && sha256Hex(data) !== opts.sha256) {
         throw new InvalidArgumentError("artifacts.put sha256 does not match the bytes", { subcode: "artifact_sha_mismatch" });
       }
@@ -4827,16 +5398,19 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       const content = res["content"] ?? null;
       const sha = typeof res["sha256"] === "string" ? res["sha256"] : undefined;
       const bytes = typeof res["bytes"] === "number" ? res["bytes"] : undefined;
-      // Receiver MUST verify sha256/bytes against content (schema).
-      const actualSha = sha256Hex(canonicalBytes(content));
-      const actualBytes = canonicalBytes(content).length;
-      if (sha !== undefined && sha !== actualSha) {
-        throw new AgentStoreError("protocol_error", "artifact content sha256 mismatch", { subcode: "artifact_sha_mismatch", details: { expected_sha256: sha, actual_sha256: actualSha } });
+      // Receiver MUST verify sha256/bytes against content (schema): raw-bytes
+      // rule for $bytes_base64 forms, canonicalBytes for string/JSON content
+      // (legacy canonical-envelope pair accepted during host transition).
+      const pairs = this.artifactDigestPairs(content);
+      const primary = pairs[0] as { sha256: string; bytes: number };
+      if (sha !== undefined) {
+        if (!pairs.some((p) => p.sha256 === sha && (bytes === undefined || p.bytes === bytes))) {
+          throw new AgentStoreError("protocol_error", "artifact content sha256 mismatch", { subcode: "artifact_sha_mismatch", details: { expected_sha256: sha, actual_sha256: primary.sha256 } });
+        }
+      } else if (bytes !== undefined && !pairs.some((p) => p.bytes === bytes)) {
+        throw new AgentStoreError("protocol_error", "artifact content byte-length mismatch", { subcode: "artifact_sha_mismatch", details: { expected_bytes: bytes, actual_bytes: primary.bytes } });
       }
-      if (bytes !== undefined && bytes !== actualBytes) {
-        throw new AgentStoreError("protocol_error", "artifact content byte-length mismatch", { subcode: "artifact_sha_mismatch", details: { expected_bytes: bytes, actual_bytes: actualBytes } });
-      }
-      this.checkRefDigest(ref, sha ?? actualSha, bytes ?? actualBytes);
+      this.checkRefDigest(ref, sha ?? primary.sha256, bytes ?? primary.bytes);
       return {
         content,
         ...(sha !== undefined ? { sha256: sha } : {}),
@@ -5014,12 +5588,407 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     return this.exactArtifactRef(found.$artifact, found.sha256, found.bytes);
   }
 
-  async spawnChild(): Promise<never> {
-    throw unsupportedNow("spawnChild");
+  // ------------------------------------------------------------ M5 children (05 §2.15/App.C, 03 R-11)
+
+  private assertDeclaredChild(pin: AgentRef, what: string): void {
+    if (this.declaredChildren === undefined) return;
+    const found = this.declaredChildren.some(
+      (c) => c.agent_id === pin.agent_id && c.agent_version === pin.agent_version && c.content_digest === pin.content_digest,
+    );
+    if (!found) {
+      throw new PermissionDeniedError(`${what}: agent ${pin.agent_id}@${pin.agent_version} is not declared in children[]`, {
+        subcode: "child_not_declared",
+        details: { agent_id: pin.agent_id, agent_version: pin.agent_version },
+      });
+    }
   }
 
-  async callAgent(): Promise<never> {
-    throw unsupportedNow("callAgent");
+  private resolveCallAgentRef(arg: AgentRefInput): AgentRef {
+    if (!isRecord(arg)) {
+      throw new InvalidArgumentError("callAgent requires an exact AgentRef pin or an {agentId, versionRange?} selector", {
+        subcode: "unpinned_agent_ref",
+      });
+    }
+    if (refField(arg, "content_digest", "contentDigest") !== undefined) {
+      const pin = normalizeExactAgentRef(arg, "callAgent ref");
+      this.assertDeclaredChild(pin, "callAgent");
+      return pin;
+    }
+    const agentId = refField(arg, "agent_id", "agentId");
+    if (agentId === undefined) {
+      throw new InvalidArgumentError("callAgent selector requires agentId (and a declared manifest pin to resolve it)", {
+        subcode: "unpinned_agent_ref",
+      });
+    }
+    const versionRange = refField(arg, "version_range", "versionRange");
+    const exactVersion = refField(arg, "agent_version", "agentVersion");
+    if (this.declaredChildren === undefined) {
+      throw new InvalidArgumentError(`callAgent cannot resolve unpinned agent ${agentId}: no manifest children pin is declared`, {
+        subcode: "unpinned_agent_ref",
+        details: { agent_id: agentId },
+      });
+    }
+    let candidates = this.declaredChildren.filter((c) => c.agent_id === agentId);
+    if (exactVersion !== undefined) candidates = candidates.filter((c) => c.agent_version === exactVersion);
+    if (versionRange !== undefined) candidates = candidates.filter((c) => satisfiesVersionRange(c.agent_version, versionRange));
+    const distinct = new Map<string, AgentRef>();
+    for (const c of candidates) distinct.set(`${c.agent_version}#${c.content_digest}`, c);
+    const uniq = [...distinct.values()];
+    if (uniq.length === 0) {
+      throw new InvalidArgumentError(
+        `callAgent has no declared pin for agent ${agentId}${versionRange !== undefined ? ` matching range ${versionRange}` : ""}`,
+        {
+          subcode: "unpinned_agent_ref",
+          details: { agent_id: agentId, ...(versionRange !== undefined ? { version_range: versionRange } : {}) },
+        },
+      );
+    }
+    if (uniq.length > 1) {
+      throw new InvalidArgumentError(`callAgent selector for ${agentId} is ambiguous across declared pins; pass an exact AgentRef`, {
+        subcode: "unpinned_agent_ref",
+        details: { agent_id: agentId, candidates: uniq.map((c) => c.agent_version) },
+      });
+    }
+    return uniq[0] as AgentRef;
+  }
+
+  private normalizeChildCallOpts<O>(opts: ChildCallOptions<O> | undefined, what: string): { budgetCapMinor?: number; scopes?: string[]; timeoutMs?: number; outputSchema?: SchemaLike<O> } {
+    if (opts === undefined) return {};
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) {
+      throw new InvalidArgumentError(`${what} opts must be an object`, { subcode: "validation_failed" });
+    }
+    let budgetCapMinor: number | undefined;
+    const rawBudget: unknown = opts.budget;
+    let amount: number | undefined;
+    if (typeof rawBudget === "number") {
+      amount = rawBudget;
+    } else if (isRecord(rawBudget)) {
+      const am = rawBudget["amountMinor"];
+      if (typeof am !== "number") {
+        throw new InvalidArgumentError(`${what} budget object requires a numeric amountMinor`, { subcode: "validation_failed" });
+      }
+      amount = am;
+    } else {
+      amount = opts.budgetMinor ?? opts.budgetCapMinor;
+    }
+    if (amount !== undefined) {
+      if (!Number.isInteger(amount) || amount < 0) {
+        throw new InvalidArgumentError(`${what} budget amountMinor must be a non-negative integer`, { subcode: "validation_failed" });
+      }
+      budgetCapMinor = amount;
+    }
+    let scopes: string[] | undefined;
+    if (opts.scopes !== undefined) {
+      if (!Array.isArray(opts.scopes) || opts.scopes.some((s) => typeof s !== "string" || s === "")) {
+        throw new InvalidArgumentError(`${what} scopes must be an array of non-empty strings`, { subcode: "validation_failed" });
+      }
+      scopes = [...opts.scopes];
+    }
+    const timeoutMs = this.timeoutMsOf(opts);
+    const outputSchema = (opts.outputSchema ?? opts.output) as SchemaLike<O> | undefined;
+    return {
+      ...(budgetCapMinor !== undefined ? { budgetCapMinor } : {}),
+      ...(scopes !== undefined ? { scopes } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(outputSchema !== undefined ? { outputSchema } : {}),
+    };
+  }
+
+  async spawnChild<O = unknown>(ref: AgentRef | AgentRefCamel, input: unknown, opts?: SpawnChildOptions<O>): Promise<ChildHandle<O>> {
+    const pin = normalizeExactAgentRef(ref, "spawnChild ref");
+    this.assertDeclaredChild(pin, "spawnChild");
+    assertNoSecret(input, "run.spawn_child");
+    const labels = this.advisoryLabelsOf(input);
+    const norm = this.normalizeChildCallOpts(opts, "spawnChild");
+    const inputJson = this.jsonCloneChecked(input, "spawnChild input");
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "run.spawn_child");
+    const target: Record<string, unknown> = {
+      agent_ref: pin,
+      input: inputJson,
+      ...(norm.budgetCapMinor !== undefined ? { budget_cap_minor: norm.budgetCapMinor } : {}),
+      ...(norm.scopes !== undefined ? { scopes: norm.scopes } : {}),
+      ...(norm.timeoutMs !== undefined ? { timeout_ms: norm.timeoutMs } : {}),
+    };
+    const res = await this.runRecordedCommand<{ child_run_id: string }>(
+      "run.spawn_child",
+      stepPath,
+      target,
+      async () => {
+        // Flat agent fields alongside nested agent_ref: schema hosts read the
+        // pin object; the runtime-host runner reads flat agent_id/agent_version.
+        const params: Record<string, unknown> = {
+          ...target,
+          agent_id: pin.agent_id,
+          agent_version: pin.agent_version,
+          content_digest: pin.content_digest,
+          ...(labels.length > 0 ? { labels } : {}),
+        };
+        const wire = await this.session.request<Record<string, unknown>>("run.spawn_child", params, {
+          stepPath,
+          idempotencyKey: this.deriveKey("run.spawn_child", stepPath),
+          signal: this.effectiveSignal(),
+          labels,
+        });
+        const childRunId = typeof wire["child_run_id"] === "string" ? (wire["child_run_id"] as string) : "";
+        if (childRunId === "") {
+          throw new AgentStoreError("protocol_error", "run.spawn_child response carried no child_run_id", { subcode: "missing_child_run_id" });
+        }
+        return { child_run_id: childRunId };
+      },
+      { ordinal },
+    );
+    return new ChildHandleImpl<O>(this as unknown as AgentContextImpl<unknown>, pin, res.child_run_id, norm.outputSchema);
+  }
+
+  async callAgent<O = unknown>(ref: AgentRefInput, input: unknown, opts?: CallAgentOptions<O>): Promise<O> {
+    const pin = this.resolveCallAgentRef(ref);
+    assertNoSecret(input, "agent.call");
+    const inputLabels = this.advisoryLabelsOf(input);
+    const norm = this.normalizeChildCallOpts(opts, "callAgent");
+    const inputJson = this.jsonCloneChecked(input, "callAgent input");
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "agent.call");
+    const target: Record<string, unknown> = {
+      agent_ref: pin,
+      input: inputJson,
+      ...(norm.budgetCapMinor !== undefined ? { budget_cap_minor: norm.budgetCapMinor } : {}),
+      ...(norm.scopes !== undefined ? { scopes: norm.scopes } : {}),
+      ...(norm.timeoutMs !== undefined ? { timeout_ms: norm.timeoutMs } : {}),
+    };
+    const raw = await this.runRecordedCommand<Record<string, unknown>>(
+      "agent.call",
+      stepPath,
+      target,
+      async () => {
+        // Flat fields alongside nested agent_ref (runtime-host resolver reads
+        // agent_id / exact_version|version / digest|content_digest).
+        const params: Record<string, unknown> = {
+          ...target,
+          agent_id: pin.agent_id,
+          agent_version: pin.agent_version,
+          exact_version: pin.agent_version,
+          content_digest: pin.content_digest,
+          digest: pin.content_digest,
+          ...(inputLabels.length > 0 ? { labels: inputLabels } : {}),
+        };
+        const wire = await this.session.request<Record<string, unknown>>("agent.call", params, {
+          stepPath,
+          idempotencyKey: this.deriveKey("agent.call", stepPath),
+          signal: this.effectiveSignal(),
+          labels: inputLabels,
+          ...(norm.timeoutMs !== undefined ? { timeoutMs: norm.timeoutMs } : {}),
+        });
+        return wire;
+      },
+      { ordinal },
+    );
+    const outputRaw = raw["output"] ?? null;
+    const validated = norm.outputSchema !== undefined ? validateWithSchema(norm.outputSchema, outputRaw, `agent.call ${pin.agent_id} output`) : outputRaw;
+    const respLabels = this.strArray(raw["labels"]);
+    // Join semantics: callee output inherits input brands ∪ host response labels.
+    return brandValue(validated, [...new Set([...inputLabels, ...respLabels])]) as O;
+  }
+
+  private childOutcomeOf(value: unknown, childRunId: string): { status: string; output: unknown; errorBody: Record<string, unknown> | undefined; labels: string[] } {
+    void childRunId;
+    if (!isRecord(value)) return { status: "completed", output: value ?? null, errorBody: undefined, labels: [] };
+    const labels = this.strArray(value["labels"]);
+    const errorBody = isRecord(value["error"]) && typeof value["error"]["code"] === "string" ? (value["error"] as Record<string, unknown>) : undefined;
+    const statusRaw = value["status"];
+    if (typeof statusRaw === "string" && ["completed", "failed", "cancelled", "pending"].includes(statusRaw)) {
+      const output = "outcome" in value ? value["outcome"] : "output" in value ? value["output"] : null;
+      return { status: statusRaw, output: output ?? null, errorBody, labels };
+    }
+    const outcomeRaw = value["outcome"];
+    if (typeof outcomeRaw === "string" && ["completed", "failed", "cancelled"].includes(outcomeRaw)) {
+      const output = "output" in value ? value["output"] : "result" in value ? value["result"] : null;
+      return { status: outcomeRaw, output: output ?? null, errorBody, labels };
+    }
+    // Unknown shape: treat the whole value as the child output (documented leniency).
+    return { status: "completed", output: value, errorBody, labels };
+  }
+
+  /** Backing implementation for `ChildHandle.await()` (public on the impl class, not on the interface). */
+  async awaitChild<O>(childRunId: string, outputSchema: SchemaLike<O> | undefined, opts?: ChildAwaitOptions): Promise<O> {
+    if (typeof childRunId !== "string" || childRunId === "") {
+      throw new InvalidArgumentError("child await requires a child run id", { subcode: "validation_failed" });
+    }
+    const timeoutMs = opts?.timeoutMs;
+    if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 0)) {
+      throw new InvalidArgumentError("child await timeoutMs must be a non-negative integer", { subcode: "validation_failed" });
+    }
+    const sources: WaitSource[] = [{ kind: "child", childRunId }];
+    if (timeoutMs !== undefined) sources.push({ kind: "timeout", ms: timeoutMs });
+    const result = await this.waitFor(sources);
+    if (result.source_kind === "timeout") {
+      throw new WaitTimeoutError(`child ${childRunId} did not finish before the wait timeout`, {
+        subcode: "wait_timeout",
+        details: { child_run_id: childRunId },
+      });
+    }
+    if (result.source_kind !== "child") {
+      throw new AgentStoreError("protocol_error", `child wait resolved as ${result.source_kind}`, { subcode: "unexpected_wait_source" });
+    }
+    const outcome = this.childOutcomeOf(result.value, childRunId);
+    if (outcome.status === "cancelled") {
+      if (outcome.errorBody !== undefined) throw agentErrorFromWire(outcome.errorBody as unknown as ArpErrorBodyLike);
+      throw new CancelledError(`child run ${childRunId} was cancelled`, { subcode: "child_cancelled", details: { child_run_id: childRunId } });
+    }
+    if (outcome.status !== "completed") {
+      if (outcome.errorBody !== undefined) throw agentErrorFromWire(outcome.errorBody as unknown as ArpErrorBodyLike);
+      throw new ChildAgentFailedError(`child run ${childRunId} failed`, { details: { child_run_id: childRunId } });
+    }
+    const validated = outputSchema !== undefined ? validateWithSchema(outputSchema, outcome.output, `child ${childRunId} output`) : outcome.output;
+    return brandValue(validated, outcome.labels) as O;
+  }
+
+  /** Backing implementation for `ChildHandle.cancel()` (public on the impl class, not on the interface). */
+  async cancelChild(childRunId: string, reason?: string): Promise<boolean> {
+    if (typeof childRunId !== "string" || childRunId === "") {
+      throw new InvalidArgumentError("child.cancel requires a child run id", { subcode: "validation_failed" });
+    }
+    if (reason !== undefined && typeof reason !== "string") {
+      throw new InvalidArgumentError("child.cancel reason must be a string", { subcode: "validation_failed" });
+    }
+    const effectiveReason = reason !== undefined && reason !== "" ? reason : undefined;
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "child.cancel");
+    const target: Record<string, unknown> = { child_run_id: childRunId, ...(effectiveReason !== undefined ? { reason: effectiveReason } : {}) };
+    const res = await this.runRecordedCommand<{ cancelled: boolean }>(
+      "child.cancel",
+      stepPath,
+      target,
+      async () => {
+        const wire = await this.session.request<Record<string, unknown>>("child.cancel", { ...target }, {
+          stepPath,
+          idempotencyKey: this.deriveKey("child.cancel", stepPath),
+          signal: this.effectiveSignal(),
+        });
+        return { cancelled: wire["cancelled"] === true };
+      },
+      { ordinal },
+    );
+    return res.cancelled;
+  }
+
+  // ------------------------------------------------------------ M5 triggers (03 trigger.register/unregister)
+
+  async triggerRegister(
+    specArg: TriggerSpecInput,
+    handlerOrOpts?: TriggerHandler | TriggerRegisterOptions,
+    optsArg?: TriggerRegisterOptions,
+  ): Promise<TriggerRegisterResult> {
+    assertNoSecret(specArg, "trigger.register");
+    const specWire = triggerSpecToWire(specArg);
+    let handler: TriggerHandler | undefined;
+    let opts: TriggerRegisterOptions | undefined;
+    if (typeof handlerOrOpts === "function") {
+      handler = handlerOrOpts;
+      opts = optsArg;
+    } else if (isRecord(handlerOrOpts)) {
+      opts = handlerOrOpts;
+    } else {
+      opts = optsArg;
+    }
+    const specAny = specArg as unknown as Record<string, unknown>;
+    const concurrencyKey =
+      opts?.concurrencyKey ??
+      (typeof specAny["concurrencyKey"] === "string" ? (specAny["concurrencyKey"] as string) : undefined) ??
+      (typeof specAny["concurrency_key"] === "string" ? (specAny["concurrency_key"] as string) : undefined);
+    const overlapRaw: unknown =
+      opts?.overlapPolicy ?? specAny["overlapPolicy"] ?? specAny["overlap_policy"] ?? specAny["overlap_mode"];
+    if (concurrencyKey !== undefined && concurrencyKey === "") {
+      throw new InvalidArgumentError("trigger register concurrencyKey must be a non-empty string", { subcode: "validation_failed" });
+    }
+    // Wire overlap form: object `{mode, maxDepth?, windowMs?}` (runtime-host)
+    // plus flat `overlap_mode` string; a bare string opts value means mode.
+    let overlapWire: Record<string, unknown> | undefined;
+    let overlapMode: string | undefined;
+    if (typeof overlapRaw === "string") {
+      if (overlapRaw === "") {
+        throw new InvalidArgumentError("trigger register overlapPolicy must be a non-empty string", { subcode: "validation_failed" });
+      }
+      overlapMode = overlapRaw;
+      overlapWire = { mode: overlapRaw };
+    } else if (isRecord(overlapRaw)) {
+      const mode = overlapRaw["mode"];
+      if (typeof mode !== "string" || mode === "") {
+        throw new InvalidArgumentError("trigger register overlapPolicy object requires a non-empty mode string", { subcode: "validation_failed" });
+      }
+      for (const k of ["maxDepth", "max_depth", "windowMs", "window_ms"] as const) {
+        const v = overlapRaw[k];
+        if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 0)) {
+          throw new InvalidArgumentError(`trigger register overlapPolicy.${k} must be a non-negative integer`, { subcode: "validation_failed" });
+        }
+      }
+      overlapMode = mode;
+      overlapWire = { ...overlapRaw };
+    } else if (overlapRaw !== undefined) {
+      throw new InvalidArgumentError("trigger register overlapPolicy must be a string or a policy object", { subcode: "validation_failed" });
+    }
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "trigger.register");
+    // Params carry BOTH the schema form (`trigger_spec`) and flattened spec
+    // fields (runtime-host buildTriggerRecord reads params.kind/cron/path/...).
+    const target: Record<string, unknown> = {
+      trigger_spec: specWire,
+      ...specWire,
+      ...(concurrencyKey !== undefined ? { concurrency_key: concurrencyKey } : {}),
+      ...(overlapWire !== undefined ? { overlap_policy: overlapWire } : {}),
+      ...(overlapMode !== undefined ? { overlap_mode: overlapMode } : {}),
+    };
+    const res = await this.runRecordedCommand<{ trigger_id: string }>(
+      "trigger.register",
+      stepPath,
+      target,
+      async () => {
+        const wire = await this.session.request<Record<string, unknown>>("trigger.register", { ...target }, {
+          stepPath,
+          idempotencyKey: this.deriveKey("trigger.register", stepPath),
+          signal: this.effectiveSignal(),
+        });
+        const triggerId = typeof wire["trigger_id"] === "string" ? (wire["trigger_id"] as string) : "";
+        if (triggerId === "") {
+          throw new AgentStoreError("protocol_error", "trigger.register response carried no trigger_id", { subcode: "missing_trigger_id" });
+        }
+        return { trigger_id: triggerId };
+      },
+      { ordinal },
+    );
+    if (handler !== undefined) this.triggerHandlers.set(res.trigger_id, handler);
+    const self = this;
+    const triggerId = res.trigger_id;
+    const result: TriggerRegisterResult = {
+      triggerId,
+      unregister: (): Promise<boolean> => self.triggerUnregister(triggerId),
+    };
+    return result;
+  }
+
+  async triggerUnregister(triggerId: string): Promise<boolean> {
+    if (typeof triggerId !== "string" || triggerId === "") {
+      throw new InvalidArgumentError("trigger.unregister requires a trigger id", { subcode: "validation_failed" });
+    }
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "trigger.unregister");
+    const res = await this.runRecordedCommand<{ unregistered: boolean }>(
+      "trigger.unregister",
+      stepPath,
+      { trigger_id: triggerId },
+      async () => {
+        const wire = await this.session.request<Record<string, unknown>>("trigger.unregister", { trigger_id: triggerId }, {
+          stepPath,
+          idempotencyKey: this.deriveKey("trigger.unregister", stepPath),
+          signal: this.effectiveSignal(),
+        });
+        // Simulator schema result is {unregistered}; runtime-host returns {deleted}.
+        return { unregistered: wire["unregistered"] === true || wire["deleted"] === true };
+      },
+      { ordinal },
+    );
+    this.triggerHandlers.delete(triggerId);
+    return res.unregistered;
   }
 
   // ------------------------------------------------------------ M4 context budgeter (05 §6.3)
@@ -5045,10 +6014,18 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     throw new InvalidArgumentError("context segment content must be a string, a model message, or a provider function returning one", { subcode: "validation_failed" });
   }
 
-  private upsertContextSegment(seg: { id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean }): void {
+  private upsertContextSegment(seg: { id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean; labels?: string[] }): void {
+    const entry = { ...seg, labels: seg.labels ?? [] };
     const idx = this.contextSegments.findIndex((s) => s.id === seg.id);
-    if (idx >= 0) this.contextSegments[idx] = { ...seg };
-    else this.contextSegments.push({ ...seg });
+    if (idx >= 0) this.contextSegments[idx] = entry;
+    else this.contextSegments.push(entry);
+  }
+
+  /** Capture brands from raw segment content BEFORE it collapses to a text string. */
+  private segmentRawAndLabels(content: ContextContentInput, sink: string): { raw: string | ModelMessageLike; labels: string[] } {
+    const raw: unknown = typeof content === "function" ? (content as () => unknown)() : content;
+    assertNoSecret(raw, sink);
+    return { raw: raw as string | ModelMessageLike, labels: this.advisoryLabelsOf(raw) };
   }
 
   private async contextAdd(entry: ContextSegmentInput | (ModelMessageLike & { id?: string; pinned?: boolean })): Promise<void> {
@@ -5057,19 +6034,22 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     }
     const e = entry as ContextSegmentInput & { role?: ContextSegment["role"] };
     const id = typeof e.id === "string" && e.id !== "" ? e.id : `seg:${this.contextSegCounter++}`;
-    const resolved = this.resolveContextContent(e.content as ContextContentInput, e.role ?? "user");
+    const { raw, labels } = this.segmentRawAndLabels(e.content as ContextContentInput, "context.add");
+    const resolved = this.resolveContextContent(raw, e.role ?? "user");
     this.upsertContextSegment({
       id,
       role: resolved.role,
       content: resolved.text,
       pinned: e.pinned === true,
+      labels,
     });
   }
 
   private async contextPin(id: string, content: ContextContentInput, pinned: boolean): Promise<void> {
     if (typeof id !== "string" || id === "") throw new InvalidArgumentError("context segment id must be a non-empty string", { subcode: "validation_failed" });
-    const resolved = this.resolveContextContent(content, pinned ? "system" : "user");
-    this.upsertContextSegment({ id, role: resolved.role, content: resolved.text, pinned });
+    const { raw, labels } = this.segmentRawAndLabels(content, "context.pin");
+    const resolved = this.resolveContextContent(raw, pinned ? "system" : "user");
+    this.upsertContextSegment({ id, role: resolved.role, content: resolved.text, pinned, labels });
   }
 
   private contextMessages(): readonly ContextSegment[] {
@@ -5091,7 +6071,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     const segments: ContextTokensSegment[] = [];
     let total = 0;
     for (const seg of this.contextSegments) {
-      const tokens = await this.modelCountTokens({ tier: effectiveTier, text: seg.content });
+      const tokens = await this.modelCountTokens({ tier: effectiveTier, text: seg.content, labels: seg.labels });
       segments.push({ id: seg.id, tokens });
       total += tokens;
     }
@@ -5136,7 +6116,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     // exact post-compact window without re-running model/artifact wires.
     for (const id of record.evictedIds) this.contextRemove(id);
     if (record.summary !== undefined && record.summaryId !== undefined) {
-      this.upsertContextSegment({ id: record.summaryId, role: "system", content: record.summary, pinned: true, summary: true });
+      this.upsertContextSegment({ id: record.summaryId, role: "system", content: record.summary, pinned: true, summary: true, labels: record.summaryLabels ?? [] });
     }
     return {
       policy,
@@ -5149,14 +6129,14 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   }
 
   private async compactLive(
-    snapshot: Array<{ id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean }>,
+    snapshot: Array<{ id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean; labels: string[] }>,
     plan: { policy: CompactPolicy; model: string; maxTokens?: number | undefined; preservePinned: boolean; offload: boolean; keepRecent?: number | undefined },
     stepPath: string,
   ): Promise<CompactRecord> {
     const tokenById = new Map<string, number>();
     let beforeTokens = 0;
     for (const seg of snapshot) {
-      const tokens = await this.countTokensPlainWire(plan.model, seg.content, stepPath);
+      const tokens = await this.countTokensPlainWire(plan.model, seg.content, stepPath, undefined, seg.labels);
       tokenById.set(seg.id, tokens);
       beforeTokens += tokens;
     }
@@ -5201,13 +6181,16 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     }
     const evictedIds = evict.map((s) => s.id);
     const evictedTokens = evict.reduce((acc, s) => acc + (tokenById.get(s.id) ?? 0), 0);
+    // Compaction outputs inherit the join of evicted labels (06 T-25: no downgrade).
+    const evictedLabels = [...new Set(evict.flatMap((s) => s.labels))];
     let artifactRef: ArtifactRef | null = null;
     if (plan.offload) {
       const rawTurns = canonicalize(evict.map((s) => ({ id: s.id, role: s.role, content: s.content, pinned: s.pinned })));
-      artifactRef = await this.artifactPutPlainWire(rawTurns, "application/json", undefined, [], {}, stepPath);
+      artifactRef = await this.artifactPutPlainWire(rawTurns, "application/json", undefined, evictedLabels, {}, stepPath);
     }
     const offloadNote = artifactRef !== null ? ` offloaded to artifact ${artifactRef.$artifact}` : "";
     let summary: string;
+    let summaryLabels = [...evictedLabels];
     if (plan.policy === "sliding_window") {
       summary = `[compacted ${evict.length} turn(s)${offloadNote}]`;
     } else {
@@ -5219,27 +6202,34 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         { role: "system", content: instruction },
         { role: "user", content: evict.map((s) => `${s.id} (${s.role}): ${s.content}`).join("\n") },
       ];
-      const res = await this.session.request<Record<string, unknown>>("model.generate", { model: plan.model, messages }, {
-        stepPath,
-        idempotencyKey: this.deriveKey("model.generate", stepPath),
-        signal: this.abortSignal,
-      });
+      const res = await this.session.request<Record<string, unknown>>(
+        "model.generate",
+        { model: plan.model, messages, ...(evictedLabels.length > 0 ? { labels: evictedLabels } : {}) },
+        {
+          stepPath,
+          idempotencyKey: this.deriveKey("model.generate", stepPath),
+          signal: this.abortSignal,
+          labels: evictedLabels,
+        },
+      );
       if (res["streaming"] === true) {
         throw new ModelFailedError("compaction summarization returned a streaming result", { subcode: "streaming_unsupported" });
       }
+      summaryLabels = [...new Set([...evictedLabels, ...this.strArray(res["labels"])])];
       summary = this.contentToText(res["content"]);
       if (summary.trim() === "") {
         throw new ModelFailedError("compaction summarization returned an empty summary", { subcode: "compact_summary_empty" });
       }
       if (artifactRef !== null) summary += `\n[raw turns offloaded to artifact ${artifactRef.$artifact} sha256:${artifactRef.sha256}]`;
     }
-    const summaryTokens = await this.countTokensPlainWire(plan.model, summary, stepPath);
+    const summaryTokens = await this.countTokensPlainWire(plan.model, summary, stepPath, undefined, summaryLabels);
     return {
       beforeTokens,
       afterTokens: beforeTokens - evictedTokens + summaryTokens,
       evictedIds,
       summary,
       summaryId: this.compactSummaryId(plan.policy, evictedIds),
+      summaryLabels,
       artifactRef,
     };
   }
@@ -5296,7 +6286,10 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       i === 0 && mode === "replace" ? { op: "replace", component } : { op: "append", component });
     const params: Record<string, unknown> = { ops, step_path: this.currentPath() };
     if (opts.renderId !== undefined) params["render_id"] = opts.renderId;
-    const res = await this.session.request<Record<string, unknown>>("ui.render", params, { stepPath: this.currentPath() });
+    const res = await this.session.request<Record<string, unknown>>("ui.render", params, {
+      stepPath: this.currentPath(),
+      labels: this.advisoryLabelsOf(list),
+    });
     this.trackRendered(list, mode);
     return { ...(typeof res["render_id"] === "string" ? { renderId: res["render_id"] as string } : {}) };
   }
@@ -5332,7 +6325,10 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     }
     assertNoSecret(patch, "ui.patch");
     const params: Record<string, unknown> = { ops: [{ op: "update", id, patch }], step_path: this.currentPath() };
-    const res = await this.session.request<Record<string, unknown>>("ui.render", params, { stepPath: this.currentPath() });
+    const res = await this.session.request<Record<string, unknown>>("ui.render", params, {
+      stepPath: this.currentPath(),
+      labels: this.advisoryLabelsOf(ops),
+    });
     if (known !== undefined) {
       const merged: Record<string, unknown> = { ...(known as Record<string, unknown>) };
       for (const [k, v] of Object.entries(patch)) {
@@ -5349,6 +6345,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     if (!this.renderedComponents.has(id)) {
       throw new InvalidArgumentError(`ui.remove: unknown component id "${id}" (must have been rendered by this run)`, { subcode: "validation_failed" });
     }
+    const removedComponent = this.renderedComponents.get(id);
     this.renderedComponents.delete(id);
     this.renderedOrder = this.renderedOrder.filter((x) => x !== id);
     const remaining = this.renderedOrder.map((x) => this.renderedComponents.get(x) as UiComponent);
@@ -5362,7 +6359,10 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       ops = [{ op: "update", id, patch: { __removed: true } }];
     }
     const params: Record<string, unknown> = { ops, step_path: this.currentPath() };
-    const res = await this.session.request<Record<string, unknown>>("ui.render", params, { stepPath: this.currentPath() });
+    const res = await this.session.request<Record<string, unknown>>("ui.render", params, {
+      stepPath: this.currentPath(),
+      labels: this.advisoryLabelsOf(removedComponent ?? {}),
+    });
     return { ...(typeof res["render_id"] === "string" ? { renderId: res["render_id"] as string } : {}) };
   }
 
@@ -5383,6 +6383,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       throw new InvalidArgumentError(`notify.user severity must be info|success|warning|error, got ${String(severity)}`, { subcode: "validation_failed" });
     }
     const message = title !== undefined && title !== "" && body !== undefined && body !== "" ? `${title}\n${body}` : ((title ?? body) as string);
+    const labels = this.advisoryLabelsOf(opts);
     const stepPath = this.currentPath();
     const ordinal = this.peekOrdinal(stepPath, "notify.user");
     const res = await this.runRecordedCommand<{ notification_id: string }>(
@@ -5394,6 +6395,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
           stepPath,
           idempotencyKey: this.deriveKey("notify.user", stepPath),
           signal: this.abortSignal,
+          labels,
         });
         return { notification_id: typeof wire["notification_id"] === "string" ? (wire["notification_id"] as string) : "" };
       },
@@ -5432,6 +6434,37 @@ export class AgentContextImpl<I> implements AgentContext<I> {
 
   async sendSignal(): Promise<never> {
     throw unsupportedNow("sendSignal");
+  }
+}
+
+class ChildHandleImpl<O = unknown> implements ChildHandle<O> {
+  readonly childRunId: string;
+  readonly child_run_id: string;
+  readonly runId: string;
+  readonly agentRef: AgentRef;
+
+  constructor(
+    private readonly ctx: AgentContextImpl<unknown>,
+    agentRef: AgentRef,
+    childRunId: string,
+    private readonly outputSchema: SchemaLike<O> | undefined,
+  ) {
+    this.agentRef = agentRef;
+    this.childRunId = childRunId;
+    this.child_run_id = childRunId;
+    this.runId = childRunId;
+  }
+
+  async await(opts?: ChildAwaitOptions): Promise<O> {
+    return this.ctx.awaitChild<O>(this.childRunId, this.outputSchema, opts);
+  }
+
+  async result(opts?: ChildAwaitOptions): Promise<O> {
+    return this.await(opts);
+  }
+
+  async cancel(reason?: string): Promise<boolean> {
+    return this.ctx.cancelChild(this.childRunId, reason);
   }
 }
 
