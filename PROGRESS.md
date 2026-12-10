@@ -2,6 +2,15 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-10 — Portal D2 complete (backend-verified; preview visual-identity exit deferred honestly)
+
+- **Backend:** migration 0019 (`publishers.organization_id`, `listing_preview_tokens`, lax RLS; down/up cycle-verified) + `/dev/v1` draft-agent API (wizard create, org-scoped reads, autosave `baseContentHash` conflict semantics, preview tokens ≤15 min hashed at rest + public resolve, role gates owner/admin/developer-write). Flow test 4/4 live-DB (draft isolation, conflict/no-op/422, preview+revoke, cross-org 404, readonly 403).
+- **Frontend:** Developer Portal `/agents` list, `/agents/new` wizard, `/agents/[slug]` editor (form↔JSON, debounced autosave, conflict/validation panels), `/preview/[token]` draft preview page. Live on :3300.
+- **Spec:** OpenAPI listings paths replaced with implemented `/agents` + `/preview` routes (51 paths, YAML valid); slug-addressing deviation recorded in-spec.
+- **Verified:** coordinator live smoke (signup→org→draft→public-invisible→preview resolve 200/bogus 404); root `pnpm verify` **exit 0**. Evidence: `docs/evidence/portal-d2.md`.
+- **Deferred, not hidden:** preview==published byte-identical rendering (storefront detail tree not yet extracted to `packages/ui`); media pipeline → D3 resumable uploads; per-locale listing fields (not in manifest contract).
+- Next: D3 releases/pipeline (resumable uploads, release orchestrator, outbox, signing service, release page SSE) → CP3.
+
 ## 2026-12-10 — SDK M6 + M7 complete + launch hardening: full verify green, review blockers fixed
 
 - **M6:** Layer-2 patterns + Layer-3 templates (sdk-ts), Studio IR interpreter (`agents/studio-interpreter`, 82 tests), CLI/emulator/Dev Console (`packages/cli`, 49 tests incl. doctor smoke), `@agentstore/test` + `agentstore-test` harnesses (9 + 5 tests; crash-resilience verified).

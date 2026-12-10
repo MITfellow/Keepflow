@@ -362,3 +362,251 @@ export function storeOrgId(id: string, slug?: string): void {
     // empty state until a session-based org context exists. Never fake it.
   }
 }
+
+/* ---- D2 org agents + listing preview (fixed backend contract) ---- */
+
+/**
+ * Agent manifest as stored by the backend. Known listing fields are typed;
+ * unknown keys are preserved opaquely (`[key: string]: unknown`) so the
+ * editor's raw-JSON mode can round-trip fields it does not render as form
+ * controls (permissions, dataHandling, versions, publisher, ...).
+ */
+export interface AgentManifestPricing {
+  model?: string;
+  displayText?: string;
+  [key: string]: unknown;
+}
+
+export interface AgentManifestPermission {
+  scope?: string;
+  justification?: string;
+  resourcePattern?: string;
+  risk?: string;
+  alwaysRequiresApproval?: boolean;
+  optional?: boolean;
+  [key: string]: unknown;
+}
+
+export interface AgentManifestDataHandling {
+  retention?: string;
+  thirdPartySharing?: boolean;
+  sharedWith?: string[];
+  usedForTraining?: boolean;
+  [key: string]: unknown;
+}
+
+export interface AgentManifestVersion {
+  version?: string;
+  changelog?: string;
+  publishedAt?: string;
+  current?: boolean;
+  [key: string]: unknown;
+}
+
+export interface AgentManifestPublisher {
+  name?: string;
+  slug?: string;
+  verified?: boolean;
+  [key: string]: unknown;
+}
+
+export interface AgentManifest {
+  name?: string;
+  tagline?: string;
+  description?: string;
+  categories?: string[];
+  canDo?: string[];
+  limitations?: string[];
+  languages?: string[];
+  regions?: string[];
+  supportUrl?: string;
+  privacyUrl?: string;
+  termsUrl?: string;
+  statusUrl?: string;
+  pricing?: AgentManifestPricing;
+  permissions?: AgentManifestPermission[];
+  dataHandling?: AgentManifestDataHandling;
+  versions?: AgentManifestVersion[];
+  publisher?: AgentManifestPublisher;
+  [key: string]: unknown;
+}
+
+export interface OrgAgentSummary {
+  slug: string;
+  name: string;
+  tagline?: string;
+  state: string;
+  version: string;
+  contentHash?: string;
+  updatedAt?: string;
+}
+
+export interface OrgAgentList {
+  items: OrgAgentSummary[];
+  hasMore?: boolean;
+}
+
+export interface CreateOrgAgentBody {
+  slug: string;
+  name: string;
+  tagline?: string;
+  description?: string;
+  category?: string;
+  version?: string;
+}
+
+export interface CreatedOrgAgent {
+  slug: string;
+  version: string;
+  state: string;
+  contentHash: string;
+  manifest: AgentManifest;
+}
+
+export interface OrgAgentVersionSummary {
+  version: string;
+  state: string;
+  contentHash?: string;
+  updatedAt?: string;
+}
+
+export interface OrgAgentDraft {
+  version: string;
+  state: string;
+  contentHash: string;
+  manifest: AgentManifest;
+}
+
+export interface OrgAgentDetail {
+  slug: string;
+  publisherSlug?: string;
+  versions: OrgAgentVersionSummary[];
+  draft: OrgAgentDraft | null;
+}
+
+export interface SaveOrgDraftResult {
+  contentHash: string;
+  unchanged?: boolean;
+}
+
+export interface PreviewTokenCreated {
+  id: string;
+  token: string;
+  expiresAt: string;
+}
+
+export interface ListingPreview {
+  preview?: boolean;
+  state?: string;
+  version?: string;
+  slug?: string;
+  publisher?: AgentManifestPublisher;
+  versions?: AgentManifestVersion[];
+  manifest: AgentManifest;
+}
+
+/**
+ * Discriminated preview result. DevApiError flags every 404 as
+ * `isUnavailable`, which would conflate "token invalid/expired" with
+ * "service not connected". This helper separates them: network/timeout,
+ * 501/503 and endpoint_not_yet_available are `unavailable`; a 404/410 on
+ * the public preview route (or an invalid/expired/not_found problem code)
+ * is `invalid`. A 404 from a not-yet-deployed backend route also lands in
+ * `invalid` — the ambiguous case is documented in REPORT.md.
+ */
+export type ListingPreviewResult =
+  | { kind: "ok"; preview: ListingPreview }
+  | { kind: "invalid" }
+  | { kind: "unavailable"; message: string };
+
+function seg(value: string): string {
+  return encodeURIComponent(value);
+}
+
+export async function listOrgAgents(orgId: string): Promise<OrgAgentList> {
+  return devApiRequest<OrgAgentList>(
+    `/dev/v1/organizations/${seg(orgId)}/agents`,
+  );
+}
+
+export async function createOrgAgent(
+  orgId: string,
+  body: CreateOrgAgentBody,
+): Promise<CreatedOrgAgent> {
+  return devApiRequest<CreatedOrgAgent>(
+    `/dev/v1/organizations/${seg(orgId)}/agents`,
+    { method: "POST", body },
+  );
+}
+
+export async function getOrgAgent(
+  orgId: string,
+  slug: string,
+): Promise<OrgAgentDetail> {
+  return devApiRequest<OrgAgentDetail>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}`,
+  );
+}
+
+export async function saveOrgDraft(
+  orgId: string,
+  slug: string,
+  version: string,
+  manifest: AgentManifest,
+  baseContentHash: string,
+): Promise<SaveOrgDraftResult> {
+  return devApiRequest<SaveOrgDraftResult>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/versions/${seg(version)}`,
+    { method: "PUT", body: { manifest, baseContentHash } },
+  );
+}
+
+export async function createPreviewToken(
+  orgId: string,
+  slug: string,
+  version?: string,
+): Promise<PreviewTokenCreated> {
+  return devApiRequest<PreviewTokenCreated>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/preview-tokens`,
+    { method: "POST", body: version ? { version } : {} },
+  );
+}
+
+export async function revokePreviewToken(
+  orgId: string,
+  slug: string,
+  id: string,
+): Promise<{ revoked: true }> {
+  return devApiRequest<{ revoked: true }>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/preview-tokens/${seg(id)}/revoke`,
+    { method: "POST", body: {} },
+  );
+}
+
+export async function fetchListingPreview(
+  token: string,
+): Promise<ListingPreviewResult> {
+  try {
+    const preview = await devApiRequest<ListingPreview>(
+      `/dev/v1/preview/${seg(token)}`,
+    );
+    return { kind: "ok", preview };
+  } catch (error) {
+    if (error instanceof DevApiError) {
+      const code = error.code.toLowerCase();
+      const invalidCode =
+        code.includes("invalid") ||
+        code.includes("expired") ||
+        code.includes("not_found") ||
+        code.includes("notfound");
+      if (error.status === 410 || invalidCode) {
+        return { kind: "invalid" };
+      }
+      if (error.status === 404 && code !== "endpoint_not_yet_available") {
+        return { kind: "invalid" };
+      }
+      return { kind: "unavailable", message: problemMessage(error) };
+    }
+    return { kind: "unavailable", message: problemMessage(error) };
+  }
+}

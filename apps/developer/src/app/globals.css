@@ -982,6 +982,87 @@ a:hover {
   margin-bottom: var(--space-3);
 }
 
+/* ---- D2 agents: list, new-agent form, editor, preview ---- */
+.agents-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-6);
+}
+
+.agents-header p {
+  color: var(--text-2);
+  max-width: 62ch;
+  margin: var(--space-2) 0 0;
+}
+
+.agent-list-link {
+  font-weight: 600;
+}
+
+.agent-tagline {
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.editor-form {
+  max-width: none;
+}
+
+.save-status {
+  color: var(--text-2);
+  font-size: var(--density-body-size);
+  margin: 0 0 var(--space-4);
+}
+
+.field-issues {
+  margin: 0 0 var(--space-6);
+  padding-left: var(--space-6);
+  max-width: 72ch;
+}
+
+.field-issues li {
+  margin-bottom: var(--space-2);
+}
+
+.field-issues code {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+}
+
+.json-textarea {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+}
+
+.chip-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+}
+
+.preview-link {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

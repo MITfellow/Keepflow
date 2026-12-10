@@ -93,15 +93,28 @@ export const workspaceMembers = pgTable("workspace_members", {
   ...timestamps,
 });
 
-export const publishers = pgTable("publishers", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  slug: text("slug").notNull().unique(),
-  name: text("name").notNull(),
-  verified: boolean("verified").notNull().default(false),
-  bio: text("bio"),
-  websiteUrl: text("website_url"),
-  ...timestamps,
-});
+export const publishers = pgTable(
+  "publishers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    verified: boolean("verified").notNull().default(false),
+    bio: text("bio"),
+    websiteUrl: text("website_url"),
+    /**
+     * Owning developer-portal organization (D2, migration 0019).
+     * Nullable: legacy/imported publishers stay unowned (null) and are
+     * never claimed by an organization. Org listing reads/writes join
+     * through this column; it never grants cross-org access.
+     */
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "restrict",
+    }),
+    ...timestamps,
+  },
+  (table) => [index("publishers_organization_idx").on(table.organizationId)],
+);
 
 export const agents = pgTable("agents", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -732,5 +745,35 @@ export const apiTokens = pgTable(
   (table) => [
     index("api_tokens_org_idx").on(table.organizationId),
     index("api_tokens_hash_idx").on(table.tokenHash),
+  ],
+);
+
+/**
+ * Listing preview tokens (D2, migration 0019): short-lived (≤15 min)
+ * shareable links that resolve a draft listing to anyone holding the
+ * token. Only the SHA-256 hash of the bearer token is stored; the
+ * plaintext is shown once at mint. FKs are restrictive.
+ */
+export const listingPreviewTokens = pgTable(
+  "listing_preview_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "restrict" }),
+    version: text("version").notNull(),
+    /** SHA-256 hex of the bearer token; the token itself is shown once. */
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("listing_preview_tokens_org_idx").on(table.organizationId),
+    index("listing_preview_tokens_agent_idx").on(table.agentId),
   ],
 );

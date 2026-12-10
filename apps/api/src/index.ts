@@ -18,6 +18,7 @@ import { registerTeamRoutes } from "./routes/teams.js";
 import { registerWorkspaceExtraRoutes } from "./routes/workspaceExtras.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { registerDevOrgRoutes } from "./routes/devOrgs.js";
+import { registerDevAgentRoutes } from "./routes/devAgents.js";
 import { registerDevTokenRoutes } from "./routes/devTokens.js";
 import { registerDevOidcRoutes } from "./routes/devOidc.js";
 import { oidcConfigFromEnv, type OidcConfig } from "./auth/oidc.js";
@@ -173,6 +174,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     });
     registerWorkspaceExtraRoutes(instance, config.databaseUrl);
     registerDevOrgRoutes(instance, config.databaseUrl);
+    registerDevAgentRoutes(instance, config.databaseUrl);
     registerDevTokenRoutes(instance, config.databaseUrl);
     // SSO/OIDC (D1b): registered unconditionally so an unconfigured
     // deployment answers honest 503 not_configured (never a fake login).

@@ -438,18 +438,24 @@ paths:
       responses:
         "201": { description: Accepted, content: { application/json: { schema: { type: object, properties: { agreementId: { $ref: "#/components/schemas/Uuid" }, kind: { type: string }, version: { type: string }, acceptedAt: { type: string, format: date-time }, alreadyAccepted: { type: boolean } } } } } }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings:
+  /dev/v1/organizations/{orgId}/agents:
     parameters: [ { $ref: "#/components/parameters/OrgId" } ]
     get:
       tags: [listings]
-      summary: List listings (cursor, sort allow-list)
-      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Sort" }, { $ref: "#/components/parameters/Fields" } ]
+      summary: List organization draft agents (D2, implemented)
+      x-required-scopes: [agents:read]
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Listing" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } }, hasMore: { type: boolean } } } } } }
         default: { $ref: "#/components/responses/Problem" }
     post:
       tags: [listings]
-      summary: Create listing (namespace domain must be verified — invariant I1)
+      summary: Create draft agent from wizard fields (D2, implemented)
+      description: |
+        Creates the organization publisher on first use (publisher slug = org
+        slug unless supplied). Slug is globally unique in the catalog today;
+        a taken slug returns 409 slug_taken. The draft version starts in
+        state draft and is invisible to public catalog reads and search.
+      x-required-scopes: [agents:write]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
@@ -457,57 +463,83 @@ paths:
           application/json:
             schema:
               type: object
-              required: [kind, namespace, localMachineName]
+              required: [slug, name]
               properties:
-                kind: { type: string, enum: [agent, tool, team] }
-                namespace: { type: string }
-                localMachineName: { type: string }
+                slug: { type: string }
+                name: { type: string }
+                tagline: { type: string }
+                description: { type: string }
+                category: { type: string }
+                version: { type: string }
       responses:
-        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Listing" } } } }
+        "201": { description: Created draft, content: { application/json: { schema: { type: object } } } }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Validation" }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}:
-    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
+  /dev/v1/organizations/{orgId}/agents/{slug}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
     get:
       tags: [listings]
-      summary: Get listing
+      summary: Get organization agent with versions and current editable draft (D2, implemented)
+      x-required-scopes: [agents:read]
       responses:
-        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Listing" } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
         default: { $ref: "#/components/responses/Problem" }
-    patch:
-      tags: [listings]
-      summary: Update listing (If-Match required)
-      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/IfMatch" } ]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object }
-      responses:
-        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Listing" } } } }
-        "412": { $ref: "#/components/responses/Conflict" }
-        default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/listings/{listingId}/draft:
-    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
-    get:
-      tags: [listings]
-      summary: Get draft (autosave working copy)
-      responses:
-        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
-        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/versions/{version}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } }, { name: version, in: path, required: true, schema: { type: string } } ]
     put:
       tags: [listings]
-      summary: Autosave draft (If-Match required; validated manifest-shaped body)
-      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/IfMatch" } ]
+      summary: Autosave draft manifest (baseContentHash conflict semantics; D2, implemented)
+      description: |
+        Body is {manifest, baseContentHash}. Same content hash is a no-op
+        200 (unchanged:true). Stale baseContentHash returns 409
+        draft_conflict. Non-editable states return 409 version_immutable.
+        Validator failures return 422 with stable issue codes in fields[].
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, description: Manifest-shaped payload validated by packages/contracts. }
+            schema: { type: object, required: [manifest, baseContentHash], properties: { manifest: { type: object }, baseContentHash: { type: string } } }
       responses:
-        "200": { description: Saved (new ETag returned), content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
-        "412": { $ref: "#/components/responses/Conflict" }
+        "200": { description: Saved, content: { application/json: { schema: { type: object } } } }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/preview-tokens:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [listings]
+      summary: Mint a signed listing-preview token (TTL <= 15 min; D2, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { version: { type: string }, ttlMinutes: { type: integer, minimum: 1, maximum: 15 } } }
+      responses:
+        "201": { description: Created (token shown once; only its SHA-256 is stored), content: { application/json: { schema: { type: object, properties: { id: { type: string }, token: { type: string }, expiresAt: { type: string } } } } } }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/preview-tokens/{id}/revoke:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } }, { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [listings]
+      summary: Revoke a listing-preview token (D2, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { revoked: { type: boolean } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/preview/{token}:
+    get:
+      tags: [listings]
+      summary: Resolve a listing-preview token to draft data (public; no install/run grant)
+      parameters: [ { name: token, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { preview: { type: boolean }, state: { type: string }, version: { type: string }, manifest: { type: object } } } } } }
         default: { $ref: "#/components/responses/Problem" }
   /dev/v1/organizations/{orgId}/listings/{listingId}/assets:
     parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" } ]
