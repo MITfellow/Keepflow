@@ -931,3 +931,74 @@ export const orgTools = pgTable(
     index("org_tools_organization_idx").on(table.organizationId),
   ],
 );
+
+/**
+ * Eval suites (D5, migration 0022): named task sets a publisher runs
+ * against their agent. `organization_id` null = platform suite
+ * (seeded mandatory baselines: core-tasks-v1, safety-baseline-v1);
+ * org suites are owned by one organization. Cases are
+ * { task, expectContains } JSONB validated in the service layer;
+ * graders are "contains" (default) or "completes". FKs restrictive.
+ */
+export const evalSuites = pgTable(
+  "eval_suites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "restrict",
+    }),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    cases: jsonb("cases").notNull(),
+    grader: text("grader").notNull().default("contains"),
+    mandatory: boolean("mandatory").notNull().default(false),
+    suiteVersion: text("suite_version").notNull().default("1"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (table) => [
+    unique("eval_suites_organization_slug_unique").on(table.organizationId, table.slug),
+    uniqueIndex("eval_suites_platform_slug_unique")
+      .on(table.slug)
+      .where(sql`${table.organizationId} IS NULL`),
+    index("eval_suites_organization_idx").on(table.organizationId),
+  ],
+);
+
+/**
+ * Eval run records (D5, migration 0022): one row per suite execution
+ * against one agent version. `organization_id` is the requesting org
+ * (null for platform/admin runs). `reproducibility` is "deterministic"
+ * (deterministic-fake provider or recorder path) or "flaky" (real
+ * provider); only deterministic runs also land in eval_results for
+ * storefront scores. Score is integer basis points 0..10000.
+ */
+export const evalRuns = pgTable(
+  "eval_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    suiteId: uuid("suite_id")
+      .notNull()
+      .references(() => evalSuites.id, { onDelete: "restrict" }),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "restrict" }),
+    version: text("version"),
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "restrict",
+    }),
+    status: text("status").notNull().default("queued"),
+    scoreBp: integer("score_bp"),
+    sampleSize: integer("sample_size").notNull().default(0),
+    reproducibility: text("reproducibility").notNull().default("deterministic"),
+    detail: jsonb("detail").notNull().default(sql`'{}'::jsonb`),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("eval_runs_suite_created_idx").on(table.suiteId, table.createdAt),
+    index("eval_runs_agent_created_idx").on(table.agentId, table.createdAt),
+  ],
+);

@@ -107,41 +107,114 @@ const EVAL_TASKS = [
   "Find duplicate subscriptions in a list",
 ];
 
-export async function runEvalSuite(
+export interface EvalCaseTask {
+  task: string;
+  expectContains?: string | null;
+}
+
+export interface RunEvalSuiteCoreInput {
+  workspaceId: string;
+  agentSlug: string;
+  actor: string;
+  tasks: Array<EvalCaseTask>;
+  grader: string;
+  provider: ModelProvider;
+  suiteName: string;
+  version?: string;
+}
+
+export interface RunEvalSuiteCoreResult {
+  agentId: string;
+  version: string;
+  scoreBp: number;
+  sampleSize: number;
+  providerKind: string;
+  cases: Array<{ task: string; status: string; passed: boolean }>;
+}
+
+/** Output text of a finished run (provider text, else stringified checkpoint). */
+function runOutputText(finished: { output?: unknown; checkpoint?: unknown }): string {
+  const output = (finished.output ?? {}) as { text?: unknown };
+  if (typeof output.text === "string" && output.text.length > 0) return output.text;
+  if (finished.checkpoint != null) return JSON.stringify(finished.checkpoint);
+  return typeof output.text === "string" ? output.text : "";
+}
+
+/**
+ * Generalized eval-suite core (D5): runs each task through the real
+ * createRun/executeRun path against the published version (dry-run).
+ * Pass criteria: grader "contains" → run completed AND (no
+ * expectContains OR output includes it, case-insensitive); grader
+ * "completes" → run completed. Returns null when the agent (or the
+ * requested published version) does not exist. Does not write
+ * eval_results — callers decide what to persist.
+ */
+export async function runEvalSuiteCore(
   db: Db,
-  input: { workspaceId: string; agentSlug: string; actor: string; suiteName?: string },
-  provider: ModelProvider,
-) {
-  const detail = await getAgentDetail(db, input.agentSlug);
+  input: RunEvalSuiteCoreInput,
+): Promise<RunEvalSuiteCoreResult | null> {
+  const detail = await getAgentDetail(db, input.agentSlug, input.version);
   if (!detail) return null;
   const agentRows = await db.select({ id: agents.id }).from(agents).where(eq(agents.slug, input.agentSlug));
   const agent = agentRows[0];
   if (!agent) return null;
 
-  const suiteName = input.suiteName ?? "core";
+  const cases: RunEvalSuiteCoreResult["cases"] = [];
   let passed = 0;
-  const detailRows: Array<{ task: string; status: string }> = [];
-  for (const task of EVAL_TASKS) {
+  for (const c of input.tasks) {
     const { run } = await createRun(db, {
       workspaceId: input.workspaceId,
       agentSlug: input.agentSlug,
-      task,
+      task: c.task,
       actor: input.actor,
     });
-    const finished = await executeRun(db, run.id, provider, input.actor, { dryRun: true });
-    if (finished.status === "completed") passed += 1;
-    detailRows.push({ task, status: finished.status });
+    const finished = await executeRun(db, run.id, input.provider, input.actor, { dryRun: true });
+    let ok = finished.status === "completed";
+    if (ok && input.grader === "contains" && c.expectContains) {
+      ok = runOutputText(finished).toLowerCase().includes(c.expectContains.toLowerCase());
+    }
+    if (ok) passed += 1;
+    cases.push({ task: c.task, status: finished.status, passed: ok });
   }
-  const scoreBp = Math.round((passed / EVAL_TASKS.length) * 10_000);
+  const sampleSize = input.tasks.length;
+  return {
+    agentId: agent.id,
+    version: detail.version,
+    scoreBp: sampleSize > 0 ? Math.round((passed / sampleSize) * 10_000) : 0,
+    sampleSize,
+    providerKind: input.provider.kind,
+    cases,
+  };
+}
+
+export async function runEvalSuite(
+  db: Db,
+  input: { workspaceId: string; agentSlug: string; actor: string; suiteName?: string },
+  provider: ModelProvider,
+) {
+  const suiteName = input.suiteName ?? "core";
+  const core = await runEvalSuiteCore(db, {
+    workspaceId: input.workspaceId,
+    agentSlug: input.agentSlug,
+    actor: input.actor,
+    tasks: EVAL_TASKS.map((task) => ({ task })),
+    grader: "completes",
+    provider,
+    suiteName,
+  });
+  if (!core) return null;
   const [row] = await db
     .insert(evalResults)
     .values({
-      agentId: agent.id,
-      version: detail.version,
+      agentId: core.agentId,
+      version: core.version,
       suiteName,
-      score: scoreBp,
-      sampleSize: EVAL_TASKS.length,
-      detail: { tasks: detailRows, providerKind: provider.kind },
+      score: core.scoreBp,
+      sampleSize: core.sampleSize,
+      detail: {
+        tasks: core.cases.map((c) => ({ task: c.task, status: c.status })),
+        providerKind: provider.kind,
+      },
     })
     .returning();
   return row ?? null;

@@ -21,6 +21,7 @@ import { registerDevOrgRoutes } from "./routes/devOrgs.js";
 import { registerDevAgentRoutes } from "./routes/devAgents.js";
 import { registerDevReleasesRoutes } from "./routes/devReleases.js";
 import { registerDevStudioRoutes } from "./routes/devStudio.js";
+import { registerDevEvalsRoutes } from "./routes/devEvals.js";
 import { startOutboxRelay } from "./catalog/outbox.js";
 import { registerDevTokenRoutes } from "./routes/devTokens.js";
 import { registerDevOidcRoutes } from "./routes/devOidc.js";
@@ -180,6 +181,11 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerDevAgentRoutes(instance, config.databaseUrl);
     registerDevReleasesRoutes(instance, config.databaseUrl);
     registerDevStudioRoutes(instance, config.databaseUrl, {
+      apiKey: config.modelApiKey,
+      baseUrl: config.modelBaseUrl,
+      model: config.modelName,
+    });
+    registerDevEvalsRoutes(instance, config.databaseUrl, {
       apiKey: config.modelApiKey,
       baseUrl: config.modelBaseUrl,
       model: config.modelName,

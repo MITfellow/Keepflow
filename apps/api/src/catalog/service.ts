@@ -7,7 +7,7 @@ import {
 } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
-import { agents, agentVersions, publishers, agentFiles } from "../db/schema.js";
+import { agents, agentVersions, publishers, agentFiles, evalResults } from "../db/schema.js";
 import { contentHashOf } from "./canonical.js";
 import { embedText, manifestSearchText } from "../search/embedding.js";
 import { assertEditable, assertTransition } from "./lifecycle.js";
@@ -486,7 +486,7 @@ export async function getAgentDetail(
     : [];
   const pub = pubRows[0];
 
-  return {
+  const detail: AgentDetail = {
     ...parsed.data,
     id: agent.id,
     publisher: pub
@@ -499,6 +499,28 @@ export async function getAgentDetail(
       current: v.id === target.id,
     })),
   };
+
+  // D5: platform-recorded eval results replace manifest-asserted
+  // scores for this exact version (latest per suite). Sample sizes
+  // stay available via GET /v1/agents/:slug/evals.
+  const evalRows = await db
+    .select()
+    .from(evalResults)
+    .where(and(eq(evalResults.agentId, agent.id), eq(evalResults.version, target.version)))
+    .orderBy(desc(evalResults.createdAt));
+  if (evalRows.length > 0) {
+    const bySuite = new Map<string, (typeof evalRows)[number]>();
+    for (const r of evalRows) {
+      if (!bySuite.has(r.suiteName)) bySuite.set(r.suiteName, r);
+    }
+    detail.evalSuites = [...bySuite.values()].map((r) => ({
+      name: r.suiteName,
+      version: r.version,
+      score: r.score / 10_000,
+      date: r.createdAt.toISOString(),
+    }));
+  }
+  return detail;
 }
 
 export async function getPublisher(

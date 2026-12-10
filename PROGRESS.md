@@ -2,6 +2,14 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-10 — Portal D5 complete: evaluations
+
+- **Backend:** migration 0022 (suite registry + runs, seeded platform mandatory suites `core-tasks-v1`/`safety-baseline-v1`); strict suite authoring (score fields 422, mandatory immutable 403); platform-run execution (published → real dry-run executor, draft/submitted → recorder path; deterministic results feed `eval_results`, flaky stored-but-excluded); baselines with regression flags; storefront `getAgentDetail` overrides manifest eval scores with platform results per version.
+- **Frontend:** `/build/evals` — suites (mandatory vs custom), builder, run panel, history, baseline/regression.
+- **Verified:** flow test 6/6 + live smoke (mandatory 403, score-field 422, draft recorder run, baseline) + root `pnpm verify` **exit 0**. Evidence: `docs/evidence/portal-d5.md`.
+- **Limits recorded:** flaky-provider path untested live; older-version requests execute latest published (flagged edge); manifest scores still show pre-platform-result (D6 should require platform scores).
+- Next: D6 Review and rollout (CP4) — Review Console with SSO+hardware-key gate, tiering, decisions/messaging/appeals/strikes, scheduled/staged rollout with guardrails, revoke/takedown, outbox-driven search ≤60s/≤10s.
+
 ## 2026-12-10 — Portal D4 complete: Studio, scope linter, playground
 
 - **Backend:** migration 0021 (`runs.source`/`organization_id`, org live-test opt-in, `org_tools`); SSRF-guarded tool registration; pure scope linter (validator-mirrored high-risk rule, permission↔tool coverage, semantic widening codes for G3); playground with recorded dry-runs on drafts (trace + snapshot, `source=developer_test`) and gated live-test (opt-in → confirmation → published → kill-switch → real executor); packaging via D3 orchestrator seam.

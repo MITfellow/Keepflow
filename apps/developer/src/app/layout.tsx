@@ -88,6 +88,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "CLI and tokens", href: "/build/cli" },
       { label: "Webhooks", href: "/build/webhooks" },
       { label: "Studio", href: "/build/studio" },
+      { label: "Evaluations", href: "/build/evals" },
     ],
   },
   {

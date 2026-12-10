@@ -1050,54 +1050,86 @@ paths:
       responses:
         "201": { description: Created }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/releases/{releaseId}/tests:
-    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
+  /dev/v1/organizations/{orgId}/eval-suites:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
     get:
       tags: [releases]
-      summary: List developer-test runs for a release
-      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the tests milestone lands. Developer tests run with source=developer_test and never enter production metrics (07 section 3.2)."
-      x-required-scopes: [runs:execute]
-      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      summary: List eval suites (platform mandatory + organization custom; D5, implemented)
+      x-required-scopes: [agents:read]
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/TestRun" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
         default: { $ref: "#/components/responses/Problem" }
     post:
       tags: [releases]
-      summary: Create and run a developer test against a release
-      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the tests milestone lands."
-      x-required-scopes: [runs:execute]
+      summary: Create an organization eval suite (D5, implemented)
+      description: |
+        Strict body: name/slug/description/cases/grader only. Score-like
+        fields are rejected 422 unknown_field — scores are computed by
+        platform runs, never set by publishers. Platform mandatory suites
+        cannot be created or edited through this API.
+      x-required-scopes: [agents:write]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
-            schema: { type: object, properties: { suite: { type: string }, fixtureIds: { type: array, items: { $ref: "#/components/schemas/Uuid" } } } }
+            schema: { type: object, required: [name, cases], properties: { name: { type: string }, slug: { type: string }, description: { type: string }, grader: { type: string, enum: [contains, completes] }, cases: { type: array, items: { type: object, properties: { task: { type: string }, expectContains: { type: string } } } } } }
       responses:
-        "201": { description: Test run queued, content: { application/json: { schema: { $ref: "#/components/schemas/TestRun" } } } }
+        "201": { description: Created, content: { application/json: { schema: { type: object } } } }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Validation" }
         default: { $ref: "#/components/responses/Problem" }
-  /dev/v1/organizations/{orgId}/releases/{releaseId}/evals:
-    parameters: [ { $ref: "#/components/parameters/OrgId" }, { $ref: "#/components/parameters/ListingId" }, { $ref: "#/components/parameters/ReleaseId" } ]
-    get:
+  /dev/v1/organizations/{orgId}/eval-suites/{suiteId}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: suiteId, in: path, required: true, schema: { type: string } } ]
+    patch:
       tags: [releases]
-      summary: List eval runs (summary) for a release
-      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the evals milestone lands. Each summary carries sample size and evaluation date (07 section 8.15)."
-      parameters: [ { $ref: "#/components/parameters/Cursor" }, { $ref: "#/components/parameters/Limit" } ]
+      summary: Update an organization eval suite (mandatory suites are immutable; D5, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string }, description: { type: string }, grader: { type: string, enum: [contains, completes] }, cases: { type: array, items: { type: object } } } }
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/EvalRun" } }, nextCursor: { type: ["string", "null"] }, hasMore: { type: boolean } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "403": { $ref: "#/components/responses/Problem" }
         default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/eval-runs:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
     post:
       tags: [releases]
-      summary: Queue an eval run for a release
-      description: "Not yet available in this milestone (04-dev-api section 7): returns 404 endpoint_not_yet_available until the evals milestone lands."
-      x-required-scopes: [runs:execute]
+      summary: Run an eval suite platform-side against an agent version (D5, implemented)
+      description: |
+        Execution is platform-run: published versions use the real dry-run
+        executor; submitted/draft versions use the recorded playground
+        path. Results store score (0..1), sample size, date, and
+        reproducibility; deterministic results feed storefront scores.
+      x-required-scopes: [agents:write, runs:execute]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
-            schema: { type: object, properties: { suite: { type: string } } }
+            schema: { type: object, properties: { suiteId: { type: string }, suiteSlug: { type: string }, version: { type: string } } }
       responses:
-        "201": { description: Eval run queued, content: { application/json: { schema: { $ref: "#/components/schemas/EvalRun" } } } }
+        "201": { description: Completed, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [releases]
+      summary: List eval runs for an agent (D5, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/eval-baseline:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [releases]
+      summary: Per-suite baseline (latest vs previous deterministic run, regression flag; D5, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
         default: { $ref: "#/components/responses/Problem" }
   /dev/v1/organizations/{orgId}/tools:
     parameters: [ { $ref: "#/components/parameters/OrgId" } ]

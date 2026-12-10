@@ -1095,3 +1095,176 @@ export async function setLiveTestOptIn(
     { method: "POST", body: { enabled } },
   );
 }
+
+/* ---- D5 evaluations: eval suites, runs, baselines (fixed backend contract) ---- */
+
+export interface EvalSuiteCase {
+  task: string;
+  expectContains?: string;
+}
+
+export interface EvalSuiteSummary {
+  id: string;
+  slug: string;
+  name: string;
+  description?: string;
+  grader?: string;
+  mandatory: boolean;
+  suiteVersion?: string;
+  caseCount?: number;
+  /** Present only if the backend returns case bodies (e.g. on create);
+   * the list contract carries caseCount, not the cases themselves. */
+  cases?: EvalSuiteCase[];
+  createdAt?: string;
+}
+
+export interface CreateEvalSuiteBody {
+  name: string;
+  slug?: string;
+  description?: string;
+  cases: EvalSuiteCase[];
+  grader?: string;
+}
+
+export interface UpdateEvalSuiteBody {
+  name?: string;
+  description?: string;
+  cases?: EvalSuiteCase[];
+  grader?: string;
+}
+
+export interface EvalRunSummary {
+  id: string;
+  suiteSlug: string;
+  score?: number | null;
+  sampleSize?: number | null;
+  reproducibility?: string | null;
+  status?: string;
+  version?: string | null;
+  createdAt?: string;
+}
+
+export interface RunAgentEvalsBody {
+  suiteId?: string;
+  suiteSlug?: string;
+  version?: string;
+}
+
+export interface EvalBaselinePoint {
+  score?: number | null;
+  sampleSize?: number | null;
+  date?: string | null;
+  runId?: string | null;
+}
+
+export interface EvalBaselineItem {
+  suiteSlug: string;
+  latest: EvalBaselinePoint | null;
+  previous: EvalBaselinePoint | null;
+  regression: boolean;
+}
+
+function evalCasePayload(caseItem: EvalSuiteCase): {
+  task: string;
+  expectContains?: string;
+} {
+  const payload: { task: string; expectContains?: string } = {
+    task: caseItem.task.trim(),
+  };
+  const expected = caseItem.expectContains?.trim();
+  if (expected) {
+    payload.expectContains = expected;
+  }
+  return payload;
+}
+
+export async function listEvalSuites(
+  orgId: string,
+): Promise<{ items: EvalSuiteSummary[] }> {
+  return devApiRequest<{ items: EvalSuiteSummary[] }>(
+    `/dev/v1/organizations/${seg(orgId)}/eval-suites`,
+  );
+}
+
+export async function createEvalSuite(
+  orgId: string,
+  body: CreateEvalSuiteBody,
+): Promise<EvalSuiteSummary> {
+  const payload: CreateEvalSuiteBody = {
+    name: body.name,
+    cases: body.cases.map(evalCasePayload),
+  };
+  const slug = body.slug?.trim();
+  if (slug) payload.slug = slug;
+  if (body.description !== undefined) payload.description = body.description;
+  if (body.grader !== undefined) payload.grader = body.grader;
+  return devApiRequest<EvalSuiteSummary>(
+    `/dev/v1/organizations/${seg(orgId)}/eval-suites`,
+    { method: "POST", body: payload },
+  );
+}
+
+export async function updateEvalSuite(
+  orgId: string,
+  suiteId: string,
+  body: UpdateEvalSuiteBody,
+): Promise<EvalSuiteSummary> {
+  const payload: UpdateEvalSuiteBody = {};
+  if (body.name !== undefined) payload.name = body.name;
+  if (body.description !== undefined) payload.description = body.description;
+  if (body.cases !== undefined) {
+    payload.cases = body.cases.map(evalCasePayload);
+  }
+  if (body.grader !== undefined) payload.grader = body.grader;
+  return devApiRequest<EvalSuiteSummary>(
+    `/dev/v1/organizations/${seg(orgId)}/eval-suites/${seg(suiteId)}`,
+    { method: "PATCH", body: payload },
+  );
+}
+
+export async function runAgentEvals(
+  orgId: string,
+  slug: string,
+  body: RunAgentEvalsBody,
+): Promise<EvalRunSummary> {
+  const payload: RunAgentEvalsBody = {};
+  const suiteId = body.suiteId?.trim();
+  if (suiteId) payload.suiteId = suiteId;
+  const suiteSlug = body.suiteSlug?.trim();
+  if (suiteSlug) payload.suiteSlug = suiteSlug;
+  const version = body.version?.trim();
+  if (version) payload.version = version;
+  return devApiRequest<EvalRunSummary>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/eval-runs`,
+    { method: "POST", body: payload },
+  );
+}
+
+export async function listAgentEvalRuns(
+  orgId: string,
+  slug: string,
+): Promise<{ items: EvalRunSummary[] }> {
+  return devApiRequest<{ items: EvalRunSummary[] }>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/eval-runs`,
+  );
+}
+
+/**
+ * Baseline may be `{ items: [...] }` or a bare array depending on the
+ * backend build; normalize to `{ items }` so callers handle one shape.
+ */
+export async function getEvalBaseline(
+  orgId: string,
+  slug: string,
+): Promise<{ items: EvalBaselineItem[] }> {
+  const result = await devApiRequest<unknown>(
+    `/dev/v1/organizations/${seg(orgId)}/agents/${seg(slug)}/eval-baseline`,
+  );
+  if (Array.isArray(result)) {
+    return { items: result as EvalBaselineItem[] };
+  }
+  const items = asRecord(result)["items"];
+  return {
+    items: Array.isArray(items) ? (items as EvalBaselineItem[]) : [],
+  };
+}
