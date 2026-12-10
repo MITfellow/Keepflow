@@ -1,0 +1,536 @@
+/**
+ * @agentstore/agent-ui styles.
+ *
+ * Plain CSS using ONLY var(--*) design tokens (the @agentstore/ui token
+ * names in tokens.css — hosts import that token layer, or an equivalent
+ * with the same variable names, before this file). No raw colors, no
+ * gradients, no shadows. Touch targets for interactive S-UI controls
+ * are at least 44px. Motion is limited to token-duration color
+ * transitions and disabled under prefers-reduced-motion.
+ */
+
+.asui-renderer {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.asui {
+  min-width: 0;
+  color: var(--text);
+}
+
+.asui-invalid {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  padding: 12px 16px;
+}
+
+.asui-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.asui-truncated-note {
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  margin-top: 8px;
+}
+
+/* ---------- Markdown (allowlist subset) ---------- */
+
+.asui-markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.asui-markdown h3,
+.asui-markdown h4,
+.asui-markdown h5 {
+  color: var(--text);
+  line-height: 1.3;
+  margin: 0;
+}
+
+.asui-markdown h3 {
+  font-size: 1.25rem;
+}
+
+.asui-markdown h4 {
+  font-size: 1.0625rem;
+}
+
+.asui-markdown h5 {
+  font-size: 1rem;
+}
+
+.asui-markdown p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.asui-markdown ul,
+.asui-markdown ol {
+  margin: 0;
+  padding-left: 24px;
+  line-height: 1.55;
+}
+
+.asui-markdown blockquote {
+  margin: 0;
+  border-left: 2px solid var(--line-strong);
+  padding-left: 12px;
+  color: var(--text-2);
+}
+
+.asui-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+}
+
+.asui-markdown a,
+.asui-citations a,
+.asui-artifact a {
+  color: var(--accent-text);
+  text-underline-offset: 2px;
+}
+
+.asui-markdown a:focus-visible,
+.asui-citations a:focus-visible,
+.asui-artifact a:focus-visible,
+.asui-link-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.asui-markdown code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.875em;
+  background: var(--surface-2);
+  border-radius: var(--radius-xs);
+  padding: 1px 4px;
+}
+
+/* ---------- Code / diff ---------- */
+
+.asui-code {
+  margin: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  overflow-x: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.asui-code code {
+  background: transparent;
+  padding: 0;
+}
+
+.asui-diff-line {
+  display: block;
+  white-space: pre;
+}
+
+.asui-diff-line--add {
+  color: var(--success);
+}
+
+.asui-diff-line--del {
+  color: var(--danger);
+}
+
+.asui-diff-line--meta {
+  color: var(--text-2);
+}
+
+/* ---------- Callout ---------- */
+
+.asui-callout {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  padding: 12px 16px;
+  line-height: 1.5;
+}
+
+.asui-callout--success {
+  border-left-color: var(--success);
+}
+
+.asui-callout--warning {
+  border-left-color: var(--warning);
+}
+
+.asui-callout--error {
+  border-left-color: var(--danger);
+}
+
+.asui-callout-tone {
+  font-weight: 600;
+}
+
+/* ---------- Metric / cost ---------- */
+
+.asui-metric {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 12px 16px;
+  min-width: 0;
+}
+
+.asui-metric-label {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.asui-metric-value {
+  margin: 4px 0 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.asui-metric-unit {
+  font-size: 0.9375rem;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+/* ---------- Key/Value ---------- */
+
+.asui-kv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.asui-kv-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.asui-kv-row dt {
+  color: var(--text-2);
+  min-width: 120px;
+}
+
+.asui-kv-row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Progress ---------- */
+
+.asui-progress-value {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+}
+
+/* ---------- Chart ---------- */
+
+.asui-chart {
+  margin: 0;
+  min-width: 0;
+}
+
+.asui-chart-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.asui-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.asui-chart-axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.asui-chart-label {
+  fill: var(--text-2);
+  font-size: 10px;
+}
+
+.asui-chart-line {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.asui-chart-area {
+  fill: var(--accent-tint);
+  stroke: none;
+}
+
+.asui-chart-dot {
+  fill: var(--accent);
+}
+
+.asui-chart-fill-0 {
+  fill: var(--accent);
+  background-color: var(--accent);
+}
+
+.asui-chart-fill-1 {
+  fill: var(--success);
+  background-color: var(--success);
+}
+
+.asui-chart-fill-2 {
+  fill: var(--warning);
+  background-color: var(--warning);
+}
+
+.asui-chart-fill-3 {
+  fill: var(--danger);
+  background-color: var(--danger);
+}
+
+.asui-chart-fill-4 {
+  fill: var(--text-2);
+  background-color: var(--text-2);
+}
+
+.asui-chart-legend {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+.asui-chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.asui-chart-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-xs);
+  flex: none;
+}
+
+.asui-chart-empty {
+  color: var(--text-2);
+  margin: 0;
+}
+
+/* ---------- Artifact ---------- */
+
+.asui-artifact {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.asui-artifact-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.asui-artifact-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.asui-artifact-note {
+  color: var(--text-2);
+  margin: 0;
+}
+
+.asui-artifact-meta {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+/* ---------- Citations ---------- */
+
+.asui-citations {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.asui-citations li {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.asui-link-button {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: 44px;
+  font: inherit;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.asui-citation-ref {
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+/* ---------- Actions / approval / forms ---------- */
+
+.asui-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.asui-actions .ui-btn {
+  min-height: 44px;
+}
+
+.asui-approval {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.asui-approval-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.asui-approval-prompt {
+  margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.asui-approval-preview {
+  margin: 0;
+  border-left: 2px solid var(--line-strong);
+  padding-left: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.asui-approval-scopes-label {
+  margin: 0 0 4px;
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+.asui-approval-scopes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.asui-approval-scopes li {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  padding: 4px 10px;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.asui-approval-expiry {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.asui-approval-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+.asui-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.asui-form-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Host @agentstore/ui table wrapper must never force page overflow. */
+.asui .ui-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asui *,
+  .asui *::before,
+  .asui *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

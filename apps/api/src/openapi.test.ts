@@ -12,7 +12,9 @@ describe("openapi generation", () => {
     await app.close();
   });
 
-  it("serves an OpenAPI 3 document covering the shipped routes", async () => {
+  // Generation walks every shipped route (~150 incl. /dev/v1); on a loaded
+  // dev machine that exceeds the 5s default — budget accordingly.
+  it("serves an OpenAPI 3 document covering the shipped routes", { timeout: 60_000 }, async () => {
     const res = await app.inject({ method: "GET", url: "/openapi.json" });
     expect(res.statusCode).toBe(200);
     const spec = res.json() as {

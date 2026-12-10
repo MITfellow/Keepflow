@@ -2,6 +2,16 @@
 
 Read this first at the start of every session. Updated after every meaningful unit of work.
 
+## 2026-12-10 — SDK M4 complete: memory, artifacts, HITL, Agent UI + S-UI Run Console
+
+- **Host:** migration 0002/0003 — PG + in-memory memory stores at parity (namespaces run/session/user/agent/team with host-derived scope keys, CAS, TTL, deterministic recorded queries, export) and content-addressed artifacts (dedupe, range reads, 256 KiB spillover to `$artifact` refs); coordinator handlers for all `memory.*`/`artifact.*` methods.
+- **SDKs (TS + Py):** `ctx.memory` (brands/labels union, CAS typed errors), `ctx.artifacts` (streaming put, range, materialize), `ctx.context` (pinned/evictable segments, recorded compaction with artifact offload), `ctx.ui` builders for all 17 components + render/patch/remove, `notify.user`, secret handles (slot-only `$secret_ref`, exposure throws pre-wire).
+- **Agent UI + S-UI:** `@agentstore/agent-ui` renders all 17 types (strict allowlist Markdown — no raw HTML, no dangerouslySetInnerHTML lint ban — SVG charts, ApprovalCard/InlineForm callbacks, runtime validator) on `packages/ui` tokens only. Storefront Run Console gained sleeping/waiting/paused banners, inline host-rendered ApprovalCard wired to real decide+resume, hierarchical StepTree, BudgetMeter, Agent UI panel folding `ui.render` ops, aria-live announcements. Playwright S-UI spec passes in mock mode (desktop+mobile, screenshots 375/768/1280, no-overflow asserted); real-mode spec gated on `E2E_RUN_ID` seeding (skips honestly, never faked).
+- **Coordinator integration fixes:** discovery labels stored end-to-end (migration 0003; predicates resolve TS `label:<k>` and Py `labels.<k>` — new test); OpenAPI generation test timeout raised (5s→60s for ~150 routes, assertion unchanged); session-restart recovery (WSL Postgres restarted via keepalive + service start; api/web/developer/review relaunched, all 200).
+- **Verified:** root `pnpm verify` **exit 0** (API 399 serial, arp-spec 114, codegen drift gates, runtime-host 99 incl. live-PG, sdk-ts 60, Python 112, lint-ts 57, agent-ui 23, web 38). Evidence: `docs/evidence/sdk-m4.md`.
+- Known limits recorded in evidence: artifact digest form TS-vs-host canonical pick = M5 hardening; real-mode S-UI seeding blocked on workspace/auth fixtures; BYTEA dev-scale artifacts; `carry.memory=false` narrowing pending.
+- Next: M5 security/budgets/multi-agent/tool-server/interop + red-team suite.
+
 ## 2026-12-09 — SDK M3 complete: durable execution engine + §7.13 verification suites — Checkpoint 3 passed
 
 - **Host (`services/runtime-host`):** PostgreSQL history store (migration 0001: `arp_history_events`/`arp_segments`/`arp_timers`, advisory-lock optimistic appends, RLS GUC policies, applied idempotently twice), durable timer scheduler with lease/fencing + restart survival, signal inbox + wait races with loser cancellation, approval/input resolution, child completion delivery, atomic continueAsNew segment close, WSL sandbox adapter (real WSL2 execution test green). Dedupe remains process-local sequenced with history (R-1 honesty recorded).

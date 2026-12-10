@@ -74,7 +74,18 @@ export function isRealPath(path: string, realBase: string = BASE): boolean {
   if (/^\/v1\/reviews\/[^/]+\/votes$/.test(path)) return true;
   if (path === "/v1/teams" || /^\/v1\/teams\/[^/]+$/.test(path)) return true;
   if (path === "/v1/audit" || path === "/v1/notifications" || path === "/v1/notifications/read") return true;
+  // Run Console S-UI (M4): run detail/events/control + approval decide
+  // go to the real API when a base URL is configured. With no base URL
+  // (mock mode) these stay same-origin and MSW serves them.
+  if (/^\/v1\/runs\/[^/?]+(\/(events|resume|stop))?(\?.*)?$/.test(path)) return true;
+  if (/^\/v1\/approvals\/[^/]+\/decide$/.test(path)) return true;
+  if (/^\/v1\/workspaces\/[^/]+\/approvals(\?.*)?$/.test(path)) return true;
   return false;
+}
+
+/** True when NEXT_PUBLIC_API_BASE_URL is set (real-catalog hybrid mode). */
+export function isRealApiMode(): boolean {
+  return Boolean(BASE);
 }
 
 export function urlFor(path: string): string {
@@ -272,6 +283,14 @@ export const api = {
     request(`/v1/runs`, z.object({ runId: z.string(), scenario: z.string() }), { method: "POST", body: JSON.stringify(body) }),
   runScript: (runId: string) =>
     request(`/v1/runs/${runId}/script`, z.object({ events: z.array(z.object({ delayMs: z.number(), event: z.record(z.string(), z.unknown()) })) })),
+  /** Raw persisted events (real API: GET /v1/runs/:id/events). Tolerated
+   *  as unknown records — the S-UI layer derives typed state + hints. */
+  runEvents: (runId: string) =>
+    request(`/v1/runs/${runId}/events`, z.object({ items: z.array(z.record(z.string(), z.unknown())) })),
+  resumeRun: (runId: string) =>
+    request(`/v1/runs/${runId}/resume`, z.object({ id: z.string(), status: z.string() }), { method: "POST" }),
+  stopRun: (runId: string) =>
+    request(`/v1/runs/${runId}/stop`, z.object({ id: z.string(), status: z.string() }), { method: "POST" }),
   startTrial: (slug: string, task: string) =>
     request(`/v1/agents/${slug}/trials`, z.object({ runId: z.string(), trialsLeft: z.number() }), { method: "POST", body: JSON.stringify({ task }) }),
   ledger: () => request(`/v1/billing/ledger`, LedgerPage),

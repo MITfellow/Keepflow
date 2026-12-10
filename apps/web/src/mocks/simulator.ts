@@ -42,6 +42,11 @@ export function simulateRun(params: {
   };
   const out: ScriptedEvent[] = [];
   const push = (delayMs: number, event: RunEvent) => out.push({ delayMs, event });
+  // Mock-only demo agent-UI events (clearly labelled demo data): the
+  // typed reducer ignores ui.render; the Run Console S-UI panel folds
+  // these ops. Cast through unknown — never fed to typed consumers.
+  const pushUiRender = (delayMs: number, event: Record<string, unknown>) =>
+    out.push({ delayMs, event: event as unknown as RunEvent });
 
   push(0, { type: "run.created", runId, at: at(0), agentSlug, task });
   push(300, { type: "step.started", runId, at: at(300), stepId: "s1", title: "Planning", icon: "compass" });
@@ -65,9 +70,26 @@ export function simulateRun(params: {
       risk: "medium", expiresAt: Date.now() + 15 * 60_000,
     });
     // Playback pauses here in the console until approval.resolved arrives.
+    pushUiRender(300, {
+      type: "ui.render",
+      runId,
+      at: at(300),
+      op: "replace",
+      component: {
+        type: "Markdown",
+        text: "**Demo agent interface (mock data):** the summary is ready. Approving above will let the run finish sending it.",
+      },
+    });
   }
 
   push(600, { type: "step.started", runId, at: at(600), stepId: "s3", title: "Drafting", icon: "pencil" });
+  pushUiRender(200, {
+    type: "ui.render",
+    runId,
+    at: at(200),
+    op: "append",
+    component: { type: "MetricCard", label: "Demo sources read (mock)", value: 12 },
+  });
   push(900, { type: "output.delta", runId, at: at(900), text: `# ${task}\n\n` });
   push(500, { type: "output.delta", runId, at: at(500), text: `Here is what ${agentName} found, with sources cited inline. The short version: the evidence is consistent, the caveats are listed below, and nothing here required spending or sending on your behalf.\n\n` });
   push(700, { type: "output.delta", runId, at: at(700), text: "## Key points\n\n- Sources agree on the core facts.\n- Two details conflicted; both versions are shown.\n- Nothing was sent or purchased.\n" });

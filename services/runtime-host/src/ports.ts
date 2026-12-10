@@ -519,3 +519,227 @@ export interface BudgetSnapshot {
   spent_minor: number;
   reservations: BudgetReservation[];
 }
+
+// ---------------------------------------------------------------------- memory
+// SDK M4 (04 §11 rows 4-5, 03 §6.5.3, S-053..S-060). The scope (namespace +
+// scope_key) is ALWAYS derived host-side from the authenticated run_context;
+// ports receive the derived scope and never accept an agent-supplied one.
+
+export const MEMORY_NAMESPACES: readonly string[] = ["run", "session", "user", "agent", "team"];
+
+export type MemoryNamespace = "run" | "session" | "user" | "agent" | "team";
+
+export interface MemoryScopeRef {
+  tenant: TenantRef;
+  namespace: MemoryNamespace;
+  /** Host-derived scope identity (see coordinator derivation). Never client-supplied. */
+  scopeKey: string;
+}
+
+export interface MemoryEntry {
+  tenantKind: string;
+  tenantId: string;
+  namespace: MemoryNamespace;
+  scopeKey: string;
+  key: string;
+  /** JSON value (JsonValue). SQL JSON null is a stored value, distinct from absent. */
+  value: unknown;
+  labels: string[];
+  /** Discovery labels (free-form key→value; predicates: label:<k> / labels.<k>). */
+  memoryLabels: Record<string, string>;
+  /** CAS token: decimal string of the BIGINT version column (wire form, schema-pinned). */
+  version: string;
+  expiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryListItem {
+  key: string;
+  version: string;
+  labels: string[];
+  memoryLabels: Record<string, string>;
+  namespace: MemoryNamespace;
+  scopeKey: string;
+  expiresAt: string | null;
+  updatedAt: string;
+}
+
+/** Pinned MemoryPredicate language (messages.schema.json, OPEN-08): recursive tree. */
+export interface MemoryPredicate {
+  op: "eq" | "prefix" | "contains" | "and" | "or" | "not";
+  field?: string;
+  value?: unknown;
+  args?: MemoryPredicate[];
+}
+
+export interface MemoryPutInput {
+  scope: MemoryScopeRef;
+  key: string;
+  value: unknown;
+  labels?: string[];
+  /** Discovery labels (wire memory_labels); replace wholesale on put. */
+  memoryLabels?: Record<string, string>;
+  /** Relative TTL; expiresAt = nowMs + ttlMs. ttlMs 0 expires immediately on read. */
+  ttlMs?: number;
+  /** Absolute ISO expiry; wins over ttlMs when both are given. */
+  expiresAtIso?: string;
+  expectedVersion?: string;
+  createOnly?: boolean;
+  nowMs?: number;
+}
+
+export interface MemoryCasInput {
+  scope: MemoryScopeRef;
+  key: string;
+  expectedVersion: string;
+  value: unknown;
+  labels?: string[];
+  memoryLabels?: Record<string, string>;
+  ttlMs?: number;
+  expiresAtIso?: string;
+  nowMs?: number;
+}
+
+export interface MemoryReadOptions {
+  nowMs?: number;
+}
+
+export interface MemoryDeleteOptions {
+  nowMs?: number;
+  expectedVersion?: string;
+}
+
+export interface MemoryListOptions {
+  prefix?: string;
+  limit?: number;
+  /** Exclusive cursor: last key of the previous page (key-asc order). */
+  cursor?: string;
+  nowMs?: number;
+}
+
+export interface MemoryQueryOptions {
+  /** Absent predicate matches every live entry in scope. */
+  predicate?: MemoryPredicate;
+  limit?: number;
+  cursor?: string;
+  nowMs?: number;
+}
+
+export interface MemoryListResult {
+  items: MemoryListItem[];
+  nextCursor?: string;
+}
+
+export interface MemoryQueryResult {
+  items: MemoryEntry[];
+  nextCursor?: string;
+}
+
+/** Discriminated get so the coordinator can audit expiry (S-058) vs plain absence. */
+export type MemoryGetResult =
+  | { status: "found"; entry: MemoryEntry }
+  | { status: "not_found" }
+  | { status: "expired" };
+
+export interface MemoryStore {
+  get(scope: MemoryScopeRef, key: string, opts?: MemoryReadOptions): Promise<MemoryGetResult>;
+  /** Upsert; expectedVersion/createOnly violations throw HostError(precondition_failed). */
+  put(input: MemoryPutInput): Promise<MemoryEntry>;
+  /** Atomic CAS; any version mismatch (incl. missing/expired) throws HostError(precondition_failed). */
+  cas(input: MemoryCasInput): Promise<MemoryEntry>;
+  /** True when a live entry was deleted. Absent/expired = false. Expected-version mismatch throws precondition_failed. */
+  delete(scope: MemoryScopeRef, key: string, opts?: MemoryDeleteOptions): Promise<boolean>;
+  /** Metadata only (no values), key-ascending, cursor-paged. Expired entries are lazily deleted and excluded. */
+  list(scope: MemoryScopeRef, opts?: MemoryListOptions): Promise<MemoryListResult>;
+  /** Full entries matching the predicate, deterministic key-ascending order (M5 adds ranking). */
+  query(scope: MemoryScopeRef, opts?: MemoryQueryOptions): Promise<MemoryQueryResult>;
+}
+
+// ------------------------------------------------------------------- artifacts
+
+/** Spillover reference (03 §6.10.2): exactly these three keys on the wire. */
+export interface ArtifactRefValue {
+  $artifact: string;
+  sha256: string;
+  bytes: number;
+}
+
+export interface ArtifactMeta {
+  tenantKind: string;
+  tenantId: string;
+  artifactId: string;
+  sha256: string;
+  sizeBytes: number;
+  /** UNTRUSTED metadata exactly as supplied by the writer (or null). Never trusted for routing/execution. */
+  contentType: string | null;
+  labels: string[];
+  createdAt: string;
+}
+
+export type ArtifactChunkInput = Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+
+export interface ArtifactPutInput {
+  tenant: TenantRef;
+  /** Bytes, byte chunks, or an async chunk stream (hashed incrementally while buffering). */
+  data: ArtifactChunkInput;
+  contentType?: string | null;
+  labels?: string[];
+  /** Client-claimed digest; mismatch against the computed sha256 -> HostError(invalid_argument). */
+  expectedSha256?: string;
+  /** Host-generated (randomUUID) when absent. Existing id with different content -> precondition_failed. */
+  artifactId?: string;
+  /** Hard cap; exceeding it aborts the put with HostError(payload_too_large) and stores nothing. */
+  maxBytes?: number;
+  nowMs?: number;
+}
+
+export interface ArtifactPutResult {
+  artifactId: string;
+  sha256: string;
+  bytes: number;
+  /** True when identical content already existed for this tenant (content-addressed dedupe, 04 §11 row 5). */
+  deduplicated: boolean;
+  contentType: string | null;
+  labels: string[];
+  createdAt: string;
+}
+
+export interface ArtifactGetOptions {
+  /** Byte offset into the full content (default 0). Offset >= size yields an empty slice. */
+  offset?: number;
+  /** Requested slice length (default: to end). Clamped to the remaining bytes. */
+  length?: number;
+}
+
+export interface ArtifactGetResult {
+  meta: ArtifactMeta;
+  /** The requested range slice (a copy; mutating it cannot corrupt the store). */
+  data: Uint8Array;
+  offset: number;
+  length: number;
+  sha256: string;
+  /** Total content size in bytes (the `bytes` wire field). */
+  bytes: number;
+}
+
+export interface ArtifactListOptions {
+  prefix?: string;
+  limit?: number;
+  /** Exclusive cursor: last artifact_id of the previous page (artifact_id-ascending). */
+  cursor?: string;
+}
+
+export interface ArtifactListResult {
+  items: ArtifactMeta[];
+  nextCursor?: string;
+}
+
+export interface ArtifactStore {
+  /** Streaming-hash put with optional client-sha256 verification and size cap. Content-addressed dedupe per tenant. */
+  put(input: ArtifactPutInput): Promise<ArtifactPutResult>;
+  /** Range read with full-content integrity verification; null when absent (incl. cross-tenant, no existence leak). */
+  get(tenant: TenantRef, artifactId: string, opts?: ArtifactGetOptions): Promise<ArtifactGetResult | null>;
+  list(tenant: TenantRef, opts?: ArtifactListOptions): Promise<ArtifactListResult>;
+  delete(tenant: TenantRef, artifactId: string): Promise<boolean>;
+}

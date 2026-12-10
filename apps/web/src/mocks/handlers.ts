@@ -407,12 +407,19 @@ export const handlers = [
   http.post("*/v1/runs", async ({ request }) => {
     const f = await latency();
     if (f) return f;
-    const body = (await request.json()) as { agentSlug: string; task: string };
+    const body = (await request.json()) as { agentSlug: string; task: string; scenario?: string };
     const db = getDb();
     const agent = db.agentBySlug(body.agentSlug);
     if (!agent) return err("not_found", "Agent not found.", 404);
     const runId = `run-${Date.now()}`;
-    const scenario = scenarioFor(runId);
+    // Mock-only deterministic fixture hook (e2e/demo seeding, like the
+    // dev-panel forced modes): an explicit scenario in the create-run
+    // body selects the simulated scenario instead of the runId hash.
+    // The typed web client never sends this field.
+    const scenario =
+      body.scenario === "approval" || body.scenario === "success" || body.scenario === "failure"
+        ? body.scenario
+        : scenarioFor(runId);
     const events = simulateRun({
       runId,
       agentSlug: body.agentSlug,
@@ -457,6 +464,28 @@ export const handlers = [
     const script = scripts?.get(String(params.id));
     if (!script) return err("not_found", "Run script not found.", 404);
     return ok({ events: script });
+  }),
+  // S-UI event feed (mock twin of GET /v1/runs/:id/events): raw script
+  // events including ui.render demo ops the typed reducer ignores.
+  http.get("*/v1/runs/:id/events", async ({ params }) => {
+    const f = await latency();
+    if (f) return f;
+    const db = getDb();
+    const script = (db as unknown as { scripts?: Map<string, Array<{ event: unknown }>> }).scripts?.get(
+      String(params.id),
+    );
+    if (!script) return err("not_found", "Run events not found.", 404);
+    return ok({ items: script.map((entry) => entry.event) });
+  }),
+  http.post("*/v1/runs/:id/resume", async ({ params }) => {
+    const f = await latency();
+    if (f) return f;
+    return ok({ id: String(params.id), status: "running" });
+  }),
+  http.post("*/v1/runs/:id/stop", async ({ params }) => {
+    const f = await latency();
+    if (f) return f;
+    return ok({ id: String(params.id), status: "stopped" });
   }),
   http.post("*/v1/agents/:slug/trials", async ({ params, request }) => {
     const f = await latency();

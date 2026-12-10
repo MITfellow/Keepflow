@@ -126,6 +126,25 @@ export class ProtocolError extends AgentStoreError {
   }
 }
 
+/** CAS precondition failed (ARP `precondition_failed`, subcode `cas_conflict`). */
+export class PreconditionFailedError extends AgentStoreError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super("precondition_failed", message, { subcode: "cas_conflict", ...opts });
+    this.name = "PreconditionFailedError";
+  }
+}
+
+/** 05 Appendix A name for the same condition (discriminate on code+subcode). */
+export const MemoryCasConflictError = PreconditionFailedError;
+
+/** Secret material attempted to flow to a non-credential sink (ADR-0014 §4). */
+export class SecretExposureError extends AgentStoreError {
+  constructor(message: string, opts: AgentStoreErrorOptions = {}) {
+    super("taint_violation", message, { subcode: "secret_exposure", ...opts });
+    this.name = "SecretExposureError";
+  }
+}
+
 /** Structured output still invalid after bounded repair (05 §4.3). */
 export class ModelOutputInvalidError extends ModelFailedError {
   readonly paths: string[];
@@ -281,6 +300,7 @@ const WIRE_CLASS_TABLE: Readonly<
   unsupported: UnsupportedError,
   quota_exceeded: QuotaExceededError,
   protocol_error: ProtocolError,
+  precondition_failed: PreconditionFailedError,
 };
 
 function isRecordLike(value: unknown): value is Record<string, unknown> {
@@ -345,6 +365,9 @@ export function agentErrorFromWire(body: ArpErrorBodyLike): AgentStoreError {
   }
   if (body.code === "payload_too_large" && subcode === "checkpoint_too_large") {
     return new CheckpointTooLargeError(body.message, opts);
+  }
+  if (body.code === "taint_violation" && subcode === "secret_exposure") {
+    return new SecretExposureError(body.message, opts);
   }
   const Ctor = WIRE_CLASS_TABLE[body.code];
   if (Ctor !== undefined) return new Ctor(body.message, opts);

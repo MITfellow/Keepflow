@@ -22,7 +22,7 @@ import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
 import { StateBlock, useToast } from "@/components/ui/Feedback";
-import { RunTimeline } from "@/components/domain/RunTimeline";
+import { RunConsoleSui } from "@/components/domain/run-console/RunConsoleSui";
 import { SafeMarkdown } from "@/components/domain/SafeMarkdown";
 import { useRunPlayback } from "@/lib/use-run-playback";
 import { api } from "@/lib/api/client";
@@ -61,7 +61,7 @@ export default function RunConsolePage() {
     [runs.data, runId],
   );
   const agent = useAgent(seeded?.agentSlug ?? "");
-  const { state, loaded, decide, stop } = useRunPlayback(runId);
+  const { state, loaded, decide, stop, rawEvents } = useRunPlayback(runId);
   const [rating, setRating] = React.useState<"up" | "down" | null>(null);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [reportText, setReportText] = React.useState("");
@@ -196,10 +196,24 @@ export default function RunConsolePage() {
           </div>
         ) : null}
 
-        {/* Timeline */}
-        <div className="mt-8">
-          <RunTimeline state={state} onDecide={decide} />
-        </div>
+        {/* S-UI: waiting banners, host approval at the top, step tree,
+            budget meter, agent UI panel (SDK M4). */}
+        <RunConsoleSui
+          runId={runId}
+          playbackState={state}
+          rawEvents={rawEvents}
+          onDecidePlayback={decide}
+          onStopPlayback={stop}
+          capMinor={agent.data?.pricing.maxCostPerRunMinor ?? agent.data?.pricing.amountMinor ?? null}
+          seededCostMinor={seeded?.costMinor ?? null}
+          currency={currency}
+          notify={(message, kind) => toast(message, kind ? { kind } : undefined)}
+        />
+
+        {/* Steps are rendered by the S-UI StepTree above (which also
+            carries the host approval card and live output); the
+            RunTimeline log remains in use by Try-It, not duplicated
+            here. */}
 
         {/* Completed result */}
         {status === "completed" ? (

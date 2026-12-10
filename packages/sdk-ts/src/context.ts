@@ -6,8 +6,10 @@
  * waits (`waitFor` source races, typed signals), approvals, structured
  * input forms, sagas, structured concurrency (`parallel`/`all`/`any`/
  * `race`/`scope`/`shield`), budgets, `continueAsNew`, `patched()` and
- * checkpoint mode. Memory/artifacts/children/secrets/metrics/notifyUser
- * remain honest `unsupported` stubs (M4/M5) — never faked.
+ * checkpoint mode. M4 adds wire-backed memory, artifacts, context
+ * budgeting/compaction, S-UI builders/render, notify, and secret handles
+ * (execution of secrets stays gateway-side, M5). Children/metrics remain
+ * honest `unsupported` stubs — never faked.
  *
  * Replay model (04 §2.1/§3.4, 03 R-1/R-4): the host is the sole appender
  * of completion events. Live, the SDK records each completed command by
@@ -35,7 +37,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { createDetRandom, fingerprintCommand, sha256Hex, type DetRandom } from "@agentstore/arp-spec";
+import { canonicalBytes, canonicalize, createDetRandom, fingerprintCommand, sha256Hex, type DetRandom } from "@agentstore/arp-spec";
 import {
   AgentStoreError,
   ApprovalDeniedError,
@@ -52,15 +54,46 @@ import {
   ModelOutputInvalidError,
   NondeterminismError,
   PermissionDeniedError,
+  PreconditionFailedError,
   SagaIncompleteError,
+  SecretExposureError,
   ScopeTimeoutError,
   ToolFailedError,
   UnsupportedError,
   WaitTimeoutError,
   agentErrorFromWire,
 } from "./errors.js";
-import type { ArpMessageOut, ArpSession } from "./client.js";
+import { VALID_LABELS, type ArpMessageOut, type ArpSession } from "./client.js";
+import { assertNoSecret, brandValue, isSecretHandle, SecretHandle, transformSecretHandles, valueLabels } from "./brands.js";
 import { zodToJsonSchema } from "./zod-schema.js";
+import {
+  ALL_COMPONENT_FIELDS,
+  COMPONENT_FIELDS,
+  actionRow as uiActionRow,
+  approvalCard as uiApprovalCard,
+  artifactPreview as uiArtifactPreview,
+  assertUiComponentShape,
+  callout as uiCallout,
+  chart as uiChart,
+  citationList as uiCitationList,
+  codeBlock as uiCodeBlock,
+  codeDiff as uiCodeDiff,
+  costSummary as uiCostSummary,
+  dataTable as uiDataTable,
+  inlineForm as uiInlineForm,
+  keyValueList as uiKeyValueList,
+  markdown as uiMarkdown,
+  metricCard as uiMetricCard,
+  progressBar as uiProgressBar,
+  statusBadge as uiStatusBadge,
+  stepTimeline as uiStepTimeline,
+  type ArtifactPreviewInput,
+  type CitationInput,
+  type UiComponent,
+  type UiScalar,
+} from "./ui.js";
+
+export { SecretHandle };
 
 /** Minimal structural schema interface (Zod schemas satisfy it). */
 export interface SchemaLike<I> {
@@ -156,7 +189,8 @@ export interface UsageLike {
 }
 
 export interface ModelLike {
-  generate(args: { tier: ModelTier; prompt?: string; messages?: ModelMessageLike[]; timeoutMs?: number }): Promise<{ text: string; usage?: UsageLike }>;
+  /** `useContext: true` sends the current `ctx.context.messages()` window when no explicit messages/prompt are given (M4 integration point). */
+  generate(args: { tier: ModelTier; prompt?: string; messages?: ModelMessageLike[]; timeoutMs?: number; useContext?: boolean }): Promise<{ text: string; usage?: UsageLike }>;
   object<O>(args: {
     tier: ModelTier;
     schema: SchemaLike<O>;
@@ -164,11 +198,13 @@ export interface ModelLike {
     messages?: ModelMessageLike[];
     maxRepairAttempts?: number;
     timeoutMs?: number;
+    useContext?: boolean;
   }): Promise<O>;
   stream(args: { tier: ModelTier; prompt?: string; messages?: ModelMessageLike[] }): AsyncIterable<unknown>;
   embed(args: { tier: ModelTier; input: string[] }): Promise<never>;
   rerank(args: { tier: ModelTier; query: string; documents: string[] }): Promise<never>;
-  countTokens(args: { tier: ModelTier; text?: string }): Promise<never>;
+  /** Recorded `model.count_tokens` wire call (P-16); returns the host token count. */
+  countTokens(args: { tier: ModelTier; text?: string; messages?: ModelMessageLike[]; timeoutMs?: number }): Promise<number>;
 }
 
 export interface HistoryUsage {
@@ -333,6 +369,326 @@ export interface BudgetLike {
   onWarning(cb: BudgetWarningCallback): () => void;
 }
 
+// ------------------------------------------------------------ M4: memory
+
+export type MemoryNamespace = "run" | "session" | "user" | "agent" | "team";
+
+/**
+ * Discovery labels (Record, 05 §2.7) or security labels (string[], ARP
+ * Labels enum). String entries that are valid security labels go to wire
+ * `labels` + meta; other strings become discovery tags. `trusted` is
+ * never agent-sent (host lineage is authoritative, ADR-0015).
+ */
+export type MemoryLabelsInput = Record<string, string> | readonly string[];
+
+export interface MemoryPutOptions {
+  ttlMs?: number;
+  labels?: MemoryLabelsInput;
+  tags?: readonly string[] | Record<string, string>;
+  namespace?: MemoryNamespace;
+  expectedVersion?: string;
+  createOnly?: boolean;
+}
+
+export interface MemoryCasOptions {
+  ttlMs?: number;
+  labels?: MemoryLabelsInput;
+  tags?: readonly string[] | Record<string, string>;
+  namespace?: MemoryNamespace;
+}
+
+export interface MemoryGetOptions { namespace?: MemoryNamespace }
+export interface MemoryDeleteOptions { namespace?: MemoryNamespace; expectedVersion?: string }
+export interface MemoryExportOptions { namespace?: MemoryNamespace; format?: string; cursor?: string }
+export interface MemoryListOptions {
+  namespace?: MemoryNamespace;
+  prefix?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface MemoryQueryOptions {
+  namespace?: MemoryNamespace;
+  prefix?: string;
+  contains?: string;
+  labels?: MemoryLabelsInput;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface MemoryGetResult<T = unknown> {
+  value: T;
+  version: string;
+  /** Alias of `version` (05 §2.7 etag spelling). */
+  etag: string;
+  key: string;
+  namespace: MemoryNamespace;
+  labels: string[];
+  /** Stable provenance id (S-057): `memory:<namespace>/<key>`. */
+  source: string;
+}
+
+export interface MemoryPutResult {
+  key: string;
+  namespace: MemoryNamespace;
+  version: string;
+  etag: string;
+  labels: string[];
+}
+
+export interface MemoryListEntry {
+  key: string;
+  version: string;
+  etag: string;
+  namespace: MemoryNamespace;
+  labels: string[];
+  source: string;
+}
+
+export interface MemoryListResult {
+  entries: MemoryListEntry[];
+  /** Alias of `entries` (wire `items` spelling). */
+  items: MemoryListEntry[];
+  nextCursor?: string;
+}
+
+export interface MemoryQueryHit {
+  key: string;
+  value: unknown;
+  version: string;
+  etag: string;
+  labels: string[];
+  namespace: MemoryNamespace;
+  /** Stable provenance id (S-057): `memory:<namespace>/<key>`. */
+  source: string;
+  score: number;
+}
+
+export interface MemoryQueryResult {
+  hits: MemoryQueryHit[];
+  /** Alias of `hits`. */
+  entries: MemoryQueryHit[];
+  /** Alias of `hits` (wire `items` spelling). */
+  items: MemoryQueryHit[];
+  nextCursor?: string;
+}
+
+export interface MemoryExportResult {
+  exportId: string;
+  /** User-namespace snapshot bundle (spilled artifact ref when the host provides one). */
+  artifactRef?: ArtifactRef;
+  artifact?: ArtifactRef;
+}
+
+export interface MemoryNamespaceHandle {
+  get<T = unknown>(key: string, opts?: Omit<MemoryGetOptions, "namespace">): Promise<MemoryGetResult<T> | undefined>;
+  put(key: string, value: unknown, opts?: Omit<MemoryPutOptions, "namespace">): Promise<MemoryPutResult>;
+  /** Returns the new version string. Conflict throws PreconditionFailedError (subcode cas_conflict). */
+  cas(key: string, expectedVersion: string, value: unknown, opts?: Omit<MemoryCasOptions, "namespace">): Promise<string>;
+  delete(key: string, opts?: Omit<MemoryDeleteOptions, "namespace">): Promise<boolean>;
+  list(opts?: Omit<MemoryListOptions, "namespace">): Promise<MemoryListResult>;
+  query(opts?: Omit<MemoryQueryOptions, "namespace">): Promise<MemoryQueryResult>;
+  export(opts?: { format?: string; cursor?: string }): Promise<MemoryExportResult>;
+}
+
+export interface MemoryLike {
+  /** Flat form: namespace via opts (default `run`; `export` defaults to `user`). */
+  get<T = unknown>(key: string, opts?: MemoryGetOptions): Promise<MemoryGetResult<T> | undefined>;
+  put(key: string, value: unknown, opts?: MemoryPutOptions): Promise<MemoryPutResult>;
+  cas(key: string, expectedVersion: string, value: unknown, opts?: MemoryCasOptions): Promise<string>;
+  delete(key: string, opts?: MemoryDeleteOptions): Promise<boolean>;
+  list(opts?: MemoryListOptions): Promise<MemoryListResult>;
+  query(opts?: MemoryQueryOptions): Promise<MemoryQueryResult>;
+  export(opts?: MemoryExportOptions): Promise<MemoryExportResult>;
+  readonly run: MemoryNamespaceHandle;
+  readonly session: MemoryNamespaceHandle;
+  readonly user: MemoryNamespaceHandle;
+  readonly agent: MemoryNamespaceHandle;
+  readonly team: MemoryNamespaceHandle;
+}
+
+// ------------------------------------------------------------ M4: artifacts
+
+/** Spillover artifact reference (common.schema ArtifactRef: exactly these keys). */
+export interface ArtifactRef {
+  $artifact: string;
+  sha256: string;
+  bytes: number;
+}
+
+export type ArtifactRefInput =
+  | string
+  | ArtifactRef
+  | { $artifact: string; sha256?: string; bytes?: number }
+  | { artifact_id: string; sha256?: string; bytes?: number }
+  | { artifactId: string; sha256?: string; bytes?: number }
+  | { id: string; sha256?: string; sizeBytes?: number };
+
+export interface ArtifactsPutOptions {
+  contentType?: string;
+  /** Alias of contentType (wire `media_type`). */
+  mediaType?: string;
+  /** Expected SHA-256 of the raw bytes (validated SDK-side before send). */
+  sha256?: string;
+  filename?: string;
+  labels?: MemoryLabelsInput;
+}
+
+export interface ArtifactRangeOptions {
+  offset?: number;
+  length?: number;
+  range?: { offset: number; length: number } | { start: number; endExclusive?: number };
+}
+
+export interface ArtifactListItem extends ArtifactRef {
+  mediaType?: string;
+  createdAt?: string;
+}
+
+export interface ArtifactListResult {
+  items: ArtifactListItem[];
+  refs: ArtifactListItem[];
+  nextCursor?: string;
+}
+
+export interface ArtifactsLike {
+  put(data: Uint8Array | string | AsyncIterable<Uint8Array>, opts?: ArtifactsPutOptions): Promise<ArtifactRef>;
+  /** Decoded bytes (see decode rules in context.ts), optionally ranged. */
+  get(ref: ArtifactRefInput, opts?: ArtifactRangeOptions): Promise<Uint8Array>;
+  getRange(ref: ArtifactRefInput, range: { offset: number; length: number } | { start: number; endExclusive: number }): Promise<Uint8Array>;
+  /** Client-side chunked iteration over `get()` (host streaming-get is not in the schema). */
+  getStream(ref: ArtifactRefInput, opts?: ArtifactRangeOptions): AsyncIterable<Uint8Array>;
+  /** Raw JsonValue content (envelopes unwrapped to bytes; spillover JSON returned as-is). */
+  materialize(ref: ArtifactRefInput): Promise<unknown>;
+  /** Deep-walk a value replacing `$artifact` objects with their materialized content. */
+  materializeValue(value: unknown): Promise<unknown>;
+  list(opts?: { prefix?: string; limit?: number; cursor?: string }): Promise<ArtifactListResult>;
+  delete(ref: ArtifactRefInput): Promise<boolean>;
+  ref(idOrRef: string | ArtifactRefInput, opts?: { sha256?: string; bytes?: number }): Promise<ArtifactRef>;
+}
+
+// ------------------------------------------------------------ M4: context budgeter
+
+export interface ContextSegmentInput {
+  id?: string;
+  role?: "system" | "user" | "assistant" | "tool";
+  content: string | ModelMessageLike["content"] | (() => string | ModelMessageLike);
+  pinned?: boolean;
+}
+
+export type ContextContentInput = string | ModelMessageLike | (() => string | ModelMessageLike);
+
+export interface ContextSegment {
+  id: string;
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  pinned: boolean;
+}
+
+export type CompactPolicy = "sliding_window" | "summarize_older_turns" | "hierarchical_digest";
+
+export interface CompactOptions {
+  tier?: ModelTier;
+  /** Evict oldest evictable segments until the window is at/under this many tokens. */
+  maxTokens?: number;
+  /** Alias of maxTokens. */
+  targetTokens?: number;
+  /** Default true. When false, pinned segments evict (after evictables) as a last resort. */
+  preservePinned?: boolean;
+  /** Default true: raw evicted turns are written as an artifact before replacement. */
+  offloadToArtifact?: boolean;
+  /** Always keep this many newest evictable segments. */
+  keepRecent?: number;
+}
+
+export interface CompactResult {
+  policy: CompactPolicy;
+  beforeTokens: number;
+  afterTokens: number;
+  evictedIds: string[];
+  summary?: string;
+  artifactRef?: ArtifactRef;
+}
+
+export interface ContextTokensSegment { id: string; tokens: number }
+export interface ContextTokensResult {
+  totalTokens: number;
+  segments: ContextTokensSegment[];
+}
+
+export interface ContextLike {
+  add(entry: ContextSegmentInput | ModelMessageLike & { id?: string; pinned?: boolean }): Promise<void>;
+  pin(id: string, content: ContextContentInput): Promise<void>;
+  evictable(id: string, content: ContextContentInput): Promise<void>;
+  /** Current window: pinned segments first (insertion order), then evictable (05 §6.3). */
+  messages(): readonly ContextSegment[];
+  remove(id: string): boolean;
+  clear(): void;
+  /** Per-segment token counts via recorded `model.count_tokens` calls. */
+  tokens(tier?: ModelTier): Promise<ContextTokensResult>;
+  compact(policy: CompactPolicy, opts?: CompactOptions): Promise<CompactResult>;
+}
+
+// ------------------------------------------------------------ M4: ui / notify / secrets
+
+export interface UiPatchOp {
+  op: "replace" | "add" | "remove";
+  /** Single-segment JSON pointer (`/<field>`); nested paths are rejected (light validation). */
+  path: string;
+  value?: unknown;
+}
+
+export interface UiRenderOptions {
+  renderId?: string;
+  mode?: "replace" | "append";
+}
+
+export interface UiRenderResult { renderId?: string }
+
+export interface UiLike {
+  markdown(text: string, opts?: { id?: string }): UiComponent;
+  codeBlock(code: string, opts?: { language?: string; id?: string }): UiComponent;
+  codeDiff(diff: string, opts?: { language?: string; id?: string }): UiComponent;
+  callout(text: string, opts?: { tone?: "info" | "success" | "warning" | "error"; id?: string }): UiComponent;
+  citationList(items: CitationInput[], opts?: { id?: string }): UiComponent;
+  metricCard(label: string, value: string | number, opts?: { unit?: string; id?: string }): UiComponent;
+  dataTable(columns: string[], rows: Array<Array<UiScalar>>, opts?: { id?: string }): UiComponent;
+  chart(chartType: "bar" | "line" | "pie", data: Record<string, unknown>, opts?: { title?: string; id?: string }): UiComponent;
+  keyValueList(items: Array<{ key: string; value: UiScalar }> | Record<string, UiScalar>, opts?: { id?: string }): UiComponent;
+  statusBadge(label: string, opts?: { tone?: "info" | "success" | "warning" | "error" | "neutral"; id?: string }): UiComponent;
+  stepTimeline(steps: Array<{ label: string; status: "pending" | "running" | "completed" | "failed" | "cancelled"; detail?: string }>, opts?: { id?: string }): UiComponent;
+  progressBar(value: number, opts?: { label?: string; id?: string }): UiComponent;
+  artifactPreview(artifact: ArtifactPreviewInput, opts?: { mediaType?: string; name?: string; id?: string }): UiComponent;
+  costSummary(amountMinor: number, currency: string, opts?: { label?: string; id?: string }): UiComponent;
+  actionRow(actions: Array<{ id: string; label: string; style?: "primary" | "secondary" | "danger" }>, opts?: { id?: string }): UiComponent;
+  approvalCard(approvalId: string, prompt: string, opts?: { scopes?: string[]; id?: string }): UiComponent;
+  inlineForm(formId: string, fields: Array<{ name: string; label: string; type: "text" | "number" | "boolean" | "textarea"; required?: boolean }>, opts?: { id?: string }): UiComponent;
+  render(component: UiComponent, opts?: UiRenderOptions): Promise<UiRenderResult>;
+  render(components: readonly UiComponent[], opts?: UiRenderOptions): Promise<UiRenderResult>;
+  patch(id: string, ops: readonly UiPatchOp[]): Promise<UiRenderResult>;
+  remove(id: string): Promise<UiRenderResult>;
+}
+
+export interface NotifyUserOptions {
+  title?: string;
+  body?: string;
+  severity?: "info" | "success" | "warning" | "error";
+  /** Accepted for 05 §2.18 compat; the wire has no channel field (ignored). */
+  channel?: string;
+}
+
+export interface NotifyResult { notificationId: string }
+
+export interface SecretsLike {
+  /**
+   * Mint an opaque handle via `secret.get` (dedupe-exempt, never recorded;
+   * re-mints per attempt, ADR-0014 §5). Throws permission_denied
+   * (existence-hiding) when not granted. `required` is accepted for 05
+   * compat and ignored — App.C has no existence oracle.
+   */
+  get(name: string, opts?: { purpose?: string; required?: boolean }): Promise<SecretHandle>;
+}
+
 export interface SagaHandle {
   readonly name: string;
   readonly registrationId?: string;
@@ -410,8 +766,14 @@ export interface AgentContext<I> {
   scope<T>(opts: ScopeOptions, fn: (ctx: AgentContext<I>, info: ScopeInfoLike) => Promise<T> | T): Promise<T>;
   shield<T>(fn: () => Promise<T> | T, opts?: { timeoutMs?: number }): Promise<T>;
   readonly budget: BudgetLike;
-  readonly memory: Record<string, never>;
-  readonly artifacts: Record<string, never>;
+  readonly memory: MemoryLike;
+  readonly artifacts: ArtifactsLike;
+  readonly context: ContextLike;
+  readonly ui: UiLike;
+  readonly notify: {
+    (opts: NotifyUserOptions): Promise<NotifyResult>;
+    user(opts: NotifyUserOptions): Promise<NotifyResult>;
+  };
   readonly approval: {
     (id: string): { kind: "approval"; approvalId: string };
     (opts: ApprovalRequestOptions): { kind: "approval"; request: ApprovalRequestOptions };
@@ -427,12 +789,12 @@ export interface AgentContext<I> {
   readonly signals: AgentContext<I>["signal"];
   spawnChild(...args: unknown[]): Promise<never>;
   callAgent(...args: unknown[]): Promise<never>;
-  readonly secrets: { get(...args: unknown[]): Promise<never> };
+  readonly secrets: SecretsLike;
   checkpoint(state: unknown): Promise<void>;
   continueAsNew(state: unknown, opts?: { carryMemory?: boolean; carryBudget?: boolean; carry?: { memory?: boolean; budget?: boolean } }): Promise<never>;
   patched(markerId: string): boolean;
   readonly metrics: { emit(...args: unknown[]): void };
-  notifyUser(...args: unknown[]): Promise<never>;
+  notifyUser(opts: NotifyUserOptions): Promise<NotifyResult>;
   requestInput<T>(opts: InputRequestOptions<T>): Promise<T>;
   inputRequest<T>(opts: InputRequestOptions<T>): Promise<T>;
   sendSignal(...args: unknown[]): Promise<never>;
@@ -572,6 +934,23 @@ interface SagaEntry {
   status: "pending" | "compensated" | "failed";
 }
 
+interface CompactRecord {
+  beforeTokens: number;
+  afterTokens: number;
+  evictedIds: string[];
+  summary?: string;
+  summaryId?: string;
+  artifactRef?: ArtifactRef | null;
+}
+
+interface ArtifactRawInternal {
+  content: unknown;
+  sha256?: string;
+  bytes?: number;
+  media_type?: string;
+  labels: string[];
+}
+
 export class AgentContextImpl<I> implements AgentContext<I> {
   readonly input: I & InputRequestNamespace;
   readonly meta: RunMetaLike;
@@ -582,6 +961,12 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   readonly query: AgentContext<I>["query"];
   readonly saga: SagaLike;
   readonly budget: BudgetLike;
+  readonly memory: MemoryLike;
+  readonly artifacts: ArtifactsLike;
+  readonly context: ContextLike;
+  readonly ui: UiLike;
+  readonly notify: AgentContext<I>["notify"];
+  readonly secrets: SecretsLike;
   readonly approval: AgentContext<I>["approval"];
   readonly signal: AgentContext<I>["signal"];
   readonly signals: AgentContext<I>["signal"];
@@ -620,6 +1005,10 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   private readonly budgetWarningCallbacks = new Set<BudgetWarningCallback>();
   private readonly historyWarningCallbacks = new Set<(params: Record<string, unknown>) => void>();
   private lastBudgetSnapshot: BudgetSnapshotLike | null = null;
+  private readonly contextSegments: Array<{ id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean }> = [];
+  private contextSegCounter = 0;
+  private readonly renderedComponents = new Map<string, UiComponent>();
+  private renderedOrder: string[] = [];
   private readonly parallelCounters = new Map<string, number>();
   private readonly scopeCounters = new Map<string, number>();
   private readonly approvalCallCounts = new Map<string, number>();
@@ -722,12 +1111,11 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       rerank: async () => {
         throw unsupportedNow("model.rerank");
       },
-      countTokens: async () => {
-        throw unsupportedNow("model.countTokens");
-      },
+      countTokens: (args) => self.modelCountTokens(args),
     };
     this.status = {
       set(args: { title: string; detail?: string; stepPath?: string }): void {
+        assertNoSecret([args.title, args.detail ?? ""], "status.set");
         const params: Record<string, unknown> = { title: args.title, step_path: args.stepPath ?? self.currentPath() };
         if (args.detail !== undefined) params["detail"] = args.detail;
         void self.session.notify("status.set", params, { stepPath: params["step_path"] as string }).catch(() => undefined);
@@ -813,6 +1201,29 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     ) as AgentContext<I>["signal"];
     this.signal = signalNamespace;
     this.signals = signalNamespace;
+
+    this.memory = self.buildMemoryLike();
+    this.artifacts = self.buildArtifactsLike();
+    this.context = {
+      add: (entry) => self.contextAdd(entry),
+      pin: (id, content) => self.contextPin(id, content, true),
+      evictable: (id, content) => self.contextPin(id, content, false),
+      messages: () => self.contextMessages(),
+      remove: (id) => self.contextRemove(id),
+      clear: () => {
+        self.contextSegments.length = 0;
+      },
+      tokens: (tier) => self.contextTokens(tier),
+      compact: (policy, opts) => self.contextCompact(policy, opts),
+    };
+    this.ui = self.buildUiLike();
+    this.notify = Object.assign(
+      (opts: NotifyUserOptions): Promise<NotifyResult> => self.notifyUserImpl(opts),
+      { user: (opts: NotifyUserOptions): Promise<NotifyResult> => self.notifyUserImpl(opts) },
+    ) as AgentContext<I>["notify"];
+    this.secrets = {
+      get: (name, opts) => self.secretGetImpl(name, opts),
+    };
   }
 
   // ------------------------------------------------------------ frames
@@ -998,6 +1409,19 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         const key = `${entry.step_path}\u0000${op}`;
         this.ordinalCounters.set(key, (this.ordinalCounters.get(key) ?? 0) + 1);
       }
+    }
+    // M4 composites: inner plain wires (counting/summarize/offload, stream
+    // discovery) executed inside the recorded live fn must not reuse
+    // ordinal 0 for a later live call at this path after replay.
+    if (entry.type === "context.compact") {
+      for (const op of ["model.count_tokens", "model.generate", "artifact.put", "artifact.list"]) {
+        const key = `${entry.step_path}\u0000${op}`;
+        this.ordinalCounters.set(key, (this.ordinalCounters.get(key) ?? 0) + 1);
+      }
+    }
+    if (entry.type === "artifact.put") {
+      const key = `${entry.step_path}\u0000artifact.list`;
+      this.ordinalCounters.set(key, (this.ordinalCounters.get(key) ?? 0) + 1);
     }
   }
 
@@ -1330,7 +1754,12 @@ export class AgentContextImpl<I> implements AgentContext<I> {
         throw new PermissionDeniedError(`tool ${ref.name} is not declared by this agent`, { subcode: "tool_not_declared" });
       }
     }
-    const validatedInput = validateWithSchema(ref.input, input, `tool ${ref.name} input`);
+    // SecretHandles serialize to {$secret_ref} for declared credential
+    // slots (ADR-0014); the host gateway enforces slot allowlists. The
+    // transformed shape is what the declared input schema validates.
+    const transformedInput = transformSecretHandles(input);
+    const validatedInput = validateWithSchema(ref.input, transformedInput, `tool ${ref.name} input`);
+    const advisoryLabels = this.advisoryLabelsOf(input);
     let wireKey: string;
     if (ref.idempotency === "idempotent_with_key") {
       if (opts.idempotencyKey === undefined || opts.idempotencyKey === "") {
@@ -1343,25 +1772,37 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       wireKey = this.deriveKey("tool.call", stepPath);
     }
     const argsJson = JSON.parse(JSON.stringify(validatedInput)) as unknown;
-    const target = { tool_id: ref.name, args: argsJson };
+    // Fingerprint redacts $secret_ref handle ids: handles re-mint per attempt
+    // (ADR-0014 §5, dedupe-exempt), so the id is volatile per-attempt data
+    // (§3.4) and must not break replay matching. The live wire still carries
+    // the real handle id for gateway slot resolution.
+    const target = { tool_id: ref.name, args: this.redactSecretRefs(argsJson) };
     const raw = await this.runRecordedCommand<unknown>("tool.call", stepPath, target, async () => {
       const res = await this.session.request<Record<string, unknown>>(
         "tool.call",
-        { tool_id: ref.name, args: argsJson },
+        { tool_id: ref.name, args: argsJson, ...(advisoryLabels.length > 0 ? { labels: advisoryLabels } : {}) },
         {
           stepPath,
           idempotencyKey: wireKey,
           signal: this.abortSignal,
+          labels: advisoryLabels,
           ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
         },
       );
       if (res["streaming"] === true) {
-        throw new ToolFailedError(`tool ${ref.name} returned a streaming result; streaming tools are not in SDK M2`, { subcode: "streaming_unsupported" });
+        throw new ToolFailedError(`tool ${ref.name} returned a streaming result; streaming tools are not in SDK M4`, { subcode: "streaming_unsupported" });
       }
-      return res["result"] ?? null;
+      const resultLabels = Array.isArray(res["labels"]) ? (res["labels"] as unknown[]).filter((x): x is string => typeof x === "string") : [];
+      return { __raw: res["result"] ?? null, __labels: resultLabels };
     });
     try {
-      return validateWithSchema(ref.output, raw, `tool ${ref.name} output`);
+      const unwrapped =
+        isRecord(raw) && "__raw" in raw && Array.isArray(raw["__labels"]) && Object.keys(raw).length === 2
+          ? raw
+          : { __raw: raw, __labels: [] as string[] };
+      const validated = validateWithSchema(ref.output, unwrapped["__raw"], `tool ${ref.name} output`);
+      const outLabels = Array.isArray(unwrapped["__labels"]) ? (unwrapped["__labels"] as string[]) : [];
+      return brandValue(validated, outLabels);
     } catch (err) {
       if (err instanceof InvalidArgumentError) {
         throw new ToolFailedError(err.message, { subcode: "tool_output_invalid", cause: err });
@@ -1405,12 +1846,15 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     params: Record<string, unknown>,
     target: unknown,
     timeoutMs?: number,
+    labels: string[] = [],
   ): Promise<{ text: string; usage?: UsageLike }> {
+    const wireParams = labels.length > 0 ? { ...params, labels } : params;
     const res = await this.runRecordedCommand<Record<string, unknown>>("model.generate", stepPath, target, async () => {
-      const wire = await this.session.request<Record<string, unknown>>("model.generate", params, {
+      const wire = await this.session.request<Record<string, unknown>>("model.generate", wireParams, {
         stepPath,
         idempotencyKey: this.deriveKey("model.generate", stepPath),
         signal: this.abortSignal,
+        labels,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
       if (wire["streaming"] === true) {
@@ -1423,11 +1867,61 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     return out;
   }
 
-  private async modelGenerate(args: { tier: ModelTier; prompt?: string; messages?: ModelMessageLike[]; timeoutMs?: number }): Promise<{ text: string; usage?: UsageLike }> {
+  private effectiveModelMessages(args: { prompt?: string; messages?: ModelMessageLike[]; useContext?: boolean }): Array<Record<string, unknown>> {
+    if (args.messages !== undefined && args.messages.length > 0) return this.toWireMessages(undefined, args.messages);
+    if (args.prompt !== undefined) return this.toWireMessages(args.prompt, undefined);
+    if (args.useContext === true && this.contextSegments.length > 0) {
+      return this.contextMessages().map((s) => ({ role: s.role, content: s.content }));
+    }
+    return this.toWireMessages(args.prompt, args.messages);
+  }
+
+  private async modelGenerate(args: { tier: ModelTier; prompt?: string; messages?: ModelMessageLike[]; timeoutMs?: number; useContext?: boolean }): Promise<{ text: string; usage?: UsageLike }> {
+    assertNoSecret(args.messages ?? args.prompt ?? "", "model.generate");
     const model = this.checkTier(args.tier);
-    const messages = this.toWireMessages(args.prompt, args.messages);
+    const messages = this.effectiveModelMessages(args);
+    const labels = this.advisoryLabelsOf(args.messages ?? args.prompt ?? "");
     const stepPath = this.currentPath();
-    return this.wireModelGenerate(stepPath, { model, messages }, { model, messages }, args.timeoutMs);
+    return this.wireModelGenerate(stepPath, { model, messages }, { model, messages }, args.timeoutMs, labels);
+  }
+
+  private async modelCountTokens(args: { tier: ModelTier; text?: string; messages?: ModelMessageLike[]; timeoutMs?: number }): Promise<number> {
+    assertNoSecret(args.messages ?? args.text ?? "", "model.count_tokens");
+    const model = this.checkTier(args.tier);
+    const hasText = typeof args.text === "string";
+    const hasMessages = args.messages !== undefined && args.messages.length > 0;
+    if (!hasText && !hasMessages) {
+      throw new InvalidArgumentError("model.countTokens requires text or messages", { subcode: "validation_failed" });
+    }
+    const input: unknown = hasMessages ? this.toWireMessages(undefined, args.messages) : (args.text as string);
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "model.count_tokens");
+    return this.runRecordedCommand<number>(
+      "model.count_tokens",
+      stepPath,
+      { model, input },
+      async () => this.countTokensPlainWire(model, input, stepPath, args.timeoutMs),
+      { ordinal },
+    );
+  }
+
+  /** Plain (unrecorded) count wire — used inside composite recorded commands (compact). */
+  private async countTokensPlainWire(model: string, input: unknown, stepPath: string, timeoutMs?: number): Promise<number> {
+    const res = await this.session.request<Record<string, unknown>>(
+      "model.count_tokens",
+      { model, input },
+      {
+        stepPath,
+        idempotencyKey: this.deriveKey("model.count_tokens", stepPath),
+        signal: this.abortSignal,
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      },
+    );
+    const tokens = res["tokens"];
+    if (typeof tokens !== "number" || !Number.isInteger(tokens) || tokens < 0) {
+      throw new AgentStoreError("protocol_error", "model.count_tokens response carried no valid tokens count", { subcode: "missing_tokens" });
+    }
+    return tokens;
   }
 
   private async modelObject<O>(args: {
@@ -1437,14 +1931,17 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     messages?: ModelMessageLike[];
     maxRepairAttempts?: number;
     timeoutMs?: number;
+    useContext?: boolean;
   }): Promise<O> {
+    assertNoSecret(args.messages ?? args.prompt ?? "", "model.object");
     const model = this.checkTier(args.tier);
+    const labels = this.advisoryLabelsOf(args.messages ?? args.prompt ?? "");
     // Convert once (throws UnsupportedSchemaError on unsupported Zod kinds).
     const responseSchema = zodToJsonSchema(args.schema as unknown);
     const maxRepair = Math.max(0, args.maxRepairAttempts ?? 2);
     let lastIssues: Array<{ path: string; message: string }> = [];
     for (let attempt = 0; attempt <= maxRepair; attempt += 1) {
-      const baseMessages = this.toWireMessages(args.prompt, args.messages);
+      const baseMessages = this.effectiveModelMessages(args);
       const messages =
         attempt === 0
           ? baseMessages
@@ -1460,7 +1957,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
       const stepPath = this.currentPath();
       const params: Record<string, unknown> = { model, messages, response_schema: responseSchema };
       const target = { model, messages, response_schema: responseSchema };
-      const { text } = await this.wireModelGenerate(stepPath, params, target, args.timeoutMs);
+      const { text } = await this.wireModelGenerate(stepPath, params, target, args.timeoutMs, labels);
       let parsedJson: unknown;
       try {
         parsedJson = JSON.parse(text) as unknown;
@@ -1481,6 +1978,8 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   // ------------------------------------------------------------ observability / query
 
   log(level: "debug" | "info" | "warn" | "error", message: string, fields?: Record<string, unknown>): void {
+    assertNoSecret(message, "log");
+    if (fields !== undefined) assertNoSecret(fields, "log");
     const params: Record<string, unknown> = { level, message, step_path: this.currentPath() };
     if (fields !== undefined) params["fields"] = fields;
     void this.session.notify("log", params, { stepPath: this.currentPath() }).catch(() => undefined);
@@ -2159,6 +2658,7 @@ export class AgentContextImpl<I> implements AgentContext<I> {
   private async signalSend<P>(ref: SignalRef<P> | string, payload: P): Promise<void> {
     const name = typeof ref === "string" ? ref : ref.name;
     const schema = typeof ref === "string" ? undefined : (ref.payload ?? ref.schema);
+    assertNoSecret(payload, "signal.send");
     const validated = schema !== undefined ? validateWithSchema(schema, payload, `signal ${name} payload`) : payload;
     const stepPath = this.currentPath();
     const payloadJson = this.jsonCloneChecked(validated, `signal ${name} payload`);
@@ -3633,14 +4133,885 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     return deployed;
   }
 
-  // ------------------------------------------------------------ remaining stubs (M4–M5)
+  // ------------------------------------------------------------ remaining stubs (M5)
 
-  get memory(): Record<string, never> {
-    return memoryStub();
+  // ------------------------------------------------------------ M4 helpers (labels/brands)
+
+  /** Advisory wire labels: branded labels minus `trusted` (host-only) and `secret` (never advisory). */
+  private advisoryLabelsOf(value: unknown): string[] {
+    return valueLabels(value).filter((l) => VALID_LABELS.includes(l) && l !== "trusted" && l !== "secret");
   }
 
-  get artifacts(): Record<string, never> {
-    return artifactsStub();
+  private redactSecretRefs(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map((v) => this.redactSecretRefs(v));
+    if (isRecord(value)) {
+      if (typeof value["$secret_ref"] === "string" && Object.keys(value).length === 1) return { $secret_ref: "<redacted>" };
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) out[k] = this.redactSecretRefs(v);
+      return out;
+    }
+    return value;
+  }
+
+  private normalizeLabelsInput(
+    labels: MemoryLabelsInput | undefined,
+    tags: readonly string[] | Record<string, string> | undefined,
+  ): { security: string[]; discovery: Record<string, string>; tagsArr?: string[] } {
+    const security = new Set<string>();
+    const discovery: Record<string, string> = {};
+    let tagsArr: string[] | undefined;
+    const addDiscovery = (record: Record<string, unknown>): void => {
+      for (const [k, v] of Object.entries(record)) {
+        if (typeof v !== "string") {
+          throw new InvalidArgumentError(`labels/tags entry "${k}" must have a string value`, { subcode: "validation_failed" });
+        }
+        discovery[k] = v;
+      }
+    };
+    if (Array.isArray(labels)) {
+      for (const entry of labels) {
+        if (typeof entry !== "string" || entry === "") throw new InvalidArgumentError("labels entries must be non-empty strings", { subcode: "validation_failed" });
+        if ((VALID_LABELS as readonly string[]).includes(entry) && entry !== "trusted") security.add(entry);
+        else if (entry !== "trusted") {
+          (tagsArr ??= []).push(entry);
+          discovery[`tag:${entry}`] = "true";
+        }
+      }
+    } else if (labels !== undefined) {
+      addDiscovery(labels as Record<string, unknown>);
+    }
+    if (Array.isArray(tags)) {
+      tagsArr = [...(tagsArr ?? []), ...tags];
+      for (const t of tags) {
+        if (typeof t !== "string" || t === "") throw new InvalidArgumentError("tags entries must be non-empty strings", { subcode: "validation_failed" });
+        discovery[`tag:${t}`] = "true";
+      }
+    } else if (tags !== undefined) {
+      addDiscovery(tags as Record<string, unknown>);
+    }
+    return { security: [...security], discovery, ...(tagsArr !== undefined ? { tagsArr } : {}) };
+  }
+
+  private jsonCloneCheckedStrict(value: unknown, what: string): unknown {
+    try {
+      return JSON.parse(canonicalize(value)) as unknown;
+    } catch {
+      throw new InvalidArgumentError(`${what} is not JSON-serializable`, { subcode: "validation_failed" });
+    }
+  }
+
+  private strArray(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
+  }
+
+  private validateMemoryNamespace(ns: string): MemoryNamespace {
+    if (!["run", "session", "user", "agent", "team"].includes(ns)) {
+      throw new InvalidArgumentError(`unknown memory namespace: ${ns}`, { subcode: "validation_failed" });
+    }
+    return ns as MemoryNamespace;
+  }
+
+  private validateMemoryKey(key: unknown): string {
+    if (typeof key !== "string" || key === "") {
+      throw new InvalidArgumentError("memory key must be a non-empty string", { subcode: "validation_failed" });
+    }
+    return key;
+  }
+
+  private validateTtl(ttlMs: number | undefined): number | undefined {
+    if (ttlMs !== undefined && (!Number.isInteger(ttlMs) || ttlMs < 0)) {
+      throw new InvalidArgumentError("ttlMs must be a non-negative integer", { subcode: "validation_failed" });
+    }
+    return ttlMs;
+  }
+
+  // ------------------------------------------------------------ M4 memory (04 §11 row 4, 05 §6)
+
+  private buildMemoryLike(): MemoryLike {
+    const handle = (ns: MemoryNamespace): MemoryNamespaceHandle => ({
+      get: (key, opts) => this.memoryGet(ns, key),
+      put: (key, value, opts) => this.memoryPut(ns, key, value, opts),
+      cas: (key, expected, value, opts) => this.memoryCas(ns, key, expected, value, opts),
+      delete: (key, opts) => this.memoryDelete(ns, key, opts),
+      list: (opts) => this.memoryList(ns, opts),
+      query: (opts) => this.memoryQuery(ns, opts),
+      export: (opts) => this.memoryExport(ns, opts),
+    });
+    const flat: MemoryLike = Object.assign(handle("run"), {
+      run: handle("run"),
+      session: handle("session"),
+      user: handle("user"),
+      agent: handle("agent"),
+      team: handle("team"),
+      get: (key: string, opts?: MemoryGetOptions) => this.memoryGet(opts?.namespace ?? "run", key),
+      put: (key: string, value: unknown, opts?: MemoryPutOptions) => this.memoryPut(opts?.namespace ?? "run", key, value, opts),
+      cas: (key: string, expected: string, value: unknown, opts?: MemoryCasOptions) => this.memoryCas(opts?.namespace ?? "run", key, expected, value, opts),
+      delete: (key: string, opts?: MemoryDeleteOptions) => this.memoryDelete(opts?.namespace ?? "run", key, opts),
+      list: (opts?: MemoryListOptions) => this.memoryList(opts?.namespace ?? "run", opts),
+      query: (opts?: MemoryQueryOptions) => this.memoryQuery(opts?.namespace ?? "run", opts),
+      export: (opts?: MemoryExportOptions) => this.memoryExport(opts?.namespace ?? "user", opts),
+    }) as MemoryLike;
+    return flat;
+  }
+
+  private async memoryGet<T>(ns: MemoryNamespace, keyRaw: string): Promise<MemoryGetResult<T> | undefined> {
+    const namespace = this.validateMemoryNamespace(ns);
+    const key = this.validateMemoryKey(keyRaw);
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "memory.get");
+    const internal = await this.runRecordedCommand<{ found: boolean; key: string; value?: unknown; version?: string; labels: string[] }>(
+      "memory.get",
+      stepPath,
+      { key, namespace },
+      async () => {
+        try {
+          const res = await this.session.request<Record<string, unknown>>(
+            "memory.get",
+            { key, namespace },
+            { stepPath, idempotencyKey: this.deriveKey("memory.get", stepPath), signal: this.abortSignal },
+          );
+          return {
+            found: true,
+            key,
+            value: res["value"] ?? null,
+            version: typeof res["version"] === "string" ? res["version"] : "",
+            labels: this.strArray(res["labels"]),
+          };
+        } catch (err) {
+          if (err instanceof AgentStoreError && err.code === "not_found") return { found: false, key, labels: [] };
+          throw err;
+        }
+      },
+      { ordinal },
+    );
+    if (!internal.found) return undefined;
+    const labels = internal.labels ?? [];
+    const version = internal.version ?? "";
+    return {
+      value: brandValue(internal.value, labels) as T,
+      version,
+      etag: version,
+      key,
+      namespace,
+      labels,
+      source: `memory:${namespace}/${key}`,
+    };
+  }
+
+  private memoryWriteParams(
+    ns: MemoryNamespace,
+    key: string,
+    valueClone: unknown,
+    opts: MemoryPutOptions | MemoryCasOptions,
+  ): { params: Record<string, unknown>; security: string[] } {
+    const norm = this.normalizeLabelsInput(opts.labels, opts.tags);
+    const security = [...new Set([...norm.security, ...this.advisoryLabelsOf(valueClone)])];
+    const params: Record<string, unknown> = { key, value: valueClone, namespace: ns };
+    const ttlMs = this.validateTtl(opts.ttlMs);
+    if (ttlMs !== undefined) params["ttl_ms"] = ttlMs;
+    if (security.length > 0) params["labels"] = security;
+    if (Object.keys(norm.discovery).length > 0) params["memory_labels"] = norm.discovery;
+    if (norm.tagsArr !== undefined && norm.tagsArr.length > 0) params["tags"] = norm.tagsArr;
+    return { params, security };
+  }
+
+  private async memoryPut(nsRaw: MemoryNamespace, keyRaw: string, value: unknown, opts: MemoryPutOptions = {}): Promise<MemoryPutResult> {
+    const namespace = this.validateMemoryNamespace(nsRaw);
+    const key = this.validateMemoryKey(keyRaw);
+    assertNoSecret(value, "memory.put");
+    const clone = this.jsonCloneCheckedStrict(value, "memory value");
+    const { params, security } = this.memoryWriteParams(namespace, key, clone, opts);
+    if (opts.expectedVersion !== undefined) params["expected_version"] = opts.expectedVersion;
+    if (opts.createOnly === true) params["create_only"] = true;
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "memory.put");
+    const res = await this.runRecordedCommand<{ key: string; version: string }>("memory.put", stepPath, params, async () => {
+      const wire = await this.session.request<Record<string, unknown>>("memory.put", params, {
+        stepPath,
+        idempotencyKey: this.deriveKey("memory.put", stepPath),
+        signal: this.abortSignal,
+        labels: security,
+      });
+      return { key, version: typeof wire["version"] === "string" ? wire["version"] : "" };
+    }, { ordinal });
+    return { key, namespace, version: res.version, etag: res.version, labels: security };
+  }
+
+  private async memoryCas(nsRaw: MemoryNamespace, keyRaw: string, expectedVersion: unknown, value: unknown, opts: MemoryCasOptions = {}): Promise<string> {
+    const namespace = this.validateMemoryNamespace(nsRaw);
+    const key = this.validateMemoryKey(keyRaw);
+    if (typeof expectedVersion !== "string" || expectedVersion === "") {
+      throw new InvalidArgumentError("memory.cas requires a non-empty expectedVersion string", { subcode: "validation_failed" });
+    }
+    assertNoSecret(value, "memory.cas");
+    const clone = this.jsonCloneCheckedStrict(value, "memory value");
+    const { params, security } = this.memoryWriteParams(namespace, key, clone, opts);
+    params["expected_version"] = expectedVersion;
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "memory.cas");
+    const version = await this.runRecordedCommand<string>("memory.cas", stepPath, params, async () => {
+      try {
+        const wire = await this.session.request<Record<string, unknown>>("memory.cas", params, {
+          stepPath,
+          idempotencyKey: this.deriveKey("memory.cas", stepPath),
+          signal: this.abortSignal,
+          labels: security,
+        });
+        if (typeof wire["version"] !== "string" || wire["version"] === "") {
+          throw new AgentStoreError("protocol_error", "memory.cas response carried no version", { subcode: "missing_version" });
+        }
+        return wire["version"] as string;
+      } catch (err) {
+        if (err instanceof AgentStoreError && (err.code === "precondition_failed" || err.code === "conflict")) {
+          throw new PreconditionFailedError(`memory.cas conflict for ${namespace}/${key}`, {
+            subcode: "cas_conflict",
+            details: { key, namespace, expected_version: expectedVersion },
+            cause: err,
+          });
+        }
+        throw err;
+      }
+    }, { ordinal });
+    return version;
+  }
+
+  private async memoryDelete(nsRaw: MemoryNamespace, keyRaw: string, opts: MemoryDeleteOptions = {}): Promise<boolean> {
+    const namespace = this.validateMemoryNamespace(nsRaw);
+    const key = this.validateMemoryKey(keyRaw);
+    const params: Record<string, unknown> = { key, namespace };
+    if (opts.expectedVersion !== undefined) params["expected_version"] = opts.expectedVersion;
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "memory.delete");
+    const res = await this.runRecordedCommand<{ deleted: boolean }>("memory.delete", stepPath, params, async () => {
+      const wire = await this.session.request<Record<string, unknown>>("memory.delete", params, {
+        stepPath,
+        idempotencyKey: this.deriveKey("memory.delete", stepPath),
+        signal: this.abortSignal,
+      });
+      return { deleted: wire["deleted"] === true };
+    }, { ordinal });
+    return res.deleted;
+  }
+
+  private async memoryList(nsRaw: MemoryNamespace, opts: MemoryListOptions = {}): Promise<MemoryListResult> {
+    const namespace = this.validateMemoryNamespace(nsRaw);
+    if (opts.limit !== undefined && (!Number.isInteger(opts.limit) || opts.limit < 1 || opts.limit > 1000)) {
+      throw new InvalidArgumentError("memory.list limit must be an integer in [1,1000]", { subcode: "validation_failed" });
+    }
+    const params: Record<string, unknown> = { namespace };
+    if (opts.prefix !== undefined) params["prefix"] = opts.prefix;
+    if (opts.limit !== undefined) params["limit"] = opts.limit;
+    if (opts.cursor !== undefined) params["cursor"] = opts.cursor;
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "memory.list");
+    const raw = await this.runRecordedCommand<{ items: Array<Record<string, unknown>>; next_cursor?: string }>(
+      "memory.list",
+      stepPath,
+      params,
+      async () => {
+        const wire = await this.session.request<Record<string, unknown>>("memory.list", params, {
+          stepPath,
+          idempotencyKey: this.deriveKey("memory.list", stepPath),
+          signal: this.abortSignal,
+        });
+        return {
+          items: Array.isArray(wire["items"]) ? (wire["items"] as Array<Record<string, unknown>>) : [],
+          ...(typeof wire["next_cursor"] === "string" ? { next_cursor: wire["next_cursor"] } : {}),
+        };
+      },
+      { ordinal },
+    );
+    let entries: MemoryListEntry[] = raw.items
+      .filter((item) => typeof item["key"] === "string")
+      .map((item) => {
+        const k = item["key"] as string;
+        const version = typeof item["version"] === "string" ? item["version"] : "";
+        return {
+          key: k,
+          version,
+          etag: version,
+          namespace,
+          labels: this.strArray(item["labels"]),
+          source: typeof item["source"] === "string" ? (item["source"] as string) : `memory:${namespace}/${k}`,
+        };
+      });
+    if (opts.prefix !== undefined) entries = entries.filter((e) => e.key.startsWith(opts.prefix as string));
+    if (opts.limit !== undefined) entries = entries.slice(0, opts.limit);
+    return { entries, items: entries, ...(raw.next_cursor !== undefined ? { nextCursor: raw.next_cursor } : {}) };
+  }
+
+  private buildMemoryPredicate(opts: MemoryQueryOptions): Record<string, unknown> {
+    const clauses: Array<Record<string, unknown>> = [];
+    if (opts.contains !== undefined) clauses.push({ op: "contains", field: "", value: opts.contains });
+    if (opts.prefix !== undefined) clauses.push({ op: "prefix", field: "key", value: opts.prefix });
+    const norm = this.normalizeLabelsInput(opts.labels, undefined);
+    for (const [k, v] of Object.entries(norm.discovery)) {
+      if (!k.startsWith("tag:")) clauses.push({ op: "eq", field: `label:${k}`, value: v });
+    }
+    if (clauses.length === 0) {
+      // Permissive all-match within the pinned predicate language: NOT(value == sentinel).
+      return { op: "not", args: [{ op: "eq", field: "", value: "\u0000agentstore-query-all" }] };
+    }
+    return clauses.length === 1 ? (clauses[0] as Record<string, unknown>) : { op: "and", args: clauses };
+  }
+
+  private async memoryQuery(nsRaw: MemoryNamespace, opts: MemoryQueryOptions = {}): Promise<MemoryQueryResult> {
+    const namespace = this.validateMemoryNamespace(nsRaw);
+    if (opts.limit !== undefined && (!Number.isInteger(opts.limit) || opts.limit < 1 || opts.limit > 1000)) {
+      throw new InvalidArgumentError("memory.query limit must be an integer in [1,1000]", { subcode: "validation_failed" });
+    }
+    const norm = this.normalizeLabelsInput(opts.labels, undefined);
+    const predicate = this.buildMemoryPredicate(opts);
+    const params: Record<string, unknown> = { predicate, namespace };
+    if (opts.limit !== undefined) params["limit"] = opts.limit;
+    if (opts.cursor !== undefined) params["cursor"] = opts.cursor;
+    if (norm.security.length > 0) params["labels"] = norm.security;
+    if (Object.keys(norm.discovery).length > 0) params["memory_labels"] = norm.discovery;
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "memory.query");
+    const raw = await this.runRecordedCommand<{ items: Array<Record<string, unknown>>; next_cursor?: string }>(
+      "memory.query",
+      stepPath,
+      params,
+      async () => {
+        const wire = await this.session.request<Record<string, unknown>>("memory.query", params, {
+          stepPath,
+          idempotencyKey: this.deriveKey("memory.query", stepPath),
+          signal: this.abortSignal,
+          labels: norm.security,
+        });
+        return {
+          items: Array.isArray(wire["items"]) ? (wire["items"] as Array<Record<string, unknown>>) : [],
+          ...(typeof wire["next_cursor"] === "string" ? { next_cursor: wire["next_cursor"] } : {}),
+        };
+      },
+      { ordinal },
+    );
+    const serialize = (v: unknown): string => {
+      if (typeof v === "string") return v;
+      try {
+        return canonicalize(v);
+      } catch {
+        return "";
+      }
+    };
+    const hits: MemoryQueryHit[] = [];
+    for (const item of raw.items) {
+      if (typeof item["key"] !== "string") continue;
+      const k = item["key"] as string;
+      const value = item["value"] ?? null;
+      const labels = this.strArray(item["labels"]);
+      const hasLabelInfo = Array.isArray(item["labels"]) || isRecord(item["memory_labels"]);
+      const itemDiscovery: Record<string, string> = isRecord(item["memory_labels"])
+        ? (Object.fromEntries(Object.entries(item["memory_labels"] as Record<string, unknown>).filter(([, v]) => typeof v === "string")) as Record<string, string>)
+        : {};
+      const serialized = serialize(value);
+      if (opts.prefix !== undefined && !k.startsWith(opts.prefix)) continue;
+      if (opts.contains !== undefined && !serialized.includes(opts.contains)) continue;
+      let labelScore = 0;
+      if (hasLabelInfo) {
+        if (!norm.security.every((l) => labels.includes(l))) continue;
+        labelScore += norm.security.filter((l) => labels.includes(l)).length;
+        let discoveryOk = true;
+        for (const [dk, dv] of Object.entries(norm.discovery)) {
+          if (itemDiscovery[dk] === dv) labelScore += 1;
+          else if (!dk.startsWith("tag:")) discoveryOk = false;
+        }
+        if (!discoveryOk) continue;
+      }
+      const score =
+        (opts.prefix !== undefined && k.startsWith(opts.prefix) ? 2 : 0) +
+        (opts.contains !== undefined && serialized.includes(opts.contains) ? 1 : 0) +
+        labelScore;
+      const version = typeof item["version"] === "string" ? item["version"] : "";
+      hits.push({
+        key: k,
+        value: brandValue(value, labels),
+        version,
+        etag: version,
+        labels,
+        namespace,
+        source: typeof item["source"] === "string" ? (item["source"] as string) : `memory:${namespace}/${k}`,
+        score,
+      });
+    }
+    hits.sort((a, b) => (b.score - a.score) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const limited = opts.limit !== undefined ? hits.slice(0, opts.limit) : hits;
+    return { hits: limited, entries: limited, items: limited, ...(raw.next_cursor !== undefined ? { nextCursor: raw.next_cursor } : {}) };
+  }
+
+  private async memoryExport(nsRaw: MemoryNamespace, opts: MemoryExportOptions = {}): Promise<MemoryExportResult> {
+    const namespace = this.validateMemoryNamespace(nsRaw);
+    const params: Record<string, unknown> = { namespace };
+    if (opts.format !== undefined) params["format"] = opts.format;
+    if (opts.cursor !== undefined) params["cursor"] = opts.cursor;
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "memory.export");
+    const raw = await this.runRecordedCommand<{ export_id: string; artifact?: ArtifactRef }>("memory.export", stepPath, params, async () => {
+      const wire = await this.session.request<Record<string, unknown>>("memory.export", params, {
+        stepPath,
+        idempotencyKey: this.deriveKey("memory.export", stepPath),
+        signal: this.abortSignal,
+      });
+      const out: { export_id: string; artifact?: ArtifactRef } = {
+        export_id: typeof wire["export_id"] === "string" ? (wire["export_id"] as string) : "",
+      };
+      const art = wire["artifact"];
+      if (isRecord(art) && typeof art["$artifact"] === "string") {
+        out.artifact = {
+          $artifact: art["$artifact"] as string,
+          sha256: typeof art["sha256"] === "string" ? art["sha256"] : "",
+          bytes: typeof art["bytes"] === "number" ? art["bytes"] : 0,
+        };
+      }
+      return out;
+    }, { ordinal });
+    return {
+      exportId: raw.export_id,
+      ...(raw.artifact !== undefined ? { artifactRef: raw.artifact, artifact: raw.artifact } : {}),
+    };
+  }
+
+  // ------------------------------------------------------------ M4 artifacts (schema-faithful)
+  //
+  // artifact.put content is a JsonValue (messages.schema): strings ride as
+  // plain JSON strings; Uint8Array rides as {"$bytes_base64": "..."} (a
+  // JsonValue envelope — the schema has no binary field). Streamed puts use
+  // the schema's stream:true producer flow with the same per-chunk envelope;
+  // the host assembles content = [envelopes...] and sha256/bytes are over
+  // canonicalBytes(content), which is what artifact.get receivers verify.
+  // Range reads: artifact.get.params has no range field, so the full content
+  // is fetched (recorded) and sliced locally; offset/length are also sent as
+  // tolerated extension params for future server-side ranging.
+
+  private buildArtifactsLike(): ArtifactsLike {
+    return {
+      put: (data, opts) => this.artifactsPut(data, opts),
+      get: (ref, opts) => this.artifactsGet(ref, opts),
+      getRange: (ref, range) => this.artifactsGetRange(ref, range),
+      getStream: (ref, opts) => this.artifactsGetStream(ref, opts),
+      materialize: (ref) => this.artifactsMaterialize(ref),
+      materializeValue: (value) => this.artifactsMaterializeValue(value),
+      list: (opts) => this.artifactsList(opts),
+      delete: (ref) => this.artifactsDelete(ref),
+      ref: (input, opts) => this.artifactsRef(input, opts),
+    };
+  }
+
+  private normalizeArtifactRef(input: unknown, what = "artifact ref"): { id: string; sha256?: string; bytes?: number } {
+    let id: unknown;
+    let sha256: unknown;
+    let bytes: unknown;
+    if (typeof input === "string") {
+      id = input;
+    } else if (isRecord(input)) {
+      if (typeof input["$artifact"] === "string") id = input["$artifact"];
+      else if (typeof input["artifact_id"] === "string") id = input["artifact_id"];
+      else if (typeof input["artifactId"] === "string") id = input["artifactId"];
+      else if (typeof input["id"] === "string") id = input["id"];
+      sha256 = input["sha256"];
+      bytes = typeof input["bytes"] === "number" ? input["bytes"] : typeof input["sizeBytes"] === "number" ? input["sizeBytes"] : undefined;
+    }
+    if (typeof id !== "string" || id === "") {
+      throw new InvalidArgumentError(`${what} requires a non-empty artifact id`, { subcode: "validation_failed" });
+    }
+    if (sha256 !== undefined && (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256))) {
+      throw new InvalidArgumentError(`${what} sha256 must be 64 lowercase hex chars`, { subcode: "validation_failed" });
+    }
+    if (bytes !== undefined && (!Number.isInteger(bytes) || (bytes as number) < 0)) {
+      throw new InvalidArgumentError(`${what} bytes must be a non-negative integer`, { subcode: "validation_failed" });
+    }
+    return {
+      id,
+      ...(typeof sha256 === "string" ? { sha256 } : {}),
+      ...(typeof bytes === "number" ? { bytes } : {}),
+    };
+  }
+
+  private exactArtifactRef(id: string, sha256: string, bytes: number): ArtifactRef {
+    return { $artifact: id, sha256, bytes };
+  }
+
+  private checkRefDigest(ref: { sha256?: string; bytes?: number }, sha256: string, bytes: number): void {
+    if ((ref.sha256 !== undefined && ref.sha256 !== sha256) || (ref.bytes !== undefined && ref.bytes !== bytes)) {
+      throw new AgentStoreError("protocol_error", "artifact content digest/bytes mismatch against ref", {
+        subcode: "artifact_sha_mismatch",
+        details: { expected_sha256: ref.sha256 ?? null, actual_sha256: sha256 },
+      });
+    }
+  }
+
+  private async artifactPutPlainWire(
+    content: unknown,
+    mediaType: string,
+    filename: string | undefined,
+    security: string[],
+    discovery: Record<string, string>,
+    stepPath: string,
+  ): Promise<ArtifactRef> {
+    const params: Record<string, unknown> = { content, media_type: mediaType };
+    if (filename !== undefined) params["filename"] = filename;
+    if (security.length > 0) params["labels"] = security;
+    if (Object.keys(discovery).length > 0) params["memory_labels"] = discovery;
+    const res = await this.session.request<Record<string, unknown>>("artifact.put", params, {
+      stepPath,
+      idempotencyKey: this.deriveKey("artifact.put", stepPath),
+      signal: this.abortSignal,
+      labels: security,
+    });
+    if (res["streaming"] === true) {
+      throw new AgentStoreError("protocol_error", "artifact.put returned streaming for a single-shot put", { subcode: "unexpected_streaming" });
+    }
+    const artifactId = res["artifact_id"];
+    const sha = res["sha256"];
+    const bytes = res["bytes"];
+    if (typeof artifactId !== "string" || artifactId === "" || typeof sha !== "string" || typeof bytes !== "number") {
+      throw new AgentStoreError("protocol_error", "artifact.put response carried no artifact identity", { subcode: "missing_artifact_id" });
+    }
+    return this.exactArtifactRef(artifactId, sha, bytes);
+  }
+
+  private async artifactsPut(data: Uint8Array | string | AsyncIterable<Uint8Array>, opts: ArtifactsPutOptions = {}): Promise<ArtifactRef> {
+    const mediaType = opts.contentType ?? opts.mediaType ?? "application/octet-stream";
+    if (typeof mediaType !== "string" || mediaType === "") {
+      throw new InvalidArgumentError("artifacts.put contentType must be a non-empty string", { subcode: "validation_failed" });
+    }
+    if (opts.sha256 !== undefined && !/^[a-f0-9]{64}$/.test(opts.sha256)) {
+      throw new InvalidArgumentError("artifacts.put sha256 must be 64 lowercase hex chars", { subcode: "validation_failed" });
+    }
+    const norm = this.normalizeLabelsInput(opts.labels, undefined);
+    const security = norm.security.filter((l) => l !== "trusted" && l !== "secret");
+    if (norm.security.includes("secret")) {
+      throw new SecretExposureError("secret-labelled content must not be put as an artifact (R-14)", { subcode: "secret_exposure", details: { sink: "artifacts.put" } });
+    }
+    const stepPath = this.currentPath();
+
+    const isAsyncIterable =
+      typeof data === "object" && data !== null && !(data instanceof Uint8Array) && Symbol.asyncIterator in (data as unknown as Record<symbol, unknown>);
+
+    if (isAsyncIterable) {
+      const ordinal = this.peekOrdinal(stepPath, "artifact.put");
+      return this.runRecordedCommand<ArtifactRef>(
+        "artifact.put",
+        stepPath,
+        { stream: true, media_type: mediaType, filename: opts.filename ?? null },
+        async () => {
+          const credits = { chunks: 1024, bytes: 16 * 1024 * 1024 };
+          const params: Record<string, unknown> = { stream: true, media_type: mediaType, initial_stream_credits: credits };
+          if (opts.filename !== undefined) params["filename"] = opts.filename;
+          if (security.length > 0) params["labels"] = security;
+          if (Object.keys(norm.discovery).length > 0) params["memory_labels"] = norm.discovery;
+          const ack = await this.session.request<Record<string, unknown>>("artifact.put", params, {
+            stepPath,
+            idempotencyKey: this.deriveKey("artifact.put", stepPath),
+            signal: this.abortSignal,
+            labels: security,
+          });
+          const streamId = ack["stream_id"];
+          if (ack["streaming"] !== true || typeof streamId !== "string" || streamId === "") {
+            throw new AgentStoreError("protocol_error", "streaming artifact.put was not accepted with a stream_id", { subcode: "stream_not_accepted" });
+          }
+          // Schema StreamingAccepted carries no credits; if a host returns
+          // granted credits as tolerated extra fields, prefer them over the request.
+          const grantedRaw = isRecord(ack["initial_stream_credits"]) ? ack["initial_stream_credits"] : isRecord(ack["credits"]) ? ack["credits"] : undefined;
+          const granted =
+            grantedRaw !== undefined && typeof grantedRaw["chunks"] === "number" && typeof grantedRaw["bytes"] === "number"
+              ? { chunks: grantedRaw["chunks"] as number, bytes: grantedRaw["bytes"] as number }
+              : credits;
+          this.session.registerProducer(streamId, granted);
+          const envelopes: Array<{ $bytes_base64: string }> = [];
+          try {
+            for await (const chunk of data as AsyncIterable<Uint8Array>) {
+              if (!(chunk instanceof Uint8Array)) {
+                throw new InvalidArgumentError("artifacts.put stream chunks must be Uint8Array", { subcode: "validation_failed" });
+              }
+              const env = { $bytes_base64: Buffer.from(chunk).toString("base64") };
+              envelopes.push(env);
+              await this.session.sendStreamChunk(streamId, env);
+            }
+            await this.session.endProducerStream(streamId, "completed");
+          } catch (err) {
+            await this.session.endProducerStream(streamId, "failed").catch(() => undefined);
+            throw err;
+          }
+          // The schema gives a streaming put no completion response carrying the
+          // artifact id; discover it by the digest the host computes over the
+          // assembled chunk array (ordered transport: stream.end precedes list).
+          const expectedSha = sha256Hex(canonicalBytes(envelopes));
+          const expectedBytes = canonicalBytes(envelopes).length;
+          const list = await this.session.request<Record<string, unknown>>(
+            "artifact.list",
+            { limit: 1000 },
+            { stepPath, idempotencyKey: this.deriveKey("artifact.list", stepPath), signal: this.abortSignal },
+          );
+          const items = Array.isArray(list["items"]) ? (list["items"] as Array<Record<string, unknown>>) : [];
+          let foundId: string | undefined;
+          for (const item of items) {
+            if (item["sha256"] === expectedSha && typeof item["artifact_id"] === "string") foundId = item["artifact_id"] as string;
+          }
+          if (foundId === undefined) {
+            throw new AgentStoreError(
+              "protocol_error",
+              "streaming artifact.put completed but its artifact id could not be discovered by digest (host assumption: artifact.list exposes sha256 per item)",
+              { subcode: "artifact_stream_discovery_failed", details: { expected_sha256: expectedSha } },
+            );
+          }
+          return this.exactArtifactRef(foundId, expectedSha, expectedBytes);
+        },
+        { ordinal },
+      );
+    }
+
+    let content: unknown;
+    if (typeof data === "string") {
+      if (opts.sha256 !== undefined && sha256Hex(Buffer.from(data, "utf8")) !== opts.sha256) {
+        throw new InvalidArgumentError("artifacts.put sha256 does not match the string bytes", { subcode: "artifact_sha_mismatch" });
+      }
+      content = data;
+    } else if (data instanceof Uint8Array) {
+      if (opts.sha256 !== undefined && sha256Hex(data) !== opts.sha256) {
+        throw new InvalidArgumentError("artifacts.put sha256 does not match the bytes", { subcode: "artifact_sha_mismatch" });
+      }
+      content = { $bytes_base64: Buffer.from(data).toString("base64") };
+    } else {
+      throw new InvalidArgumentError("artifacts.put data must be Uint8Array, string, or AsyncIterable<Uint8Array>", { subcode: "validation_failed" });
+    }
+    const params: Record<string, unknown> = { content, media_type: mediaType };
+    if (opts.filename !== undefined) params["filename"] = opts.filename;
+    if (security.length > 0) params["labels"] = security;
+    if (Object.keys(norm.discovery).length > 0) params["memory_labels"] = norm.discovery;
+    const ordinal = this.peekOrdinal(stepPath, "artifact.put");
+    return this.runRecordedCommand<ArtifactRef>("artifact.put", stepPath, params, async () =>
+      this.artifactPutPlainWire(content, mediaType, opts.filename, security, norm.discovery, stepPath), { ordinal });
+  }
+
+  private resolveArtifactRange(opts?: ArtifactRangeOptions): { offset: number; length?: number } | undefined {
+    if (opts === undefined) return undefined;
+    let offset = opts.offset ?? 0;
+    let length = opts.length;
+    if (opts.range !== undefined) {
+      if ("start" in opts.range) {
+        offset = opts.range.start;
+        length = opts.range.endExclusive !== undefined ? opts.range.endExclusive - opts.range.start : undefined;
+      } else {
+        offset = opts.range.offset;
+        length = opts.range.length;
+      }
+    }
+    if (!Number.isInteger(offset) || offset < 0 || (length !== undefined && (!Number.isInteger(length) || length < 0))) {
+      throw new InvalidArgumentError("artifact range offset/length must be non-negative integers", { subcode: "artifact_range_invalid" });
+    }
+    return { offset, ...(length !== undefined ? { length } : {}) };
+  }
+
+  private async artifactGetRaw(refInput: ArtifactRefInput, range?: { offset: number; length?: number }): Promise<ArtifactRawInternal> {
+    const ref = this.normalizeArtifactRef(refInput);
+    const stepPath = this.currentPath();
+    const target: Record<string, unknown> = { artifact_id: ref.id };
+    if (range !== undefined) {
+      target["offset"] = range.offset;
+      target["length"] = range.length ?? null;
+    }
+    const ordinal = this.peekOrdinal(stepPath, "artifact.get");
+    return this.runRecordedCommand<ArtifactRawInternal>("artifact.get", stepPath, target, async () => {
+      const params: Record<string, unknown> = { artifact_id: ref.id };
+      if (range !== undefined) {
+        params["offset"] = range.offset;
+        if (range.length !== undefined) params["length"] = range.length;
+      }
+      const res = await this.session.request<Record<string, unknown>>("artifact.get", params, {
+        stepPath,
+        idempotencyKey: this.deriveKey("artifact.get", stepPath),
+        signal: this.abortSignal,
+      });
+      const content = res["content"] ?? null;
+      const sha = typeof res["sha256"] === "string" ? res["sha256"] : undefined;
+      const bytes = typeof res["bytes"] === "number" ? res["bytes"] : undefined;
+      // Receiver MUST verify sha256/bytes against content (schema).
+      const actualSha = sha256Hex(canonicalBytes(content));
+      const actualBytes = canonicalBytes(content).length;
+      if (sha !== undefined && sha !== actualSha) {
+        throw new AgentStoreError("protocol_error", "artifact content sha256 mismatch", { subcode: "artifact_sha_mismatch", details: { expected_sha256: sha, actual_sha256: actualSha } });
+      }
+      if (bytes !== undefined && bytes !== actualBytes) {
+        throw new AgentStoreError("protocol_error", "artifact content byte-length mismatch", { subcode: "artifact_sha_mismatch", details: { expected_bytes: bytes, actual_bytes: actualBytes } });
+      }
+      this.checkRefDigest(ref, sha ?? actualSha, bytes ?? actualBytes);
+      return {
+        content,
+        ...(sha !== undefined ? { sha256: sha } : {}),
+        ...(bytes !== undefined ? { bytes } : {}),
+        ...(typeof res["media_type"] === "string" ? { media_type: res["media_type"] as string } : {}),
+        labels: this.strArray(res["labels"]),
+      };
+    }, { ordinal });
+  }
+
+  private decodeArtifactContent(content: unknown): Uint8Array {
+    if (isRecord(content) && Object.keys(content).length === 1 && typeof content["$bytes_base64"] === "string") {
+      return new Uint8Array(Buffer.from(content["$bytes_base64"] as string, "base64"));
+    }
+    if (
+      Array.isArray(content) && content.length > 0 &&
+      content.every((el) => isRecord(el) && Object.keys(el).length === 1 && typeof el["$bytes_base64"] === "string")
+    ) {
+      return new Uint8Array(Buffer.concat(content.map((el) => Buffer.from((el as { $bytes_base64: string }).$bytes_base64, "base64"))));
+    }
+    if (typeof content === "string") return new Uint8Array(Buffer.from(content, "utf8"));
+    return new Uint8Array(canonicalBytes(content));
+  }
+
+  private unwrapArtifactContent(content: unknown): unknown {
+    if (isRecord(content) && Object.keys(content).length === 1 && typeof content["$bytes_base64"] === "string") {
+      return this.decodeArtifactContent(content);
+    }
+    if (
+      Array.isArray(content) && content.length > 0 &&
+      content.every((el) => isRecord(el) && Object.keys(el).length === 1 && typeof el["$bytes_base64"] === "string")
+    ) {
+      return this.decodeArtifactContent(content);
+    }
+    return content;
+  }
+
+  private applyArtifactRange(bytes: Uint8Array, range: { offset: number; length?: number } | undefined): Uint8Array {
+    if (range === undefined) return bytes;
+    if (range.offset > bytes.length) {
+      throw new InvalidArgumentError(`artifact range offset ${range.offset} exceeds artifact length ${bytes.length}`, { subcode: "artifact_range_invalid" });
+    }
+    const end = range.length !== undefined ? Math.min(bytes.length, range.offset + range.length) : bytes.length;
+    return bytes.slice(range.offset, end);
+  }
+
+  private async artifactsGet(ref: ArtifactRefInput, opts?: ArtifactRangeOptions): Promise<Uint8Array> {
+    const range = this.resolveArtifactRange(opts);
+    const raw = await this.artifactGetRaw(ref, range);
+    return this.applyArtifactRange(this.decodeArtifactContent(raw.content), range);
+  }
+
+  private async artifactsGetRange(ref: ArtifactRefInput, range: { offset: number; length: number } | { start: number; endExclusive: number }): Promise<Uint8Array> {
+    if ("start" in range) {
+      if (!(range.endExclusive > range.start)) {
+        throw new InvalidArgumentError("artifact range endExclusive must exceed start", { subcode: "artifact_range_invalid" });
+      }
+      return this.artifactsGet(ref, { range: { start: range.start, endExclusive: range.endExclusive } });
+    }
+    return this.artifactsGet(ref, { range });
+  }
+
+  private async *artifactsGetStream(ref: ArtifactRefInput, opts?: ArtifactRangeOptions): AsyncIterable<Uint8Array> {
+    const bytes = await this.artifactsGet(ref, opts);
+    const CHUNK = 65536;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      yield bytes.slice(i, i + CHUNK);
+    }
+  }
+
+  private async artifactsMaterialize(ref: ArtifactRefInput): Promise<unknown> {
+    const raw = await this.artifactGetRaw(ref, undefined);
+    return this.unwrapArtifactContent(raw.content);
+  }
+
+  private isArtifactRefShape(value: unknown): boolean {
+    if (!isRecord(value) || typeof value["$artifact"] !== "string") return false;
+    return Object.keys(value).every((k) => k === "$artifact" || k === "sha256" || k === "bytes");
+  }
+
+  private async artifactsMaterializeValue(value: unknown): Promise<unknown> {
+    const seen = new Set<object>();
+    const walk = async (v: unknown, depth: number): Promise<unknown> => {
+      if (depth > 32) throw new InvalidArgumentError("materializeValue exceeded max depth 32", { subcode: "validation_failed" });
+      if (this.isArtifactRefShape(v)) return this.artifactsMaterialize(v as ArtifactRef);
+      if (typeof v !== "object" || v === null) return v;
+      if (seen.has(v)) throw new InvalidArgumentError("materializeValue encountered a cyclic value", { subcode: "validation_failed" });
+      seen.add(v);
+      try {
+        if (Array.isArray(v)) {
+          const out: unknown[] = [];
+          for (const item of v) out.push(await walk(item, depth + 1));
+          return out;
+        }
+        const out: Record<string, unknown> = {};
+        for (const [k, item] of Object.entries(v as Record<string, unknown>)) out[k] = await walk(item, depth + 1);
+        return out;
+      } finally {
+        seen.delete(v);
+      }
+    };
+    return walk(value, 0);
+  }
+
+  private async artifactsList(opts: { prefix?: string; limit?: number; cursor?: string } = {}): Promise<ArtifactListResult> {
+    if (opts.limit !== undefined && (!Number.isInteger(opts.limit) || opts.limit < 1 || opts.limit > 1000)) {
+      throw new InvalidArgumentError("artifact.list limit must be an integer in [1,1000]", { subcode: "validation_failed" });
+    }
+    const params: Record<string, unknown> = {};
+    if (opts.prefix !== undefined) params["prefix"] = opts.prefix;
+    if (opts.limit !== undefined) params["limit"] = opts.limit;
+    if (opts.cursor !== undefined) params["cursor"] = opts.cursor;
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "artifact.list");
+    const raw = await this.runRecordedCommand<{ items: Array<Record<string, unknown>>; next_cursor?: string }>(
+      "artifact.list",
+      stepPath,
+      params,
+      async () => {
+        const wire = await this.session.request<Record<string, unknown>>("artifact.list", params, {
+          stepPath,
+          idempotencyKey: this.deriveKey("artifact.list", stepPath),
+          signal: this.abortSignal,
+        });
+        return {
+          items: Array.isArray(wire["items"]) ? (wire["items"] as Array<Record<string, unknown>>) : [],
+          ...(typeof wire["next_cursor"] === "string" ? { next_cursor: wire["next_cursor"] } : {}),
+        };
+      },
+      { ordinal },
+    );
+    let items: ArtifactListItem[] = raw.items
+      .filter((item) => typeof item["artifact_id"] === "string")
+      .map((item) => ({
+        $artifact: item["artifact_id"] as string,
+        sha256: typeof item["sha256"] === "string" ? item["sha256"] : "",
+        bytes: typeof item["bytes"] === "number" ? item["bytes"] : 0,
+        ...(typeof item["media_type"] === "string" ? { mediaType: item["media_type"] as string } : {}),
+        ...(typeof item["created_at"] === "string" ? { createdAt: item["created_at"] as string } : {}),
+      }));
+    if (opts.prefix !== undefined) items = items.filter((i) => i.$artifact.startsWith(opts.prefix as string));
+    if (opts.limit !== undefined) items = items.slice(0, opts.limit);
+    return { items, refs: items, ...(raw.next_cursor !== undefined ? { nextCursor: raw.next_cursor } : {}) };
+  }
+
+  private async artifactsDelete(refInput: ArtifactRefInput): Promise<boolean> {
+    const ref = this.normalizeArtifactRef(refInput);
+    const params = { artifact_id: ref.id };
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "artifact.delete");
+    const res = await this.runRecordedCommand<{ deleted: boolean }>("artifact.delete", stepPath, params, async () => {
+      const wire = await this.session.request<Record<string, unknown>>("artifact.delete", params, {
+        stepPath,
+        idempotencyKey: this.deriveKey("artifact.delete", stepPath),
+        signal: this.abortSignal,
+      });
+      return { deleted: wire["deleted"] === true };
+    }, { ordinal });
+    return res.deleted;
+  }
+
+  private async artifactsRef(input: string | ArtifactRefInput, opts?: { sha256?: string; bytes?: number }): Promise<ArtifactRef> {
+    const norm = this.normalizeArtifactRef(input);
+    const sha256 = opts?.sha256 ?? norm.sha256;
+    const bytes = opts?.bytes ?? norm.bytes;
+    if (opts !== undefined && (typeof opts.sha256 !== "string" || typeof opts.bytes !== "number")) {
+      throw new InvalidArgumentError("artifacts.ref opts require both sha256 and bytes when supplied", { subcode: "validation_failed" });
+    }
+    if (sha256 !== undefined && bytes !== undefined) return this.exactArtifactRef(norm.id, sha256, bytes);
+    const list = await this.artifactsList({ limit: 1000 });
+    const found = [...list.items].reverse().find((i) => i.$artifact === norm.id);
+    if (found === undefined) {
+      throw new AgentStoreError("not_found", `artifact ${norm.id} not found`, { subcode: "artifact_not_found", details: { artifact_id: norm.id } });
+    }
+    return this.exactArtifactRef(found.$artifact, found.sha256, found.bytes);
   }
 
   async spawnChild(): Promise<never> {
@@ -3651,12 +5022,400 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     throw unsupportedNow("callAgent");
   }
 
-  get secrets(): AgentContext<I>["secrets"] {
-    return {
-      get: async (): Promise<never> => {
-        throw unsupportedNow("secrets.get");
-      },
+  // ------------------------------------------------------------ M4 context budgeter (05 §6.3)
+
+  private defaultContextTier(): ModelTier {
+    return (this.declaredTiers !== undefined && this.declaredTiers.length > 0 ? (this.declaredTiers[0] as ModelTier) : "balanced");
+  }
+
+  private resolveContextContent(content: ContextContentInput, defaultRole: ContextSegment["role"]): { role: ContextSegment["role"]; text: string } {
+    if (typeof content === "function") {
+      return this.resolveContextContent((content as () => string | ModelMessageLike)(), defaultRole);
+    }
+    if (typeof content === "string") return { role: defaultRole, text: content };
+    if (isRecord(content)) {
+      const roleRaw = content["role"];
+      const role = roleRaw === "system" || roleRaw === "user" || roleRaw === "assistant" || roleRaw === "tool" ? roleRaw : defaultRole;
+      const raw = (content as ModelMessageLike).content;
+      if (typeof raw === "string") return { role, text: raw };
+      if (Array.isArray(raw)) {
+        return { role, text: raw.map((p) => (isRecord(p) && typeof p["text"] === "string" ? (p["text"] as string) : "")).join("") };
+      }
+    }
+    throw new InvalidArgumentError("context segment content must be a string, a model message, or a provider function returning one", { subcode: "validation_failed" });
+  }
+
+  private upsertContextSegment(seg: { id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean }): void {
+    const idx = this.contextSegments.findIndex((s) => s.id === seg.id);
+    if (idx >= 0) this.contextSegments[idx] = { ...seg };
+    else this.contextSegments.push({ ...seg });
+  }
+
+  private async contextAdd(entry: ContextSegmentInput | (ModelMessageLike & { id?: string; pinned?: boolean })): Promise<void> {
+    if (!isRecord(entry) || !("content" in entry)) {
+      throw new InvalidArgumentError("context.add requires an entry with content", { subcode: "validation_failed" });
+    }
+    const e = entry as ContextSegmentInput & { role?: ContextSegment["role"] };
+    const id = typeof e.id === "string" && e.id !== "" ? e.id : `seg:${this.contextSegCounter++}`;
+    const resolved = this.resolveContextContent(e.content as ContextContentInput, e.role ?? "user");
+    this.upsertContextSegment({
+      id,
+      role: resolved.role,
+      content: resolved.text,
+      pinned: e.pinned === true,
+    });
+  }
+
+  private async contextPin(id: string, content: ContextContentInput, pinned: boolean): Promise<void> {
+    if (typeof id !== "string" || id === "") throw new InvalidArgumentError("context segment id must be a non-empty string", { subcode: "validation_failed" });
+    const resolved = this.resolveContextContent(content, pinned ? "system" : "user");
+    this.upsertContextSegment({ id, role: resolved.role, content: resolved.text, pinned });
+  }
+
+  private contextMessages(): readonly ContextSegment[] {
+    const pinned = this.contextSegments.filter((s) => s.pinned);
+    const evictable = this.contextSegments.filter((s) => !s.pinned);
+    return [...pinned, ...evictable].map((s) => ({ id: s.id, role: s.role, content: s.content, pinned: s.pinned }));
+  }
+
+  private contextRemove(id: string): boolean {
+    const idx = this.contextSegments.findIndex((s) => s.id === id);
+    if (idx < 0) return false;
+    this.contextSegments.splice(idx, 1);
+    return true;
+  }
+
+  private async contextTokens(tier?: ModelTier): Promise<ContextTokensResult> {
+    const effectiveTier = tier ?? this.defaultContextTier();
+    this.checkTier(effectiveTier);
+    const segments: ContextTokensSegment[] = [];
+    let total = 0;
+    for (const seg of this.contextSegments) {
+      const tokens = await this.modelCountTokens({ tier: effectiveTier, text: seg.content });
+      segments.push({ id: seg.id, tokens });
+      total += tokens;
+    }
+    return { totalTokens: total, segments };
+  }
+
+  private compactSummaryId(policy: CompactPolicy, evictedIds: string[]): string {
+    return `compact:${sha256Hex(canonicalBytes({ policy, evicted_ids: evictedIds })).slice(0, 12)}`;
+  }
+
+  private async contextCompact(policy: CompactPolicy, opts: CompactOptions = {}): Promise<CompactResult> {
+    if (!["sliding_window", "summarize_older_turns", "hierarchical_digest"].includes(policy)) {
+      throw new InvalidArgumentError(`unknown compact policy: ${String(policy)}`, { subcode: "validation_failed" });
+    }
+    const model = this.checkTier(opts.tier ?? this.defaultContextTier());
+    const limitMax = typeof this.limits["max_context_tokens"] === "number" ? (this.limits["max_context_tokens"] as number) : undefined;
+    const maxTokens = opts.maxTokens ?? opts.targetTokens ?? limitMax;
+    if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1)) {
+      throw new InvalidArgumentError("compact maxTokens must be a positive integer", { subcode: "validation_failed" });
+    }
+    if (opts.keepRecent !== undefined && (!Number.isInteger(opts.keepRecent) || opts.keepRecent < 0)) {
+      throw new InvalidArgumentError("compact keepRecent must be a non-negative integer", { subcode: "validation_failed" });
+    }
+    const preservePinned = opts.preservePinned ?? true;
+    const offload = opts.offloadToArtifact ?? true;
+    const snapshot = this.contextSegments.map((s) => ({ ...s }));
+    const target = {
+      policy,
+      tier: model,
+      max_tokens: maxTokens ?? null,
+      preserve_pinned: preservePinned,
+      offload_to_artifact: offload,
+      keep_recent: opts.keepRecent ?? null,
+      segments: snapshot.map((s) => ({ id: s.id, role: s.role, pinned: s.pinned, summary: s.summary === true, content: s.content })),
     };
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "context.compact");
+    const record = await this.runRecordedCommand<CompactRecord>("context.compact", stepPath, target, async () =>
+      this.compactLive(snapshot, { policy, model, maxTokens, preservePinned, offload, keepRecent: opts.keepRecent }, stepPath), { ordinal });
+    // Apply the window transformation locally (live and replay alike): the
+    // recorded result carries evicted ids + summary so replay rebuilds the
+    // exact post-compact window without re-running model/artifact wires.
+    for (const id of record.evictedIds) this.contextRemove(id);
+    if (record.summary !== undefined && record.summaryId !== undefined) {
+      this.upsertContextSegment({ id: record.summaryId, role: "system", content: record.summary, pinned: true, summary: true });
+    }
+    return {
+      policy,
+      beforeTokens: record.beforeTokens,
+      afterTokens: record.afterTokens,
+      evictedIds: record.evictedIds,
+      ...(record.summary !== undefined ? { summary: record.summary } : {}),
+      ...(record.artifactRef !== undefined && record.artifactRef !== null ? { artifactRef: record.artifactRef } : {}),
+    };
+  }
+
+  private async compactLive(
+    snapshot: Array<{ id: string; role: ContextSegment["role"]; content: string; pinned: boolean; summary?: boolean }>,
+    plan: { policy: CompactPolicy; model: string; maxTokens?: number | undefined; preservePinned: boolean; offload: boolean; keepRecent?: number | undefined },
+    stepPath: string,
+  ): Promise<CompactRecord> {
+    const tokenById = new Map<string, number>();
+    let beforeTokens = 0;
+    for (const seg of snapshot) {
+      const tokens = await this.countTokensPlainWire(plan.model, seg.content, stepPath);
+      tokenById.set(seg.id, tokens);
+      beforeTokens += tokens;
+    }
+    const pinnedTotal = snapshot.filter((s) => s.pinned).reduce((acc, s) => acc + (tokenById.get(s.id) ?? 0), 0);
+    if (plan.preservePinned && plan.maxTokens !== undefined && pinnedTotal > plan.maxTokens) {
+      throw new InvalidArgumentError(`pinned context segments alone (${pinnedTotal} tokens) exceed the compact target (${plan.maxTokens})`, {
+        subcode: "context_too_large",
+        details: { pinned_tokens: pinnedTotal, max_tokens: plan.maxTokens },
+      });
+    }
+    const evictableSegs = snapshot.filter((s) => !s.pinned);
+    const summarySegs = snapshot.filter((s) => s.summary === true);
+    const pinnedPlain = snapshot.filter((s) => s.pinned && s.summary !== true);
+    let ordered: typeof snapshot;
+    if (plan.policy === "hierarchical_digest") {
+      ordered = [...summarySegs, ...evictableSegs, ...(plan.preservePinned ? [] : pinnedPlain)];
+    } else {
+      ordered = [...evictableSegs, ...(plan.preservePinned ? [] : pinnedPlain)];
+    }
+    if (plan.keepRecent !== undefined && plan.keepRecent > 0) {
+      const protectedIds = new Set(evictableSegs.slice(-plan.keepRecent).map((s) => s.id));
+      ordered = ordered.filter((s) => !protectedIds.has(s.id));
+    }
+    let evict: typeof snapshot;
+    if (ordered.length === 0) {
+      return { beforeTokens, afterTokens: beforeTokens, evictedIds: [] };
+    }
+    if (plan.maxTokens !== undefined) {
+      evict = [];
+      let current = beforeTokens;
+      for (const seg of ordered) {
+        if (current <= plan.maxTokens) break;
+        evict.push(seg);
+        current -= tokenById.get(seg.id) ?? 0;
+      }
+    } else {
+      const count = plan.keepRecent !== undefined ? Math.max(0, ordered.length) : Math.ceil(ordered.length / 2);
+      evict = ordered.slice(0, count);
+    }
+    if (evict.length === 0) {
+      return { beforeTokens, afterTokens: beforeTokens, evictedIds: [] };
+    }
+    const evictedIds = evict.map((s) => s.id);
+    const evictedTokens = evict.reduce((acc, s) => acc + (tokenById.get(s.id) ?? 0), 0);
+    let artifactRef: ArtifactRef | null = null;
+    if (plan.offload) {
+      const rawTurns = canonicalize(evict.map((s) => ({ id: s.id, role: s.role, content: s.content, pinned: s.pinned })));
+      artifactRef = await this.artifactPutPlainWire(rawTurns, "application/json", undefined, [], {}, stepPath);
+    }
+    const offloadNote = artifactRef !== null ? ` offloaded to artifact ${artifactRef.$artifact}` : "";
+    let summary: string;
+    if (plan.policy === "sliding_window") {
+      summary = `[compacted ${evict.length} turn(s)${offloadNote}]`;
+    } else {
+      const instruction =
+        plan.policy === "hierarchical_digest"
+          ? "Combine the following earlier turns and prior digests into one hierarchical digest. Preserve facts, decisions, ids and open items. Plain text only."
+          : "Summarize the following earlier turns concisely. Preserve facts, decisions, ids and open items. Plain text only.";
+      const messages = [
+        { role: "system", content: instruction },
+        { role: "user", content: evict.map((s) => `${s.id} (${s.role}): ${s.content}`).join("\n") },
+      ];
+      const res = await this.session.request<Record<string, unknown>>("model.generate", { model: plan.model, messages }, {
+        stepPath,
+        idempotencyKey: this.deriveKey("model.generate", stepPath),
+        signal: this.abortSignal,
+      });
+      if (res["streaming"] === true) {
+        throw new ModelFailedError("compaction summarization returned a streaming result", { subcode: "streaming_unsupported" });
+      }
+      summary = this.contentToText(res["content"]);
+      if (summary.trim() === "") {
+        throw new ModelFailedError("compaction summarization returned an empty summary", { subcode: "compact_summary_empty" });
+      }
+      if (artifactRef !== null) summary += `\n[raw turns offloaded to artifact ${artifactRef.$artifact} sha256:${artifactRef.sha256}]`;
+    }
+    const summaryTokens = await this.countTokensPlainWire(plan.model, summary, stepPath);
+    return {
+      beforeTokens,
+      afterTokens: beforeTokens - evictedTokens + summaryTokens,
+      evictedIds,
+      summary,
+      summaryId: this.compactSummaryId(plan.policy, evictedIds),
+      artifactRef,
+    };
+  }
+
+  // ------------------------------------------------------------ M4 ui (ephemeral display, NOT recorded)
+
+  private buildUiLike(): UiLike {
+    return {
+      markdown: (text, opts) => uiMarkdown(text, opts),
+      codeBlock: (code, opts) => uiCodeBlock(code, opts),
+      codeDiff: (diff, opts) => uiCodeDiff(diff, opts),
+      callout: (text, opts) => uiCallout(text, opts),
+      citationList: (items, opts) => uiCitationList(items, opts),
+      metricCard: (label, value, opts) => uiMetricCard(label, value, opts),
+      dataTable: (columns, rows, opts) => uiDataTable(columns, rows, opts),
+      chart: (kind, data, opts) => uiChart(kind, data, opts),
+      keyValueList: (items, opts) => uiKeyValueList(items, opts),
+      statusBadge: (label, opts) => uiStatusBadge(label, opts),
+      stepTimeline: (steps, opts) => uiStepTimeline(steps, opts),
+      progressBar: (value, opts) => uiProgressBar(value, opts),
+      artifactPreview: (artifact, opts) => uiArtifactPreview(artifact, opts),
+      costSummary: (amountMinor, currency, opts) => uiCostSummary(amountMinor, currency, opts),
+      actionRow: (actions, opts) => uiActionRow(actions, opts),
+      approvalCard: (approvalId, prompt, opts) => uiApprovalCard(approvalId, prompt, opts),
+      inlineForm: (formId, fields, opts) => uiInlineForm(formId, fields, opts),
+      render: (component, opts) => this.uiRender(component, opts),
+      patch: (id, ops) => this.uiPatch(id, ops),
+      remove: (id) => this.uiRemove(id),
+    };
+  }
+
+  private trackRendered(components: readonly UiComponent[], mode: "replace" | "append"): void {
+    if (mode === "replace") {
+      this.renderedComponents.clear();
+      this.renderedOrder = [];
+    }
+    for (const c of components) {
+      if (typeof c.id === "string" && c.id !== "") {
+        if (!this.renderedComponents.has(c.id)) this.renderedOrder.push(c.id);
+        this.renderedComponents.set(c.id, c);
+      }
+    }
+  }
+
+  private async uiRender(input: UiComponent | readonly UiComponent[], opts: UiRenderOptions = {}): Promise<UiRenderResult> {
+    const list = (Array.isArray(input) ? [...input] : [input]) as UiComponent[];
+    if (list.length === 0) throw new InvalidArgumentError("ui.render requires at least one component", { subcode: "validation_failed" });
+    for (const c of list) {
+      assertNoSecret(c, "ui.render");
+      assertUiComponentShape(c);
+    }
+    const mode = opts.mode ?? "replace";
+    const ops = list.map((component, i) =>
+      i === 0 && mode === "replace" ? { op: "replace", component } : { op: "append", component });
+    const params: Record<string, unknown> = { ops, step_path: this.currentPath() };
+    if (opts.renderId !== undefined) params["render_id"] = opts.renderId;
+    const res = await this.session.request<Record<string, unknown>>("ui.render", params, { stepPath: this.currentPath() });
+    this.trackRendered(list, mode);
+    return { ...(typeof res["render_id"] === "string" ? { renderId: res["render_id"] as string } : {}) };
+  }
+
+  private async uiPatch(id: string, ops: readonly UiPatchOp[]): Promise<UiRenderResult> {
+    if (typeof id !== "string" || id === "") throw new InvalidArgumentError("ui.patch requires a non-empty component id", { subcode: "validation_failed" });
+    if (!Array.isArray(ops) || ops.length === 0) throw new InvalidArgumentError("ui.patch requires at least one op", { subcode: "validation_failed" });
+    const known = this.renderedComponents.get(id);
+    const allowed = known !== undefined ? COMPONENT_FIELDS[known.type] : ALL_COMPONENT_FIELDS;
+    const patch: Record<string, unknown> = {};
+    const removedFields = new Set<string>();
+    for (const opItem of ops) {
+      if (!isRecord(opItem) || !["replace", "add", "remove"].includes(opItem["op"] as string)) {
+        throw new InvalidArgumentError('ui.patch ops must be {op:"replace"|"add"|"remove", path, value?}', { subcode: "validation_failed" });
+      }
+      const path = opItem["path"];
+      const match = typeof path === "string" ? /^\/([A-Za-z_][A-Za-z0-9_]*)$/.exec(path) : null;
+      if (match === null) throw new InvalidArgumentError(`ui.patch path must be a single-segment pointer like "/text", got ${JSON.stringify(path)}`, { subcode: "validation_failed" });
+      const field = match[1] as string;
+      if (field === "type" || field === "id") throw new InvalidArgumentError(`ui.patch must not change "${field}"`, { subcode: "validation_failed" });
+      if (!allowed.includes(field)) {
+        throw new InvalidArgumentError(`ui.patch field "${field}" is not a known field${known !== undefined ? ` for component type ${known.type}` : ""}`, { subcode: "validation_failed" });
+      }
+      if (opItem["op"] === "remove") {
+        patch[field] = null;
+        removedFields.add(field);
+      } else {
+        if (!("value" in opItem)) throw new InvalidArgumentError(`ui.patch op for "${field}" requires a value`, { subcode: "validation_failed" });
+        assertNoSecret(opItem["value"], "ui.patch");
+        patch[field] = this.jsonCloneCheckedStrict(opItem["value"], "ui.patch value");
+        removedFields.delete(field);
+      }
+    }
+    assertNoSecret(patch, "ui.patch");
+    const params: Record<string, unknown> = { ops: [{ op: "update", id, patch }], step_path: this.currentPath() };
+    const res = await this.session.request<Record<string, unknown>>("ui.render", params, { stepPath: this.currentPath() });
+    if (known !== undefined) {
+      const merged: Record<string, unknown> = { ...(known as Record<string, unknown>) };
+      for (const [k, v] of Object.entries(patch)) {
+        if (removedFields.has(k)) delete merged[k];
+        else merged[k] = v;
+      }
+      this.renderedComponents.set(id, merged as unknown as UiComponent);
+    }
+    return { ...(typeof res["render_id"] === "string" ? { renderId: res["render_id"] as string } : {}) };
+  }
+
+  private async uiRemove(id: string): Promise<UiRenderResult> {
+    if (typeof id !== "string" || id === "") throw new InvalidArgumentError("ui.remove requires a non-empty component id", { subcode: "validation_failed" });
+    if (!this.renderedComponents.has(id)) {
+      throw new InvalidArgumentError(`ui.remove: unknown component id "${id}" (must have been rendered by this run)`, { subcode: "validation_failed" });
+    }
+    this.renderedComponents.delete(id);
+    this.renderedOrder = this.renderedOrder.filter((x) => x !== id);
+    const remaining = this.renderedOrder.map((x) => this.renderedComponents.get(x) as UiComponent);
+    let ops: Array<Record<string, unknown>>;
+    if (remaining.length > 0) {
+      ops = remaining.map((component, i) => (i === 0 ? { op: "replace", component } : { op: "append", component }));
+    } else {
+      // agent-ui RenderOp has no remove variant; the update patch object is
+      // additionalProperties-tolerant, so __removed is the extension marker.
+      // Tracked components without ids are not represented in this tree.
+      ops = [{ op: "update", id, patch: { __removed: true } }];
+    }
+    const params: Record<string, unknown> = { ops, step_path: this.currentPath() };
+    const res = await this.session.request<Record<string, unknown>>("ui.render", params, { stepPath: this.currentPath() });
+    return { ...(typeof res["render_id"] === "string" ? { renderId: res["render_id"] as string } : {}) };
+  }
+
+  // ------------------------------------------------------------ M4 notify + secrets
+
+  private async notifyUserImpl(opts: NotifyUserOptions): Promise<NotifyResult> {
+    assertNoSecret(opts, "notify.user");
+    const title = typeof opts?.title === "string" ? opts.title : undefined;
+    const body = typeof opts?.body === "string" ? opts.body : undefined;
+    if ((title !== undefined && opts.title !== title) || (body !== undefined && opts.body !== body)) {
+      throw new InvalidArgumentError("notify.user title/body must be strings", { subcode: "validation_failed" });
+    }
+    if ((title === undefined || title === "") && (body === undefined || body === "")) {
+      throw new InvalidArgumentError("notify.user requires a non-empty title or body", { subcode: "validation_failed" });
+    }
+    const severity = opts.severity ?? "info";
+    if (!["info", "success", "warning", "error"].includes(severity)) {
+      throw new InvalidArgumentError(`notify.user severity must be info|success|warning|error, got ${String(severity)}`, { subcode: "validation_failed" });
+    }
+    const message = title !== undefined && title !== "" && body !== undefined && body !== "" ? `${title}\n${body}` : ((title ?? body) as string);
+    const stepPath = this.currentPath();
+    const ordinal = this.peekOrdinal(stepPath, "notify.user");
+    const res = await this.runRecordedCommand<{ notification_id: string }>(
+      "notify.user",
+      stepPath,
+      { message, severity },
+      async () => {
+        const wire = await this.session.request<Record<string, unknown>>("notify.user", { message, severity }, {
+          stepPath,
+          idempotencyKey: this.deriveKey("notify.user", stepPath),
+          signal: this.abortSignal,
+        });
+        return { notification_id: typeof wire["notification_id"] === "string" ? (wire["notification_id"] as string) : "" };
+      },
+      { ordinal },
+    );
+    return { notificationId: res.notification_id };
+  }
+
+  private async secretGetImpl(name: unknown, opts?: { purpose?: string; required?: boolean }): Promise<SecretHandle> {
+    void opts?.required; // App.C: no existence oracle; host denies uniformly.
+    if (typeof name !== "string" || name.trim() === "") {
+      throw new InvalidArgumentError("secrets.get requires a non-empty secret name", { subcode: "validation_failed" });
+    }
+    const params: Record<string, unknown> = { secret_name: name };
+    if (typeof opts?.purpose === "string" && opts.purpose !== "") params["purpose"] = opts.purpose;
+    // Dedupe-exempt (R-4/R-14): never recorded, re-minted per attempt.
+    const res = await this.session.request<Record<string, unknown>>("secret.get", params, { signal: this.abortSignal });
+    const handleId = res["handle_id"];
+    if (typeof handleId !== "string" || handleId === "") {
+      throw new AgentStoreError("protocol_error", "secret.get response carried no handle_id", { subcode: "missing_handle_id" });
+    }
+    return new SecretHandle(handleId, name);
   }
 
   get metrics(): AgentContext<I>["metrics"] {
@@ -3667,32 +5426,13 @@ export class AgentContextImpl<I> implements AgentContext<I> {
     };
   }
 
-  async notifyUser(): Promise<never> {
-    throw unsupportedNow("notifyUser");
+  async notifyUser(opts: NotifyUserOptions): Promise<NotifyResult> {
+    return this.notifyUserImpl(opts);
   }
 
   async sendSignal(): Promise<never> {
     throw unsupportedNow("sendSignal");
   }
-}
-
-function memoryNamespaceStub(): unknown {
-  const fail = async (): Promise<never> => {
-    throw unsupportedNow("memory.*");
-  };
-  return { get: fail, put: fail, cas: fail, delete: fail, list: fail, query: fail };
-}
-
-function memoryStub(): Record<string, never> {
-  const ns = memoryNamespaceStub();
-  return { run: ns, session: ns, user: ns, agent: ns, team: ns } as unknown as Record<string, never>;
-}
-
-function artifactsStub(): Record<string, never> {
-  const fail = async (): Promise<never> => {
-    throw unsupportedNow("artifacts.*");
-  };
-  return { put: fail, get: fail, getStream: fail, list: fail, delete: fail, ref: fail, getRange: fail } as unknown as Record<string, never>;
 }
 
 export { CancelledError };

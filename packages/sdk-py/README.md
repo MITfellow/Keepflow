@@ -60,9 +60,33 @@ next command (recorded markers win on replay);
 command boundaries (raises `ContinueAsNewSignal`); and checkpoint mode
 (`define_agent(..., execution_mode="checkpoint")` + `ctx.checkpoint(state)`
 over `checkpoint.save`, step memoization off). Child awaiting
-(`ctx.child(id)`, `run.await`) is implemented; child spawning, memory,
-artifacts, secrets, budget and input requests remain typed
-`UnsupportedError` stubs (M4+).
+(`ctx.child(id)`, `run.await`) is implemented; child spawning, budget
+and input requests remain typed `UnsupportedError` stubs (M5+).
+
+M4 adds (`context.py`, 05 section 6 + App.C): `ctx.memory` namespace
+handles (`run/session/user/agent/team` with async
+`get/put/cas/delete/list/query`, flat `ctx.memory.get(...)` helpers,
+and `export_user()` over `memory.export`) as recorded commands —
+deterministic `memory.*#n` paths resolved from history/step cache in
+durable mode, fingerprint idempotency keys on the wire, JSON values
+gated via canonicalize (`InvalidArgumentError` when unserializable),
+security `labels` plus discovery `memory_labels` propagated (union
+with a value's `__arp_labels__`), CAS conflicts mapped to
+`PreconditionFailedError` subcode `cas_conflict`, and query hits
+carrying provenance; `ctx.artifacts` (`put` accepts bytes/str/
+async-iter/JSON/spillover, dual-encoded `$bytes_base64` envelope +
+`content_base64` for host compat, `get` with offset/length ranges,
+`get_stream`/`get_range`/`get_text`, `list`/`delete`, and a `ref`
+helper returning the exact `{"$artifact", "sha256", "bytes"}`
+spillover dict); `ctx.ui` builders for all 17 agent-ui catalogue
+components returning schema-shaped dicts, plus `render`/`patch`/
+`remove` over `ui.render` and `notify_user`; `ctx.context` pinned/
+evictable segments with a token tracker labelled `wire` or
+`estimate` (never silent) and a recorded `compact` step (artifact
+offload of evicted raw turns, then `model.generate` summary); and
+handle-only `ctx.secrets` (`SecretHandle` serializes as
+`{"$secret_ref": id}` only inside tool args — exposure in log/ui/
+model raises `SecretExposureError`).
 
 Run tests (no install needed; `src/` is put on the path by the tests):
 

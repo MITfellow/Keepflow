@@ -19,15 +19,28 @@ rollover, and checkpoint mode (step memoization off). Replay: a
 recorded completion in history (timer fired, signal delivered,
 approval resolved, patch marker, checkpoint written, …) resolves the
 corresponding call without re-issuing the wire command or waiting.
-Memory/artifacts/secrets/children-spawn remain typed stubs (M4+).
+M4 surfaces (04 rows 4-6, 05 section 6, App.C): ``ctx.memory``
+(namespaces run/session/user/agent/team get/put/cas/delete/list/query
+plus flat helpers and ``export_user``; recorded-command replay like
+timers), ``ctx.artifacts`` (put bytes/str/async-iter/JSON/spillover,
+get with offset/length, list/delete, spillover ``ref`` helper),
+``ctx.ui`` (17 catalogue builders matching agent-ui.schema.json,
+``render``/``patch``/``remove`` over ``ui.render``, ``notify_user``),
+``ctx.context`` (pinned/evictable segments, wire-or-estimate token
+budget labelled by source, recorded ``compact`` with artifact
+offload), and handle-only ``ctx.secrets`` (``SecretHandle`` serializes
+as ``{"$secret_ref": id}`` only in tool args; exposure in log/ui/model
+raises). Children-spawn/request-input remain typed stubs (M5+).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import copy
 import dataclasses
 from collections import deque
+import hashlib
 import inspect
 import json
 import re
@@ -36,28 +49,38 @@ import typing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, ClassVar, Optional
 from uuid import UUID
 
-from .canonical import canonicalize, fingerprint_command
+from .canonical import canonical_bytes, canonicalize, fingerprint_command, sha256_hex
 from .errors import (
     AgentStoreError,
     AgentValidationError,
     ApprovalDeniedError,
     ApprovalExpiredError,
     ApprovalTimeoutError,
+    ArtifactNotFoundError,
+    ArtifactRangeInvalidError,
     ChildAgentFailedError,
     IdempotencyKeyRequiredError,
+    InvalidArgumentError,
+    MemoryCasConflictError,
     ModelOutputInvalidError,
     ModelTierNotDeclaredError,
+    NotFoundError,
     PermissionDeniedError,
+    PreconditionFailedError,
     ProtocolError,
     SagaIncompleteError,
+    SecretDeniedError,
+    SecretExposureError,
     StepFailedError,
     StepTimeoutError,
+    TaintViolationError,
     ToolNotDeclaredError,
     UnsupportedError,
     WaitTimeoutError,
+    error_body_from_wire,
 )
 from .prng import DetRandom, create_det_random
 
@@ -90,6 +113,22 @@ __all__ = [
     "extract_anchor",
     "parse_anchor_value",
     "TIER_ALIASES",
+    "SecretHandle",
+    "ArtifactRef",
+    "MemoryEntry",
+    "MemoryWriteResult",
+    "MemoryListEntry",
+    "MemoryListResult",
+    "MemoryQueryResult",
+    "MemoryExport",
+    "ArtifactListResult",
+    "ContextEntry",
+    "TokenCount",
+    "CompactResult",
+    "NotifyResult",
+    "M4HistoryCache",
+    "extract_m4_history",
+    "spillover_ref",
 ]
 
 TIER_ALIASES = {"fast": "fast-small", "reasoning": "deep-reasoning"}
@@ -103,12 +142,137 @@ def _unsupported(what: str) -> UnsupportedError:
 
 
 # ---------------------------------------------------------------------------
+# M4 opaque handle types: secrets (ADR-0014) and artifact spillover refs
+# (common.schema.json ArtifactRef: exactly {$artifact, sha256, bytes}).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SecretHandle:
+    """Opaque secret reference from ``secret.get`` (App.C: no ``.value``,
+    no ``.present``). Serializes only as ``{"$secret_ref": handle_id}``
+    in declared tool credential slots; ``repr``/``str`` never reveal it."""
+
+    _handle_id: str = field(repr=False)
+    __arp_labels__: ClassVar[tuple[str, ...]] = ("secret",)
+
+    @property
+    def handle_id(self) -> str:
+        return self._handle_id
+
+    @property
+    def id(self) -> str:
+        return self._handle_id
+
+    def to_wire(self) -> dict[str, str]:
+        return {"$secret_ref": self._handle_id}
+
+    serialize = to_wire
+
+    def __repr__(self) -> str:
+        return "SecretHandle(***)"
+
+    __str__ = __repr__
+
+
+@dataclass
+class ArtifactRef:
+    """Typed artifact reference. ``to_wire()`` is the exact 3-key
+    spillover object receivers verify against fetched content."""
+
+    artifact_id: str = ""
+    sha256: str = ""
+    bytes: int = 0
+    media_type: Optional[str] = None
+    filename: Optional[str] = None
+    created_at: Optional[str] = None
+    labels: list[str] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def id(self) -> str:
+        return self.artifact_id
+
+    @property
+    def size_bytes(self) -> int:
+        return self.bytes
+
+    @property
+    def size(self) -> int:
+        return self.bytes
+
+    @property
+    def content_type(self) -> Optional[str]:
+        return self.media_type
+
+    @property
+    def name(self) -> Optional[str]:
+        return self.filename
+
+    def to_wire(self) -> dict[str, Any]:
+        if not isinstance(self.artifact_id, str) or not self.artifact_id:
+            raise AgentValidationError("artifact ref requires a non-empty artifact_id")
+        if not isinstance(self.sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", self.sha256 or ""):
+            raise AgentValidationError(
+                "artifact ref requires a lowercase hex64 sha256",
+                details={"artifact_id": self.artifact_id},
+            )
+        if not isinstance(self.bytes, int) or isinstance(self.bytes, bool) or self.bytes < 0:
+            raise AgentValidationError("artifact ref requires a non-negative integer bytes")
+        return {"$artifact": self.artifact_id, "sha256": self.sha256, "bytes": self.bytes}
+
+    as_dict = to_wire
+    ref_dict = to_wire
+
+    def __getitem__(self, key: str) -> Any:
+        aliases = {
+            "$artifact": self.artifact_id,
+            "artifact_id": self.artifact_id,
+            "id": self.artifact_id,
+            "sha256": self.sha256,
+            "bytes": self.bytes,
+            "media_type": self.media_type,
+            "content_type": self.media_type,
+            "filename": self.filename,
+            "created_at": self.created_at,
+            "labels": self.labels,
+        }
+        if key in aliases:
+            return aliases[key]
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+
+def spillover_ref(artifact_id: str, sha256: str, size_bytes: int) -> dict[str, Any]:
+    """Build the exact spillover dict ``{"$artifact", "sha256", "bytes"}``."""
+    return ArtifactRef(artifact_id=artifact_id, sha256=sha256, bytes=size_bytes).to_wire()
+
+
+def _is_spillover_ref(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and set(value.keys()) == {"$artifact", "sha256", "bytes"}
+        and isinstance(value.get("$artifact"), str)
+        and bool(value.get("$artifact"))
+    )
+
+
+# ---------------------------------------------------------------------------
 # JSON conversion / schema helpers (stdlib only)
 # ---------------------------------------------------------------------------
 
 
 def to_json_value(value: Any, path: str = "$") -> Any:
     """Convert a Python value to a strict JSON value or raise."""
+    if isinstance(value, SecretHandle):
+        raise SecretExposureError(
+            "secret handles must not be exposed outside declared tool credential slots",
+            subcode="secret_exposure",
+            details={"surface": "json"},
+        )
+    if isinstance(value, ArtifactRef):
+        return value.to_wire()
     if value is None or isinstance(value, (bool, str)):
         return value
     if isinstance(value, int):
@@ -136,6 +300,7 @@ def to_json_value(value: Any, path: str = "$") -> Any:
         return {
             f.name: to_json_value(getattr(value, f.name), f"{path}.{f.name}")
             for f in dataclasses.fields(value)
+            if f.name != "__arp_labels__"
         }
     model_dump = getattr(value, "model_dump", None)
     if callable(model_dump):
@@ -144,6 +309,208 @@ def to_json_value(value: Any, path: str = "$") -> Any:
         f"{path}: {type(value).__name__} is not a JSON value "
         "(use dict/list/primitives or a dataclass)"
     )
+
+
+_SECURITY_LABELS = frozenset({"secret", "tainted", "pii", "trusted"})
+
+
+def _branded_labels(value: Any) -> list[str]:
+    """Labels carried by a branded value via ``__arp_labels__`` (App.C)."""
+    raw: Any = getattr(value, "__arp_labels__", None)
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return [raw]
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        out: list[str] = []
+        for item in raw:
+            if not isinstance(item, str):
+                raise AgentValidationError("__arp_labels__ entries must be strings")
+            out.append(item)
+        return out
+    raise AgentValidationError("__arp_labels__ must be a string or iterable of strings")
+
+
+def _validate_security_labels(labels: list[str]) -> list[str]:
+    for label in labels:
+        if label not in _SECURITY_LABELS:
+            raise InvalidArgumentError(
+                f"unknown security label {label!r} (allowed: {sorted(_SECURITY_LABELS)})",
+                details={"label": label},
+            )
+    seen: set[str] = set()
+    out: list[str] = []
+    for label in labels:
+        if label not in seen:
+            seen.add(label)
+            out.append(label)
+    return out
+
+
+def _split_labels_opt(explicit: Any, branded_source: Any = None) -> tuple[list[str], Optional[dict[str, str]]]:
+    """Split a labels opt into (security labels, entry-labels map).
+
+    List/tuple/set form is the wire security-label enum; dict form is
+    the 05 entry/query label map. Branded ``__arp_labels__`` on the
+    value union into the security list.
+    """
+    branded = _validate_security_labels(_branded_labels(branded_source)) if branded_source is not None else []
+    if explicit is None:
+        return branded, None
+    if isinstance(explicit, dict):
+        entry: dict[str, str] = {}
+        for key, item in explicit.items():
+            if not isinstance(key, str) or not key or not isinstance(item, str):
+                raise InvalidArgumentError("labels map keys and values must be non-empty strings")
+            entry[key] = item
+        return branded, entry
+    if isinstance(explicit, str):
+        seq = [explicit]
+    elif isinstance(explicit, (list, tuple, set, frozenset)):
+        seq = list(explicit)
+    else:
+        raise InvalidArgumentError("labels must be a list of security labels or a str->str map")
+    for item in seq:
+        if not isinstance(item, str):
+            raise InvalidArgumentError("labels entries must be strings")
+    merged = _validate_security_labels([str(i) for i in seq] + branded)
+    return merged, None
+
+
+def _labels_wire_params(explicit: Any, branded_source: Any = None) -> dict[str, Any]:
+    """Wire label fields for memory.put/cas and artifact.put params.
+
+    Security labels ride ``labels`` (string[] enum); discovery label
+    maps ride ``memory_labels`` (the key the runtime host tolerates and
+    the TS SDK sends) — never in ``labels``, which hosts validate as
+    the security-label enum.
+    """
+    security, entry = _split_labels_opt(explicit, branded_source)
+    if entry is not None:
+        params: dict[str, Any] = {"memory_labels": dict(entry)}
+        if security:
+            params["labels"] = list(security)
+        return params
+    if explicit is not None or security:
+        return {"labels": list(security)}
+    return {}
+
+
+def _contains_secret(value: Any, _seen: Optional[set[int]] = None) -> bool:
+    if isinstance(value, SecretHandle):
+        return True
+    if isinstance(value, dict) and set(value.keys()) == {"$secret_ref"}:
+        return True
+    if _seen is None:
+        _seen = set()
+    ident = id(value)
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        if ident in _seen:
+            return False
+        _seen.add(ident)
+        items: Any = value.values() if isinstance(value, dict) else list(value)
+        return any(_contains_secret(item, _seen) for item in items)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        if ident in _seen:
+            return False
+        _seen.add(ident)
+        return any(_contains_secret(getattr(value, f.name), _seen) for f in dataclasses.fields(value))
+    return False
+
+
+def _assert_no_secret(value: Any, surface: str) -> None:
+    """Exposure guard (ADR-0014): secret handles/${secret_ref} objects are
+    valid ONLY in declared tool credential slots — never log/ui/model."""
+    if _contains_secret(value):
+        raise SecretExposureError(
+            "secret material must not be exposed outside a declared tool credential slot",
+            subcode="secret_exposure",
+            details={"surface": surface},
+        )
+
+
+def _wire_json(value: Any, path: str = "$", _seen: Optional[set[int]] = None) -> Any:
+    """Convert to a wire JSON value, serializing M4 handles correctly.
+
+    SecretHandle -> {"$secret_ref": id}; ArtifactRef -> spillover dict.
+    Raises AgentValidationError (an InvalidArgumentError) on any value
+    that is not JSON-representable, including circular structures.
+    """
+    if isinstance(value, SecretHandle):
+        return value.to_wire()
+    if isinstance(value, ArtifactRef):
+        return value.to_wire()
+    if value is None or isinstance(value, (bool, str, int)):
+        return value
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise AgentValidationError(f"{path}: non-finite number is not a JSON value")
+        return value
+    if _seen is None:
+        _seen = set()
+    ident = id(value)
+    if isinstance(value, Enum):
+        return _wire_json(value.value, path, _seen)
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, dict):
+        if ident in _seen:
+            raise AgentValidationError(f"{path}: circular structure is not a JSON value")
+        _seen.add(ident)
+        try:
+            out: dict[str, Any] = {}
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise AgentValidationError(f"{path}: object keys must be strings")
+                out[key] = _wire_json(item, f"{path}.{key}", _seen)
+            return out
+        finally:
+            _seen.discard(ident)
+    if isinstance(value, (list, tuple)):
+        if ident in _seen:
+            raise AgentValidationError(f"{path}: circular structure is not a JSON value")
+        _seen.add(ident)
+        try:
+            return [_wire_json(item, f"{path}[{i}]", _seen) for i, item in enumerate(value)]
+        finally:
+            _seen.discard(ident)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        if ident in _seen:
+            raise AgentValidationError(f"{path}: circular structure is not a JSON value")
+        _seen.add(ident)
+        try:
+            return {
+                f.name: _wire_json(getattr(value, f.name), f"{path}.{f.name}", _seen)
+                for f in dataclasses.fields(value)
+                if f.name != "__arp_labels__"
+            }
+        finally:
+            _seen.discard(ident)
+    model_dump = getattr(value, "model_dump", None)
+    if callable(model_dump):
+        return _wire_json(model_dump(), path, _seen)
+    raise AgentValidationError(
+        f"{path}: {type(value).__name__} is not a JSON value "
+        "(use dict/list/primitives or a dataclass)"
+    )
+
+
+def _validate_json_value(value: Any, what: str = "value") -> Any:
+    """JSON-serializability gate via canonicalize (memory/artifact values).
+
+    Unserializable values raise InvalidArgumentError before any wire
+    call; the returned value is the plain wire-JSON form.
+    """
+    try:
+        wire = _wire_json(value)
+        canonicalize(wire)
+    except AgentValidationError:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise InvalidArgumentError(f"{what} is not JSON-serializable: {exc}") from exc
+    return wire
 
 
 def _json_equal(left: Any, right: Any) -> bool:
@@ -807,6 +1174,74 @@ def extract_m3_history(events: Optional[list[Any]]) -> M3HistoryCache:
 
 
 # ---------------------------------------------------------------------------
+# M4 history extraction (memory/artifact recorded commands, tolerant of
+# wire shapes: steps keyed by our allocated paths memory.*#n / artifact.*#n,
+# "{kind: memory.put.completed, step_path, payload|result}", and
+# command.scheduled envelopes with semantic type in payload).
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class M4HistoryCache:
+    """Recorded M4 completions extracted from a history prefix."""
+
+    memory_by_path: dict[str, dict[str, Any]] = field(default_factory=dict)
+    memory_by_op: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    artifacts_by_path: dict[str, dict[str, Any]] = field(default_factory=dict)
+    artifacts_by_op: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+
+
+def extract_m4_history(events: Optional[list[Any]]) -> M4HistoryCache:
+    """Extract recorded memory/artifact completions from history events."""
+    cache = M4HistoryCache()
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        kind = _event_kind(event)
+        low = kind.lower()
+        if "scheduled" in low and "completed" not in low:
+            continue
+        merged = _event_merge(event)
+        path = _step_path_of(event, merged)
+        cmd_type = str(merged.get("command_type") or merged.get("command") or "")
+        payload_raw: Any = event.get("payload")
+        payload: dict[str, Any] = payload_raw if isinstance(payload_raw, dict) else {}
+        if "scheduled" in kind:
+            cmd_type = cmd_type or str(payload.get("type") or "")
+        op = ""
+        for candidate in (cmd_type, str(payload.get("type") or "")):
+            if candidate.startswith("memory.") or candidate.startswith("artifact."):
+                op = candidate
+                break
+        if not op and path:
+            for element in path.split("/"):
+                if element.startswith("memory.") or element.startswith("artifact."):
+                    op = re.sub(r"#\d+$", "", element)
+                    break
+        if not op:
+            for needle, prefix in (("memory", "memory."), ("artifact", "artifact.")):
+                if needle in low:
+                    op = prefix + "get"
+                    break
+        if not op.startswith(("memory.", "artifact.")):
+            continue
+        if "completed" not in low and "result" not in merged and "error" not in merged:
+            # Tolerant resume shapes: an explicit result/error field with a
+            # memory/artifact path is accepted (step-cache extractor rule).
+            if not path:
+                continue
+        entry = dict(merged)
+        if path:
+            entry.setdefault("step_path", path)
+        by_path = cache.memory_by_path if op.startswith("memory.") else cache.artifacts_by_path
+        by_op = cache.memory_by_op if op.startswith("memory.") else cache.artifacts_by_op
+        by_op.setdefault(op, []).append(entry)
+        if path:
+            by_path[path] = entry
+    return cache
+
+
+# ---------------------------------------------------------------------------
 # M3 public value types
 # ---------------------------------------------------------------------------
 
@@ -1206,6 +1641,306 @@ class RerankResult:
 
 
 # ---------------------------------------------------------------------------
+# M4 public value types (memory / artifacts / context / ui notify)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class MemoryEntry:
+    """One memory entry; ``etag`` is the wire CAS token (``version``)."""
+
+    key: str = ""
+    value: Any = None
+    etag: str = ""
+    namespace: str = ""
+    labels: list[str] = field(default_factory=list)
+    provenance: dict[str, Any] = field(default_factory=dict)
+    score: Optional[float] = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def version(self) -> str:
+        return self.etag
+
+    def __getitem__(self, key: str) -> Any:
+        if key in ("key", "value", "etag", "version", "namespace", "labels", "provenance", "score"):
+            return self.etag if key == "version" else getattr(self, key)
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+
+@dataclass
+class MemoryWriteResult:
+    key: str = ""
+    etag: str = ""
+    namespace: str = ""
+    labels: list[str] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def version(self) -> str:
+        return self.etag
+
+    def __getitem__(self, key: str) -> Any:
+        if key in ("key", "etag", "version", "namespace", "labels"):
+            return self.etag if key == "version" else getattr(self, key)
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+
+@dataclass
+class MemoryListEntry:
+    key: str = ""
+    etag: str = ""
+    namespace: str = ""
+    labels: list[str] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def version(self) -> str:
+        return self.etag
+
+    def __getitem__(self, key: str) -> Any:
+        if key in ("key", "etag", "version", "namespace", "labels"):
+            return self.etag if key == "version" else getattr(self, key)
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+
+@dataclass
+class MemoryListResult:
+    entries: list[MemoryListEntry] = field(default_factory=list)
+    next_cursor: Optional[str] = None
+    namespace: str = ""
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def items(self) -> list[MemoryListEntry]:
+        return self.entries
+
+    def __iter__(self) -> Any:
+        return iter(self.entries)
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            if key in ("entries", "items"):
+                return self.entries
+            if key in ("next_cursor", "nextCursor"):
+                return self.next_cursor
+            if key == "namespace":
+                return self.namespace
+            if key in self.raw:
+                return self.raw[key]
+            raise KeyError(key)
+        return self.entries[key]
+
+
+@dataclass
+class MemoryQueryResult:
+    """Deterministic recorded query snapshot (05 section 6.2)."""
+
+    hits: list[MemoryEntry] = field(default_factory=list)
+    next_cursor: Optional[str] = None
+    namespace: str = ""
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def items(self) -> list[MemoryEntry]:
+        return self.hits
+
+    @property
+    def entries(self) -> list[MemoryEntry]:
+        return self.hits
+
+    def __iter__(self) -> Any:
+        return iter(self.hits)
+
+    def __len__(self) -> int:
+        return len(self.hits)
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            if key in ("hits", "items", "entries"):
+                return self.hits
+            if key in ("next_cursor", "nextCursor"):
+                return self.next_cursor
+            if key == "namespace":
+                return self.namespace
+            if key in self.raw:
+                return self.raw[key]
+            raise KeyError(key)
+        return self.hits[key]
+
+
+@dataclass
+class MemoryExport:
+    export_id: str = ""
+    namespace: str = ""
+    artifact_ref: Optional[dict[str, Any]] = None
+    items: list[MemoryEntry] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def artifact(self) -> Optional[dict[str, Any]]:
+        return self.artifact_ref
+
+    def __getitem__(self, key: str) -> Any:
+        if key in ("export_id", "namespace", "artifact_ref", "artifact", "items"):
+            return self.artifact_ref if key == "artifact" else getattr(self, key)
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+
+@dataclass
+class ArtifactListResult:
+    items: list[ArtifactRef] = field(default_factory=list)
+    next_cursor: Optional[str] = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def entries(self) -> list[ArtifactRef]:
+        return self.items
+
+    def __iter__(self) -> Any:
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            if key in ("items", "entries"):
+                return self.items
+            if key in ("next_cursor", "nextCursor"):
+                return self.next_cursor
+            if key in self.raw:
+                return self.raw[key]
+            raise KeyError(key)
+        return self.items[key]
+
+
+@dataclass
+class ContextEntry:
+    """One ``ctx.context`` segment (pinned entries are never evicted)."""
+
+    id: str = ""
+    role: str = "user"
+    content: str = ""
+    pinned: bool = False
+    label: Optional[str] = None
+    tokens: Optional[int] = None
+    token_source: Optional[str] = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def name(self) -> Optional[str]:
+        return self.label
+
+    @property
+    def estimate(self) -> bool:
+        return self.token_source == "estimate"
+
+    def __getitem__(self, key: str) -> Any:
+        if key in ("id", "role", "content", "pinned", "label", "name", "tokens", "token_source"):
+            return self.label if key == "name" else getattr(self, key)
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"role": self.role, "content": self.content, "pinned": self.pinned}
+        if self.id:
+            out["id"] = self.id
+        if self.label is not None:
+            out["label"] = self.label
+        return out
+
+
+@dataclass
+class TokenCount:
+    """Token count with its source labelled — never silent estimates."""
+
+    tokens: int = 0
+    source: str = "estimate"
+    estimate: bool = True
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    def __int__(self) -> int:
+        return self.tokens
+
+    def __getitem__(self, key: str) -> Any:
+        if key in ("tokens", "source", "estimate", "token_source"):
+            return self.source if key == "token_source" else getattr(self, key)
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+
+@dataclass
+class CompactResult:
+    before_tokens: int = 0
+    after_tokens: int = 0
+    artifact_ref: Optional[dict[str, Any]] = None
+    evicted_segment_ids: list[str] = field(default_factory=list)
+    summary: Optional[str] = None
+    policy: str = ""
+    estimate: bool = False
+    source: str = "wire"
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def artifact(self) -> Optional[dict[str, Any]]:
+        return self.artifact_ref
+
+    @property
+    def evicted(self) -> list[str]:
+        return self.evicted_segment_ids
+
+    def __getitem__(self, key: str) -> Any:
+        aliases = {
+            "before_tokens": self.before_tokens,
+            "beforeTokens": self.before_tokens,
+            "after_tokens": self.after_tokens,
+            "afterTokens": self.after_tokens,
+            "artifact_ref": self.artifact_ref,
+            "artifactRef": self.artifact_ref,
+            "artifact": self.artifact_ref,
+            "evicted_segment_ids": self.evicted_segment_ids,
+            "summary": self.summary,
+            "policy": self.policy,
+            "estimate": self.estimate,
+            "source": self.source,
+        }
+        if key in aliases:
+            return aliases[key]
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+
+@dataclass
+class NotifyResult:
+    notification_id: str = ""
+    message: str = ""
+    severity: str = "info"
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    def __getitem__(self, key: str) -> Any:
+        if key in ("notification_id", "message", "severity"):
+            return getattr(self, key)
+        if key in self.raw:
+            return self.raw[key]
+        raise KeyError(key)
+
+
+# ---------------------------------------------------------------------------
 # Duration handling: timedelta at edges, numeric = milliseconds (App.C).
 # ---------------------------------------------------------------------------
 
@@ -1315,7 +2050,9 @@ class _ToolsHandle:
         payload = args if args is not None else input
         if payload is None:
             payload = {}
-        payload_json = to_json_value(payload)
+        # Declared credential slots are the one place SecretHandle may
+        # appear ({"$secret_ref": id}); ArtifactRef spills to its dict.
+        payload_json = _wire_json(payload)
         if tier == "idempotent_with_key" and not idempotency_key:
             raise IdempotencyKeyRequiredError(
                 f"tool {name!r} is idempotent_with_key and requires idempotency_key",
@@ -1340,11 +2077,16 @@ class _ToolsHandle:
             raise _unsupported("tools.call without a connected host client")
 
         await ctx._flush_patch_markers()
+        tool_labels = _validate_security_labels(_branded_labels(payload))
+        request_kwargs: dict[str, Any] = {}
+        if tool_labels:
+            request_kwargs["labels"] = tool_labels
         result = await ctx._client.request(
             "tool.call",
             params,
             idempotency_key=wire_key,
             step_path=step_path,
+            **request_kwargs,
         )
         value: Any
         if isinstance(result, dict) and result.get("streaming") and result.get("stream_id"):
@@ -1381,6 +2123,8 @@ class _ModelHandle:
 
     @staticmethod
     def _messages(prompt: Any, messages: Any) -> list[dict[str, Any]]:
+        _assert_no_secret(prompt, "model")
+        _assert_no_secret(messages, "model")
         out: list[dict[str, Any]] = []
         if messages is not None:
             for item in messages:
@@ -1388,17 +2132,21 @@ class _ModelHandle:
                     out.append({"role": "user", "content": item})
                 elif isinstance(item, dict):
                     out.append({"role": str(item.get("role") or "user"), "content": item.get("content", "")})
+                elif hasattr(item, "role") and hasattr(item, "content"):
+                    out.append({"role": str(getattr(item, "role")), "content": getattr(item, "content")})
                 else:
                     out.append({"role": "user", "content": str(item)})
             return out
         if prompt is not None:
-            return [{"role": "user", "content": prompt}]
+            content_prompt = getattr(prompt, "content", prompt) if not isinstance(prompt, str) else prompt
+            return [{"role": "user", "content": content_prompt}]
         return []
 
     async def _wire_generate(
         self, *, tier: str, model: Optional[str], msgs: list[dict[str, Any]],
         extra: Optional[dict[str, Any]] = None,
     ) -> Any:
+        _assert_no_secret(msgs, "model")
         ctx = self._ctx
         if ctx._client is None:
             raise _unsupported("model calls without a connected host client")
@@ -1543,6 +2291,7 @@ class _ModelHandle:
 
     async def embed(self, *, tier: str = "balanced", inputs: Any = None, input: Any = None, model: Optional[str] = None, **kwargs: Any) -> EmbedResult:
         self._check_tier(tier)
+        _assert_no_secret(inputs if inputs is not None else input, "model")
         values = inputs if inputs is not None else input
         if isinstance(values, str):
             values = [values]
@@ -1563,6 +2312,8 @@ class _ModelHandle:
 
     async def rerank(self, *, tier: str = "balanced", query: Any = None, documents: Any = None, model: Optional[str] = None, **kwargs: Any) -> RerankResult:
         self._check_tier(tier)
+        _assert_no_secret(query, "model")
+        _assert_no_secret(documents, "model")
         ctx = self._ctx
         if ctx._client is None:
             raise _unsupported("model.rerank without a connected host client")
@@ -1583,6 +2334,8 @@ class _ModelHandle:
 
     async def count_tokens(self, *, tier: str = "balanced", text: Any = None, messages: Any = None, model: Optional[str] = None, **kwargs: Any) -> int:
         self._check_tier(tier)
+        _assert_no_secret(text, "model")
+        _assert_no_secret(messages, "model")
         ctx = self._ctx
         if ctx._client is None:
             raise _unsupported("model.count_tokens without a connected host client")
@@ -2137,73 +2890,1138 @@ def _invoke_to_coro(fn: Any, ctx: Any) -> Any:
     return _wrap()
 
 
-class _MemoryNamespaceHandle(_StubAsync):
-    def __init__(self, namespace: str) -> None:
+# ---------------------------------------------------------------------------
+# M4 shared helpers (memory / artifacts)
+# ---------------------------------------------------------------------------
+
+_MEMORY_NAMESPACES = frozenset({"run", "session", "user", "agent", "team"})
+
+
+def _validate_memory_key(key: Any, what: str = "memory key") -> str:
+    if not isinstance(key, str) or not key:
+        raise InvalidArgumentError(f"{what} must be a non-empty string")
+    return key
+
+
+def _resolve_ttl_ms(ttl: Any, ttl_ms: Any, kwargs: dict[str, Any]) -> Optional[int]:
+    if ttl_ms is None and "ttlMs" in kwargs:
+        ttl_ms = kwargs.pop("ttlMs")
+    value = ttl_ms if ttl_ms is not None else ttl
+    if value is None:
+        return None
+    ms = _duration_ms(value)
+    if ms is None or ms < 0:
+        raise InvalidArgumentError("ttl must be a non-negative timedelta or integer milliseconds")
+    return ms
+
+
+def _validate_limit(limit: Any) -> Optional[int]:
+    if limit is None:
+        return None
+    if not isinstance(limit, int) or isinstance(limit, bool) or not (1 <= limit <= 1000):
+        raise InvalidArgumentError("limit must be an integer in [1, 1000]")
+    return limit
+
+
+def _memory_provenance(namespace: str, item: dict[str, Any], key: str, version: str, labels: list[str]) -> dict[str, Any]:
+    provenance: dict[str, Any] = {}
+    raw_prov = item.get("provenance")
+    if isinstance(raw_prov, dict):
+        provenance.update(copy.deepcopy(raw_prov))
+    provenance.setdefault("namespace", namespace)
+    provenance.setdefault("key", key)
+    provenance.setdefault("version", version)
+    provenance.setdefault("labels", list(labels))
+    return provenance
+
+
+def _parse_memory_entry(namespace: str, item: dict[str, Any]) -> MemoryEntry:
+    key = str(item.get("key") or "")
+    version = str(item.get("version") or item.get("etag") or "")
+    labels_raw = item.get("labels") or []
+    labels = [str(x) for x in labels_raw] if isinstance(labels_raw, list) else []
+    score_raw = item.get("score")
+    score = float(score_raw) if isinstance(score_raw, (int, float)) and not isinstance(score_raw, bool) else None
+    return MemoryEntry(
+        key=key,
+        value=item.get("value"),
+        etag=version,
+        namespace=namespace,
+        labels=labels,
+        provenance=_memory_provenance(namespace, item, key, version, labels),
+        score=score,
+        raw=copy.deepcopy(item),
+    )
+
+
+def _is_cas_conflict(exc: BaseException) -> bool:
+    if not isinstance(exc, AgentStoreError):
+        return False
+    if exc.subcode in ("cas_conflict", "memory_cas_conflict"):
+        return True
+    if exc.code == "precondition_failed":
+        return True
+    return str((exc.details or {}).get("subcode") or "") in ("cas_conflict", "memory_cas_conflict")
+
+
+def _raise_cas_conflict(exc: AgentStoreError, namespace: str, key: str, expected: Any) -> MemoryCasConflictError:
+    details: dict[str, Any] = {"namespace": namespace, "key": key, "expected_version": str(expected)}
+    for dkey, dvalue in (exc.details or {}).items():
+        if dkey != "subcode":
+            details.setdefault(dkey, dvalue)
+    return MemoryCasConflictError(
+        str(exc) or "memory cas conflict",
+        subcode="cas_conflict",
+        details=details,
+        cause=exc,
+        step_path=exc.step_path,
+    )
+
+
+def _unwrap_result(value: Any) -> Any:
+    if isinstance(value, dict) and isinstance(value.get("result"), dict):
+        inner = value["result"]
+        # A memory.get payload carries its own key/value at top level; only
+        # unwrap when the envelope adds nothing of its own.
+        if not any(k in value for k in ("key", "value", "version", "artifact_id", "items", "hits")):
+            return inner
+    return value
+
+
+def _artifact_id_of(ref: Any) -> str:
+    if isinstance(ref, ArtifactRef):
+        return ref.artifact_id
+    if isinstance(ref, str):
+        return ref
+    if isinstance(ref, dict):
+        aid = ref.get("$artifact") or ref.get("artifact_id") or ref.get("id")
+        if isinstance(aid, str):
+            return aid
+    raise InvalidArgumentError("artifact reference must be an id string, ArtifactRef, or spillover dict")
+
+
+def _parse_artifact_ref(item: Any) -> ArtifactRef:
+    if isinstance(item, ArtifactRef):
+        return item
+    if isinstance(item, str):
+        return ArtifactRef(artifact_id=item)
+    if isinstance(item, dict):
+        data = _unwrap_result(item)
+        if not isinstance(data, dict):
+            return ArtifactRef(raw={"value": data})
+        size_raw = data.get("bytes")
+        if not isinstance(size_raw, int) or isinstance(size_raw, bool):
+            size_raw = data.get("size_bytes", data.get("size", 0))
+        labels_raw = data.get("labels") or []
+        return ArtifactRef(
+            artifact_id=str(data.get("$artifact") or data.get("artifact_id") or data.get("id") or ""),
+            sha256=str(data.get("sha256") or ""),
+            bytes=int(size_raw) if isinstance(size_raw, int) and not isinstance(size_raw, bool) else 0,
+            media_type=str(data["media_type"]) if isinstance(data.get("media_type"), str) else (
+                str(data["content_type"]) if isinstance(data.get("content_type"), str) else None
+            ),
+            filename=str(data["filename"]) if isinstance(data.get("filename"), str) else (
+                str(data["name"]) if isinstance(data.get("name"), str) else None
+            ),
+            created_at=str(data["created_at"]) if isinstance(data.get("created_at"), str) else None,
+            labels=[str(x) for x in labels_raw] if isinstance(labels_raw, list) else [],
+            raw=copy.deepcopy(data),
+        )
+    return ArtifactRef(raw={"value": item})
+
+
+def _decode_artifact_content(content: Any, result: dict[str, Any], expected_sha256: str) -> bytes:
+    if isinstance(content, (bytes, bytearray, memoryview)):
+        return bytes(content)
+    if isinstance(content, dict) and set(content.keys()) == {"$bytes_base64"} and isinstance(content.get("$bytes_base64"), str):
+        try:
+            return base64.b64decode(str(content["$bytes_base64"]).encode("ascii"), validate=False)
+        except Exception as exc:
+            raise ProtocolError("artifact content $bytes_base64 envelope is invalid") from exc
+    if (
+        isinstance(content, list) and content
+        and all(isinstance(el, dict) and set(el.keys()) == {"$bytes_base64"} and isinstance(el.get("$bytes_base64"), str) for el in content)
+    ):
+        parts: list[bytes] = []
+        for element in content:
+            parts.append(base64.b64decode(str(element["$bytes_base64"]).encode("ascii"), validate=False))
+        return b"".join(parts)
+    if isinstance(content, str):
+        # Runtime-host signal: content_base64 carries the (possibly
+        # range-sliced) bytes while content mirrors it as a string.
+        host_b64 = result.get("content_base64") or result.get("data_base64")
+        if isinstance(host_b64, str) and host_b64:
+            try:
+                return base64.b64decode(host_b64.encode("ascii"), validate=False)
+            except Exception:
+                pass
+        encoding = str(result.get("content_encoding") or result.get("encoding") or "")
+        if encoding == "base64":
+            try:
+                return base64.b64decode(content.encode("ascii"), validate=False)
+            except Exception as exc:
+                raise ProtocolError("artifact.get content is not valid base64") from exc
+        utf8 = content.encode("utf-8")
+        if expected_sha256 and hashlib.sha256(utf8).hexdigest() == expected_sha256:
+            return utf8
+        try:
+            decoded = base64.b64decode(content.encode("ascii"), validate=True)
+        except Exception:
+            return utf8
+        if expected_sha256 and hashlib.sha256(decoded).hexdigest() == expected_sha256:
+            return decoded
+        return utf8
+    if isinstance(content, list) and all(isinstance(x, int) and not isinstance(x, bool) for x in content):
+        try:
+            return bytes(content)
+        except ValueError as exc:
+            raise ProtocolError("artifact.get content byte values out of range") from exc
+    try:
+        return canonical_bytes(content)
+    except (TypeError, ValueError) as exc:
+        raise ProtocolError(f"artifact.get content has unsupported type {type(content).__name__}") from exc
+
+
+class _MemoryNamespaceHandle:
+    """``ctx.memory.<namespace>`` — recorded commands (04 row 4).
+
+    Each op allocates a deterministic path (``memory.put#0`` … under the
+    enclosing step), resolves from the recorded history/step cache in
+    durable mode without re-issuing the wire call, else issues the wire
+    method with a fingerprint idempotency key (the tools/timer pattern).
+    """
+
+    def __init__(self, ctx: "AgentContext", namespace: str) -> None:
+        self._ctx = ctx
         self.namespace = namespace
-        self._what = f"ctx.memory.{namespace}"
 
-    async def get(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported(f"ctx.memory.{self.namespace}.get")
+    @staticmethod
+    def _recorded_usable(op: str, recorded: Any) -> bool:
+        """Host ``memory.*.completed`` payloads are metadata-only for
+        reads (no values/items); those cannot reconstruct a result, so
+        the op falls through to a live fetch instead of returning an
+        empty entry. Result-bearing shapes (step-cache pattern) hit."""
+        if not isinstance(recorded, dict):
+            return True
+        if "result" in recorded:
+            return True
+        if op == "get":
+            return "value" in recorded
+        if op in ("query", "list"):
+            return any(k in recorded for k in ("items", "hits", "entries", "results"))
+        if op == "export":
+            return "export_id" in recorded or "id" in recorded
+        return True
 
-    async def put(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported(f"ctx.memory.{self.namespace}.put")
+    async def _call(self, op: str, params: dict[str, Any]) -> Any:
+        ctx = self._ctx
+        method = f"memory.{op}"
+        path = ctx._next_path(method)
+        recorded = ctx._m4_lookup("memory", method, path)
+        if recorded is not None and self._recorded_usable(op, recorded):
+            return recorded
+        wire_labels = params.get("labels") if isinstance(params.get("labels"), list) else []
+        result = await ctx._wire_request(
+            method,
+            params,
+            idempotency_key=fingerprint_command(method, path, params),
+            step_path=path,
+            labels=wire_labels,
+        )
+        ctx._m4_store("memory", path, result)
+        return result
 
-    async def cas(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported(f"ctx.memory.{self.namespace}.cas")
+    def _value_params(self, value: Any, labels: Any) -> dict[str, Any]:
+        _assert_no_secret(value, "memory.put")
+        security, _entry = _split_labels_opt(labels, value)
+        if "secret" in security:
+            raise SecretExposureError(
+                "secret-labelled values must not be written to memory",
+                subcode="secret_exposure",
+                details={"surface": "memory.put"},
+            )
+        wire_value = _validate_json_value(value, "memory value")
+        params = _labels_wire_params(labels, value)
+        params["value"] = wire_value
+        return params
 
-    async def delete(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported(f"ctx.memory.{self.namespace}.delete")
+    async def get(self, key: Any = None, **kwargs: Any) -> Optional[MemoryEntry]:
+        if key is None:
+            key = kwargs.pop("key", None)
+        key = _validate_memory_key(key)
+        params: dict[str, Any] = {"key": key, "namespace": self.namespace}
+        try:
+            result = await self._call("get", params)
+        except NotFoundError:
+            return None
+        result = _unwrap_result(result)
+        if result is None:
+            return None
+        if isinstance(result, dict):
+            if not result:
+                return None
+            merged = dict(result)
+            merged.setdefault("key", key)
+            return _parse_memory_entry(self.namespace, merged)
+        return MemoryEntry(
+            key=key, value=result, namespace=self.namespace,
+            provenance={"namespace": self.namespace, "key": key, "version": "", "labels": []},
+        )
 
-    async def list(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported(f"ctx.memory.{self.namespace}.list")
+    async def put(
+        self, key: Any = None, value: Any = None, *,
+        ttl: Any = None, ttl_ms: Any = None, labels: Any = None,
+        expected_version: Any = None, create_only: Any = None, **kwargs: Any,
+    ) -> MemoryWriteResult:
+        if key is None:
+            key = kwargs.pop("key", None)
+        if value is None and "value" in kwargs:
+            value = kwargs.pop("value")
+        key = _validate_memory_key(key)
+        params: dict[str, Any] = {"key": key, "namespace": self.namespace}
+        params.update(self._value_params(value, labels if labels is not None else kwargs.pop("labels", None)))
+        resolved_ttl = _resolve_ttl_ms(ttl, ttl_ms, kwargs)
+        if resolved_ttl is not None:
+            params["ttl_ms"] = resolved_ttl
+        if expected_version is None:
+            expected_version = kwargs.pop("expected_version", None)
+        if expected_version is not None:
+            params["expected_version"] = str(expected_version)
+        if create_only is None:
+            create_only = kwargs.pop("create_only", None)
+        if create_only is not None:
+            params["create_only"] = bool(create_only)
+        result = _unwrap_result(await self._call("put", params))
+        return self._parse_write_result(result, key)
 
-    async def query(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported(f"ctx.memory.{self.namespace}.query")
+    def _parse_write_result(self, result: Any, key: str) -> MemoryWriteResult:
+        if isinstance(result, dict):
+            labels_raw = result.get("labels") or []
+            return MemoryWriteResult(
+                key=str(result.get("key") or key),
+                etag=str(result.get("version") or result.get("etag") or ""),
+                namespace=self.namespace,
+                labels=[str(x) for x in labels_raw] if isinstance(labels_raw, list) else [],
+                raw=copy.deepcopy(result),
+            )
+        return MemoryWriteResult(key=key, namespace=self.namespace)
+
+    async def cas(
+        self, key: Any = None, expected: Any = None, value: Any = None, *,
+        expected_etag: Any = None, expected_version: Any = None, etag: Any = None,
+        ttl: Any = None, ttl_ms: Any = None, labels: Any = None, **kwargs: Any,
+    ) -> MemoryWriteResult:
+        if key is None:
+            key = kwargs.pop("key", None)
+        if expected is None:
+            expected = expected_etag if expected_etag is not None else (
+                expected_version if expected_version is not None else etag)
+        if expected is None:
+            expected = kwargs.pop("expected_version", kwargs.pop("expected_etag", kwargs.pop("etag", None)))
+        if value is None and "value" in kwargs:
+            value = kwargs.pop("value")
+        key = _validate_memory_key(key)
+        if expected is None:
+            raise InvalidArgumentError(
+                "memory.cas requires the expected etag/version "
+                "(pass '' when the key is known to be absent, per 05 EX-16)"
+            )
+        params: dict[str, Any] = {
+            "key": key, "namespace": self.namespace,
+            "expected_version": str(expected),
+        }
+        params.update(self._value_params(value, labels if labels is not None else kwargs.pop("labels", None)))
+        resolved_ttl = _resolve_ttl_ms(ttl, ttl_ms, kwargs)
+        if resolved_ttl is not None:
+            params["ttl_ms"] = resolved_ttl
+        try:
+            result = await self._call("cas", params)
+        except AgentStoreError as exc:
+            if _is_cas_conflict(exc):
+                raise _raise_cas_conflict(exc, self.namespace, key, expected) from exc
+            raise
+        return self._parse_write_result(_unwrap_result(result), key)
+
+    async def delete(
+        self, key: Any = None, *, expected_version: Any = None,
+        expected_etag: Any = None, **kwargs: Any,
+    ) -> bool:
+        if key is None:
+            key = kwargs.pop("key", None)
+        key = _validate_memory_key(key)
+        params: dict[str, Any] = {"key": key, "namespace": self.namespace}
+        expected = expected_version if expected_version is not None else expected_etag
+        if expected is None:
+            expected = kwargs.pop("expected_version", kwargs.pop("expected_etag", None))
+        if expected is not None:
+            params["expected_version"] = str(expected)
+        result = _unwrap_result(await self._call("delete", params))
+        if isinstance(result, dict) and isinstance(result.get("deleted"), bool):
+            return bool(result["deleted"])
+        return bool(result)
+
+    async def list(
+        self, opts: Any = None, *, prefix: Any = None, limit: Any = None,
+        cursor: Any = None, labels: Any = None, **kwargs: Any,
+    ) -> MemoryListResult:
+        if isinstance(opts, dict):
+            merged = dict(opts)
+            merged.update(kwargs)
+            kwargs = merged
+        prefix = prefix if prefix is not None else kwargs.pop("prefix", None)
+        limit = _validate_limit(limit if limit is not None else kwargs.pop("limit", None))
+        cursor = cursor if cursor is not None else kwargs.pop("cursor", None)
+        labels = labels if labels is not None else kwargs.pop("labels", None)
+        params: dict[str, Any] = {"namespace": self.namespace}
+        if prefix is not None:
+            if not isinstance(prefix, str):
+                raise InvalidArgumentError("memory.list prefix must be a string")
+            params["prefix"] = prefix
+        if limit is not None:
+            params["limit"] = limit
+        if cursor is not None:
+            params["cursor"] = str(cursor)
+        if labels is not None:
+            params.update(_labels_wire_params(labels))
+        result = _unwrap_result(await self._call("list", params))
+        entries: list[MemoryListEntry] = []
+        next_cursor: Optional[str] = None
+        raw: dict[str, Any] = {}
+        if isinstance(result, dict):
+            raw = result
+            items = result.get("items") or result.get("entries") or []
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        labels_raw = item.get("labels") or []
+                        entries.append(MemoryListEntry(
+                            key=str(item.get("key") or ""),
+                            etag=str(item.get("version") or item.get("etag") or ""),
+                            namespace=self.namespace,
+                            labels=[str(x) for x in labels_raw] if isinstance(labels_raw, list) else [],
+                            raw=copy.deepcopy(item),
+                        ))
+                    elif isinstance(item, str):
+                        entries.append(MemoryListEntry(key=item, namespace=self.namespace))
+            cursor_raw = result.get("next_cursor", result.get("nextCursor"))
+            next_cursor = str(cursor_raw) if isinstance(cursor_raw, str) else None
+        return MemoryListResult(entries=entries, next_cursor=next_cursor, namespace=self.namespace, raw=raw)
+
+    async def query(
+        self, opts: Any = None, *, labels: Any = None, prefix: Any = None,
+        text: Any = None, limit: Any = None, cursor: Any = None,
+        predicate: Any = None, **kwargs: Any,
+    ) -> MemoryQueryResult:
+        if isinstance(opts, dict):
+            merged = dict(opts)
+            for key in list(merged.keys()):
+                if key not in kwargs:
+                    kwargs[key] = merged[key]
+        labels = labels if labels is not None else kwargs.pop("labels", None)
+        prefix = prefix if prefix is not None else kwargs.pop("prefix", None)
+        text = text if text is not None else kwargs.pop("text", None)
+        limit = _validate_limit(limit if limit is not None else kwargs.pop("limit", None))
+        cursor = cursor if cursor is not None else kwargs.pop("cursor", None)
+        predicate = predicate if predicate is not None else kwargs.pop("predicate", None)
+        _assert_no_secret(predicate, "memory.query")
+        wire_predicate = self._build_predicate(predicate, labels, prefix, text)
+        params: dict[str, Any] = {"namespace": self.namespace, "predicate": wire_predicate}
+        if labels is not None:
+            params.update(_labels_wire_params(labels))
+        if limit is not None:
+            params["limit"] = limit
+        if cursor is not None:
+            params["cursor"] = str(cursor)
+        result = _unwrap_result(await self._call("query", params))
+        hits: list[MemoryEntry] = []
+        next_cursor: Optional[str] = None
+        raw: dict[str, Any] = {}
+        if isinstance(result, dict):
+            raw = result
+            items = result.get("items") or result.get("hits") or result.get("results") or []
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        hits.append(_parse_memory_entry(self.namespace, item))
+            cursor_raw = result.get("next_cursor", result.get("nextCursor"))
+            next_cursor = str(cursor_raw) if isinstance(cursor_raw, str) else None
+        return MemoryQueryResult(hits=hits, next_cursor=next_cursor, namespace=self.namespace, raw=raw)
+
+    @staticmethod
+    def _build_predicate(predicate: Any, labels: Any, prefix: Any, text: Any) -> dict[str, Any]:
+        if predicate is not None:
+            wire = _validate_json_value(predicate, "memory query predicate")
+            if not isinstance(wire, dict) or wire.get("op") not in ("eq", "prefix", "contains", "and", "or", "not"):
+                raise InvalidArgumentError("memory query predicate must be a MemoryPredicate {op, ...}")
+            return wire
+        args: list[dict[str, Any]] = []
+        if prefix is not None:
+            if not isinstance(prefix, str) or not prefix:
+                raise InvalidArgumentError("memory.query prefix must be a non-empty string")
+            args.append({"op": "prefix", "field": "key", "value": prefix})
+        if text is not None:
+            if not isinstance(text, str) or not text:
+                raise InvalidArgumentError("memory.query text must be a non-empty string")
+            args.append({"op": "contains", "value": text})
+        if labels is not None:
+            security, entry_map = _split_labels_opt(labels)
+            if entry_map is not None:
+                for map_key in sorted(entry_map.keys()):
+                    args.append({"op": "eq", "field": f"labels.{map_key}", "value": entry_map[map_key]})
+            for security_label in security:
+                args.append({"op": "eq", "field": "labels", "value": security_label})
+        if not args:
+            return {"op": "and", "args": []}
+        if len(args) == 1:
+            return args[0]
+        return {"op": "and", "args": args}
+
+    async def export(self, *, format: Any = None, cursor: Any = None, **kwargs: Any) -> MemoryExport:
+        params: dict[str, Any] = {"namespace": self.namespace}
+        export_format = format if format is not None else kwargs.pop("format", None)
+        if export_format is not None:
+            params["format"] = str(export_format)
+        export_cursor = cursor if cursor is not None else kwargs.pop("cursor", None)
+        if export_cursor is not None:
+            params["cursor"] = str(export_cursor)
+        result = _unwrap_result(await self._call("export", params))
+        export_id = ""
+        artifact_ref: Optional[dict[str, Any]] = None
+        items: list[MemoryEntry] = []
+        raw: dict[str, Any] = {}
+        if isinstance(result, dict):
+            raw = result
+            export_id = str(result.get("export_id") or result.get("id") or "")
+            artifact_raw = result.get("artifact") or result.get("artifact_ref")
+            if artifact_raw is not None:
+                parsed = _parse_artifact_ref(artifact_raw)
+                try:
+                    artifact_ref = parsed.to_wire()
+                except AgentValidationError:
+                    artifact_ref = parsed.raw or None
+            items_raw = result.get("items") or []
+            if isinstance(items_raw, list):
+                for item in items_raw:
+                    if isinstance(item, dict):
+                        items.append(_parse_memory_entry(self.namespace, item))
+        return MemoryExport(
+            export_id=export_id, namespace=self.namespace,
+            artifact_ref=artifact_ref, items=items, raw=raw,
+        )
+
+    async def export_user(self, **kwargs: Any) -> MemoryExport:
+        """Export the ``user`` namespace bundle (memory.export wire)."""
+        if self.namespace == "user":
+            return await self.export(**kwargs)
+        return await self._ctx.memory.user.export(**kwargs)
+
+    exportUser = export_user
 
 
 class _MemoryHandle:
-    def __init__(self) -> None:
-        self.run = _MemoryNamespaceHandle("run")
-        self.session = _MemoryNamespaceHandle("session")
-        self.user = _MemoryNamespaceHandle("user")
-        self.agent = _MemoryNamespaceHandle("agent")
-        self.team = _MemoryNamespaceHandle("team")
+    """Namespace handles plus flat helpers (namespace as kw or first arg)."""
+
+    def __init__(self, ctx: "AgentContext") -> None:
+        self._ctx = ctx
+        self.run = _MemoryNamespaceHandle(ctx, "run")
+        self.session = _MemoryNamespaceHandle(ctx, "session")
+        self.user = _MemoryNamespaceHandle(ctx, "user")
+        self.agent = _MemoryNamespaceHandle(ctx, "agent")
+        self.team = _MemoryNamespaceHandle(ctx, "team")
+
+    def _handle(self, namespace: Any) -> _MemoryNamespaceHandle:
+        if not isinstance(namespace, str) or namespace not in _MEMORY_NAMESPACES:
+            raise InvalidArgumentError(
+                f"memory namespace must be one of {sorted(_MEMORY_NAMESPACES)}, got {namespace!r}"
+            )
+        handle = getattr(self, namespace)
+        assert isinstance(handle, _MemoryNamespaceHandle)
+        return handle
+
+    @staticmethod
+    def _flat_ns_key(args: tuple[Any, ...], kwargs: dict[str, Any], default: str = "run") -> tuple[str, Any]:
+        namespace = kwargs.pop("namespace", None) or kwargs.pop("ns", None)
+        if len(args) >= 2 and isinstance(args[0], str) and args[0] in _MEMORY_NAMESPACES and namespace is None:
+            return str(args[0]), args[1]
+        if len(args) >= 1:
+            return (str(namespace) if namespace is not None else default), args[0]
+        raise InvalidArgumentError("memory flat helper requires a key (and namespace=... or (namespace, key))")
+
+    async def get(self, *args: Any, **kwargs: Any) -> Optional[MemoryEntry]:
+        namespace, key = self._flat_ns_key(args, kwargs)
+        return await self._handle(namespace).get(key, **kwargs)
+
+    async def put(self, *args: Any, **kwargs: Any) -> MemoryWriteResult:
+        namespace = kwargs.pop("namespace", None) or kwargs.pop("ns", None)
+        if len(args) >= 3 and isinstance(args[0], str) and args[0] in _MEMORY_NAMESPACES and namespace is None:
+            namespace, key, value = args[0], args[1], args[2]
+        elif len(args) >= 2:
+            key, value = args[0], args[1]
+            if namespace is None:
+                raise InvalidArgumentError("flat memory.put requires namespace=... or (namespace, key, value)")
+        else:
+            raise InvalidArgumentError("flat memory.put requires (namespace, key, value) or (key, value, namespace=...)")
+        return await self._handle(namespace).put(key, value, **kwargs)
+
+    async def cas(self, *args: Any, **kwargs: Any) -> MemoryWriteResult:
+        namespace = kwargs.pop("namespace", None) or kwargs.pop("ns", None)
+        if len(args) >= 4 and isinstance(args[0], str) and args[0] in _MEMORY_NAMESPACES and namespace is None:
+            namespace, key, expected, value = args[0], args[1], args[2], args[3]
+        elif len(args) >= 3:
+            key, expected, value = args[0], args[1], args[2]
+            if namespace is None:
+                raise InvalidArgumentError("flat memory.cas requires namespace=... or (namespace, key, expected, value)")
+        else:
+            raise InvalidArgumentError("flat memory.cas requires (namespace, key, expected, value) or (key, expected, value, namespace=...)")
+        return await self._handle(namespace).cas(key, expected, value, **kwargs)
+
+    async def delete(self, *args: Any, **kwargs: Any) -> bool:
+        namespace, key = self._flat_ns_key(args, kwargs)
+        return await self._handle(namespace).delete(key, **kwargs)
+
+    async def list(self, *args: Any, **kwargs: Any) -> MemoryListResult:
+        namespace = kwargs.pop("namespace", None) or kwargs.pop("ns", None)
+        if args and isinstance(args[0], str) and args[0] in _MEMORY_NAMESPACES and namespace is None:
+            namespace = args[0]
+        if namespace is None:
+            raise InvalidArgumentError("flat memory.list requires a namespace (positional or namespace=...)")
+        return await self._handle(namespace).list(**kwargs)
+
+    async def query(self, *args: Any, **kwargs: Any) -> MemoryQueryResult:
+        namespace = kwargs.pop("namespace", None) or kwargs.pop("ns", None)
+        if args and isinstance(args[0], str) and args[0] in _MEMORY_NAMESPACES and namespace is None:
+            namespace = args[0]
+        if namespace is None:
+            raise InvalidArgumentError("flat memory.query requires a namespace (positional or namespace=...)")
+        return await self._handle(namespace).query(**kwargs)
+
+    async def export(self, namespace: Any = "user", **kwargs: Any) -> MemoryExport:
+        return await self._handle(namespace).export(**kwargs)
+
+    async def export_user(self, **kwargs: Any) -> MemoryExport:
+        """User-data export bundle (memory.export, namespace=user)."""
+        return await self.user.export(**kwargs)
+
+    exportUser = export_user
 
 
-class _ArtifactsHandle(_StubAsync):
-    _what = "ctx.artifacts"
+class _ArtifactsHandle:
+    """``ctx.artifacts`` — content-addressed blobs (04 row 5, 05 2.8/6.4).
 
-    async def put(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.artifacts.put")
+    Wire shape (messages.schema.json): ``artifact.put {content,
+    media_type?, filename?, labels?}`` -> ``{artifact_id, sha256,
+    bytes}``; ``artifact.get {artifact_id}`` (offset/length ride as
+    additional range fields) -> ``{content, sha256, bytes, ...}``.
+    Binary content travels dual-encoded for host compat (JSON-only
+    wire, 03 6.10.1): ``content={"$bytes_base64": ...}`` (TS hosts,
+    digest over canonical envelope) plus ``content_base64=...``
+    (runtime host, digest over raw bytes); either digest is accepted
+    on return. String content travels inline as itself; generic JSON
+    content travels as the JSON value. Spillover refs pass through.
+    Reads accept string/envelope/content_base64 content forms.
+    """
 
-    async def get(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.artifacts.get")
+    def __init__(self, ctx: "AgentContext") -> None:
+        self._ctx = ctx
 
-    async def get_stream(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.artifacts.get_stream")
+    async def put(
+        self, content: Any = None, content_type: Any = None, *,
+        sha256: Any = None, filename: Any = None, name: Any = None,
+        labels: Any = None, media_type: Any = None, **kwargs: Any,
+    ) -> ArtifactRef:
+        ctx = self._ctx
+        # Dict/kwargs argument forms (05 put({bytes, contentType, ...})).
+        if isinstance(content, dict) and any(k in content for k in ("content", "bytes", "data")) and not _is_spillover_ref(content):
+            arg_dict = dict(content)
+            content = arg_dict.pop("content", arg_dict.pop("bytes", arg_dict.pop("data", None)))
+            content_type = content_type or arg_dict.pop("content_type", arg_dict.pop("contentType", arg_dict.pop("media_type", None)))
+            filename = filename or arg_dict.pop("filename", arg_dict.pop("name", None))
+            labels = labels if labels is not None else arg_dict.pop("labels", None)
+            sha256 = sha256 if sha256 is not None else arg_dict.pop("sha256", None)
+        if content is None:
+            for alias in ("content", "bytes", "data"):
+                if alias in kwargs:
+                    content = kwargs.pop(alias)
+                    break
+        media_type_resolved = media_type or content_type or kwargs.pop("contentType", None)
+        if filename is None:
+            filename = name or kwargs.pop("filename", None)
+        # Recorded replay first: never consume an async iterator on replay.
+        path = ctx._next_path("artifact.put")
+        recorded = ctx._m4_lookup("artifacts", "artifact.put", path)
+        if recorded is not None:
+            return _parse_artifact_ref(_unwrap_result(recorded))
+        _assert_no_secret(content, "artifact.put")
+        branded_source = content
+        is_base64 = False
+        if isinstance(content, ArtifactRef) or _is_spillover_ref(content):
+            ref = _parse_artifact_ref(content)
+            wire_ref = ref.to_wire()
+            wire_content: Any = wire_ref
+            raw: Optional[bytes] = None
+            computed_sha = ref.sha256
+            media_resolved = media_type_resolved
+        else:
+            raw, wire_content, default_media, is_base64 = await self._materialize(content)
+            computed_sha = hashlib.sha256(raw).hexdigest()
+            media_resolved = media_type_resolved or default_media
+        if sha256 is not None:
+            expected = str(sha256).lower()
+            if not re.fullmatch(r"[a-f0-9]{64}", expected):
+                raise InvalidArgumentError("artifact.put sha256 must be lowercase hex64")
+            if expected != computed_sha:
+                raise InvalidArgumentError(
+                    "artifact.put sha256 does not match the content digest",
+                    details={"expected_sha256": expected, "computed_sha256": computed_sha},
+                )
+        if media_resolved is not None and (not isinstance(media_resolved, str) or not media_resolved):
+            raise InvalidArgumentError("artifact content_type/media_type must be a non-empty string")
+        params: dict[str, Any] = {"content": wire_content}
+        if media_resolved is not None:
+            params["media_type"] = media_resolved
+        if filename is not None:
+            if not isinstance(filename, str) or not filename:
+                raise InvalidArgumentError("artifact filename must be a non-empty string")
+            params["filename"] = filename
+        if raw is not None:
+            params["bytes"] = len(raw)
+            params["sha256"] = computed_sha
+            if is_base64:
+                # Dual encoding for host compat: TS hosts read the
+                # {"$bytes_base64": ...} content envelope (sha over its
+                # canonical bytes); the runtime host reads
+                # content_base64 first (sha over the raw bytes). Both
+                # ride along; receivers verify against either digest.
+                params["content_encoding"] = "base64"
+                if isinstance(wire_content, dict) and isinstance(wire_content.get("$bytes_base64"), str):
+                    params["content_base64"] = wire_content["$bytes_base64"]
+        security_labels, _entry_labels = _split_labels_opt(labels, branded_source)
+        if "secret" in security_labels:
+            raise SecretExposureError(
+                "secret-labelled content must not be written as an artifact",
+                subcode="secret_exposure",
+                details={"surface": "artifact.put"},
+            )
+        label_params = _labels_wire_params(labels, branded_source)
+        params.update(label_params)
+        result = await ctx._wire_request(
+            "artifact.put", params,
+            idempotency_key=fingerprint_command("artifact.put", path, params),
+            step_path=path,
+            labels=security_labels,
+        )
+        ctx._m4_store("artifacts", path, result)
+        data = _unwrap_result(result)
+        if isinstance(data, dict) and data.get("streaming") and data.get("stream_id") and not (
+            data.get("artifact_id") or data.get("$artifact")
+        ):
+            raise ProtocolError(
+                "artifact.put streaming accepted without an artifact_id; "
+                "the streaming-initiation result carries no final ref (protocol gap)"
+            )
+        ref = _parse_artifact_ref(data)
+        if raw is not None and ref.sha256 and ref.sha256 != computed_sha:
+            # Hosts disagree on the stored byte form (raw bytes vs the
+            # canonical $bytes_base64 envelope vs the base64 string);
+            # accept any of the digests of the forms actually sent.
+            candidates = {computed_sha}
+            try:
+                candidates.add(sha256_hex(canonical_bytes(wire_content)))
+            except (TypeError, ValueError):
+                pass
+            if isinstance(wire_content, dict) and isinstance(wire_content.get("$bytes_base64"), str):
+                b64_text = str(wire_content["$bytes_base64"])
+                candidates.add(hashlib.sha256(b64_text.encode("utf-8")).hexdigest())
+                try:
+                    candidates.add(sha256_hex(canonical_bytes(b64_text)))
+                except (TypeError, ValueError):
+                    pass
+            if ref.sha256 not in candidates:
+                raise ProtocolError(
+                    "artifact.put result sha256 does not match the sent content digest",
+                    details={"artifact_id": ref.artifact_id, "expected_sha256": computed_sha, "actual_sha256": ref.sha256},
+                )
+        return ref
 
-    getStream = get_stream
+    async def _materialize(self, content: Any) -> tuple[bytes, Any, Optional[str], bool]:
+        if isinstance(content, (bytes, bytearray, memoryview)):
+            raw = bytes(content)
+            return raw, {"$bytes_base64": base64.b64encode(raw).decode("ascii")}, "application/octet-stream", True
+        if isinstance(content, str):
+            raw = content.encode("utf-8")
+            return raw, content, "text/plain; charset=utf-8", False
+        if hasattr(content, "__aiter__"):
+            str_parts: list[str] = []
+            byte_parts: list[bytes] = []
+            saw_bytes = False
+            saw_str = False
+            async for chunk in content:
+                if isinstance(chunk, str):
+                    saw_str = True
+                    str_parts.append(chunk)
+                    byte_parts.append(chunk.encode("utf-8"))
+                elif isinstance(chunk, (bytes, bytearray, memoryview)):
+                    saw_bytes = True
+                    byte_parts.append(bytes(chunk))
+                else:
+                    raise InvalidArgumentError("artifact.put async iterator chunks must be bytes or str")
+            if saw_str and not saw_bytes:
+                joined = "".join(str_parts)
+                return joined.encode("utf-8"), joined, "text/plain; charset=utf-8", False
+            raw = b"".join(byte_parts)
+            return raw, {"$bytes_base64": base64.b64encode(raw).decode("ascii")}, "application/octet-stream", True
+        if isinstance(content, (list, tuple)) and content and all(
+            isinstance(c, (bytes, bytearray, memoryview, str)) for c in content
+        ):
+            if all(isinstance(c, str) for c in content):
+                joined = "".join(content)
+                return joined.encode("utf-8"), joined, "text/plain; charset=utf-8", False
+            raw = b"".join(c.encode("utf-8") if isinstance(c, str) else bytes(c) for c in content)
+            return raw, {"$bytes_base64": base64.b64encode(raw).decode("ascii")}, "application/octet-stream", True
+        if isinstance(content, (list, tuple)) and all(
+            isinstance(c, int) and not isinstance(c, bool) for c in content
+        ):
+            try:
+                raw = bytes(content)
+            except ValueError as exc:
+                raise InvalidArgumentError("artifact.put byte values out of range") from exc
+            return raw, {"$bytes_base64": base64.b64encode(raw).decode("ascii")}, "application/octet-stream", True
+        wire = _validate_json_value(content, "artifact content")
+        return canonical_bytes(wire), wire, "application/json", False
 
-    async def get_range(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.artifacts.get_range")
+    @staticmethod
+    def _range_params(offset: Any, length: Any) -> tuple[Optional[int], Optional[int]]:
+        if offset is not None and (not isinstance(offset, int) or isinstance(offset, bool) or offset < 0):
+            raise ArtifactRangeInvalidError("artifact range offset must be a non-negative integer")
+        if length is not None and (not isinstance(length, int) or isinstance(length, bool) or length < 0):
+            raise ArtifactRangeInvalidError("artifact range length must be a non-negative integer")
+        return offset, length
+
+    async def get(
+        self, ref: Any = None, offset: Any = None, length: Any = None, *,
+        start: Any = None, end: Any = None, range: Any = None, _depth: int = 0, **kwargs: Any,
+    ) -> bytes:
+        ctx = self._ctx
+        if ref is None:
+            ref = kwargs.pop("artifact_id", kwargs.pop("id", None))
+        aid = _artifact_id_of(ref)
+        ref_sha = ref.sha256 if isinstance(ref, ArtifactRef) else (
+            str(ref.get("sha256") or "") if isinstance(ref, dict) else "")
+        ref_bytes = ref.bytes if isinstance(ref, ArtifactRef) else (
+            ref.get("bytes") if isinstance(ref, dict) and isinstance(ref.get("bytes"), int) else None)
+        off, length_val = self._normalize_range(offset, length, start, end, range, kwargs)
+        path = ctx._next_path("artifact.get")
+        recorded = ctx._m4_lookup("artifacts", "artifact.get", path)
+        if recorded is not None:
+            recorded_data = _unwrap_result(recorded)
+            # Host artifact.get.completed payloads carry metadata only
+            # (no content); those fall through to a live fetch.
+            if not isinstance(recorded_data, dict) or "content" in recorded_data:
+                return self._decode_get_result(recorded_data, ref_sha, ref_bytes, off, length_val)
+        if off is not None and isinstance(ref_bytes, int) and ref_bytes >= 0 and off > ref_bytes:
+            raise ArtifactRangeInvalidError(
+                "artifact range offset is beyond the artifact size",
+                details={"artifact_id": aid, "offset": off, "bytes": ref_bytes},
+            )
+        params: dict[str, Any] = {"artifact_id": aid}
+        if off is not None or length_val is not None:
+            range_obj: dict[str, Any] = {}
+            if off is not None:
+                params["offset"] = off
+                range_obj["start"] = off
+            if length_val is not None:
+                params["length"] = length_val
+                if off is not None:
+                    range_obj["end_exclusive"] = off + length_val
+            if range_obj:
+                params["range"] = range_obj
+        result = await ctx._wire_request(
+            "artifact.get", params,
+            idempotency_key=fingerprint_command("artifact.get", path, params),
+            step_path=path,
+        )
+        ctx._m4_store("artifacts", path, result)
+        data = _unwrap_result(result)
+        content = data.get("content") if isinstance(data, dict) else data
+        if isinstance(content, ArtifactRef) or _is_spillover_ref(content):
+            if _depth >= 2:
+                raise ProtocolError("artifact.get spillover chain too deep", details={"artifact_id": aid})
+            nested = _parse_artifact_ref(content)
+            if nested.artifact_id == aid:
+                raise ProtocolError(
+                    "artifact.get returned a spillover ref for the same artifact",
+                    details={"artifact_id": aid},
+                )
+            full = await self.get(nested, _depth=_depth + 1)
+            if nested.sha256 and hashlib.sha256(full).hexdigest() != nested.sha256:
+                raise ProtocolError(
+                    "artifact content sha256 does not match its spillover ref",
+                    details={"artifact_id": nested.artifact_id},
+                )
+            if isinstance(nested.bytes, int) and nested.bytes != len(full):
+                raise ProtocolError(
+                    "artifact content size does not match its spillover ref",
+                    details={"artifact_id": nested.artifact_id, "expected_bytes": nested.bytes, "actual_bytes": len(full)},
+                )
+            return self._slice_range(full, off, length_val, len(full))
+        return self._decode_get_result(data, ref_sha, ref_bytes, off, length_val)
+
+    def _normalize_range(
+        self, offset: Any, length: Any, start: Any, end: Any, range_value: Any, kwargs: dict[str, Any],
+    ) -> tuple[Optional[int], Optional[int]]:
+        if isinstance(range_value, dict):
+            r_offset = range_value.get("start", range_value.get("offset"))
+            r_end = range_value.get("end_exclusive", range_value.get("end"))
+            r_length = range_value.get("length")
+            if offset is None:
+                offset = r_offset
+            if length is None and r_length is not None:
+                length = r_length
+            if length is None and r_end is not None and offset is not None and isinstance(r_end, int) and isinstance(offset, int):
+                length = r_end - offset
+        elif isinstance(range_value, (list, tuple)) and len(range_value) == 2:
+            if offset is None:
+                offset = range_value[0]
+            if length is None and isinstance(range_value[0], int) and isinstance(range_value[1], int):
+                length = range_value[1] - range_value[0]
+        if offset is None:
+            offset = start if start is not None else kwargs.pop("offset", None)
+        if length is None:
+            length = kwargs.pop("length", None)
+        if end is not None and length is None and isinstance(end, int) and isinstance(offset, int):
+            length = end - offset
+        off, len_val = self._range_params(offset, length)
+        if len_val is not None and len_val < 0:
+            raise ArtifactRangeInvalidError("artifact range end is before its start")
+        return off, len_val
+
+    def _decode_get_result(
+        self, data: Any, ref_sha: str, ref_bytes: Optional[int],
+        offset: Optional[int], length: Optional[int],
+    ) -> bytes:
+        if isinstance(data, dict):
+            content = data.get("content", data)
+            result_meta = data
+        else:
+            content = data
+            result_meta = {}
+        if _is_spillover_ref(content) or isinstance(content, ArtifactRef):
+            # Recorded replay of a followed spillover cannot re-fetch here;
+            # surface the metadata-backed failure rather than looping.
+            raise ProtocolError("artifact.get recorded a spillover ref instead of content")
+        expected_sha = str(result_meta.get("sha256") or ref_sha or "")
+        total_raw = result_meta.get("bytes")
+        total: Optional[int] = total_raw if isinstance(total_raw, int) and not isinstance(total_raw, bool) else ref_bytes
+        raw = _decode_artifact_content(content, result_meta, expected_sha)
+        if offset is None and length is None:
+            if expected_sha and hashlib.sha256(raw).hexdigest() != expected_sha:
+                # TS hosts digest canonicalBytes(content) (the stored
+                # JsonValue form); accept that digest too.
+                canonical_ok = False
+                try:
+                    canonical_ok = sha256_hex(canonical_bytes(content)) == expected_sha
+                except (TypeError, ValueError):
+                    canonical_ok = False
+                if not canonical_ok:
+                    raise ProtocolError(
+                        "artifact.get content sha256 does not match the returned digest",
+                        details={"expected_sha256": expected_sha},
+                    )
+            return raw
+        return self._slice_range(raw, offset, length, total)
+
+    @staticmethod
+    def _slice_range(raw: bytes, offset: Optional[int], length: Optional[int], total: Optional[int]) -> bytes:
+        if offset is None and length is None:
+            return raw
+        start = offset or 0
+        if total is not None and total >= 0 and len(raw) >= total:
+            # Host returned the full content (or the artifact is empty).
+            return raw[start:(start + length) if length is not None else None]
+        if start == 0:
+            return raw[:length] if length is not None else raw
+        if length is not None and len(raw) <= length:
+            return raw  # host already sliced
+        return raw[start:(start + length) if length is not None else None]
+
+    async def get_range(self, ref: Any = None, range_or_start: Any = None, end_exclusive: Any = None, **kwargs: Any) -> bytes:
+        if isinstance(range_or_start, dict):
+            return await self.get(ref, range=range_or_start, **kwargs)
+        if isinstance(range_or_start, (list, tuple)) and len(range_or_start) == 2 and end_exclusive is None:
+            return await self.get(ref, range=range_or_start, **kwargs)
+        return await self.get(ref, offset=range_or_start, end=end_exclusive, **kwargs)
 
     getRange = get_range
 
-    async def list(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.artifacts.list")
+    async def get_stream(
+        self, ref: Any = None, range: Any = None, *,
+        offset: Any = None, length: Any = None, **kwargs: Any,
+    ) -> AsyncIterator[bytes]:
+        data = await self.get(ref, offset=offset, length=length, range=range, **kwargs)
+        index = 0
+        while index < len(data):
+            yield data[index:index + 65536]
+            index += 65536
 
-    async def delete(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.artifacts.delete")
+    getStream = get_stream
 
-    async def ref(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.artifacts.ref")
+    async def get_text(self, ref: Any = None, **kwargs: Any) -> str:
+        return (await self.get(ref, **kwargs)).decode("utf-8")
+
+    async def list(
+        self, opts: Any = None, *, prefix: Any = None, limit: Any = None,
+        cursor: Any = None, labels: Any = None, **kwargs: Any,
+    ) -> ArtifactListResult:
+        ctx = self._ctx
+        if isinstance(opts, dict):
+            merged = dict(opts)
+            merged.update(kwargs)
+            kwargs = merged
+        prefix = prefix if prefix is not None else kwargs.pop("prefix", None)
+        limit = _validate_limit(limit if limit is not None else kwargs.pop("limit", None))
+        cursor = cursor if cursor is not None else kwargs.pop("cursor", None)
+        labels = labels if labels is not None else kwargs.pop("labels", None)
+        params: dict[str, Any] = {}
+        if prefix is not None:
+            if not isinstance(prefix, str):
+                raise InvalidArgumentError("artifact.list prefix must be a string")
+            params["prefix"] = prefix
+        if limit is not None:
+            params["limit"] = limit
+        if cursor is not None:
+            params["cursor"] = str(cursor)
+        if labels is not None:
+            params.update(_labels_wire_params(labels))
+        path = ctx._next_path("artifact.list")
+        recorded = ctx._m4_lookup("artifacts", "artifact.list", path)
+        recorded_usable = recorded is not None and (
+            not isinstance(_unwrap_result(recorded), dict)
+            or any(k in _unwrap_result(recorded) for k in ("items", "entries"))
+        )
+        if recorded is not None and recorded_usable:
+            result = _unwrap_result(recorded)
+        else:
+            result = _unwrap_result(await ctx._wire_request(
+                "artifact.list", params,
+                idempotency_key=fingerprint_command("artifact.list", path, params),
+                step_path=path,
+            ))
+            ctx._m4_store("artifacts", path, result)
+        items: list[ArtifactRef] = []
+        next_cursor: Optional[str] = None
+        raw: dict[str, Any] = {}
+        if isinstance(result, dict):
+            raw = result
+            raw_items = result.get("items") or []
+            if isinstance(raw_items, list):
+                items = [_parse_artifact_ref(item) for item in raw_items]
+            cursor_raw = result.get("next_cursor", result.get("nextCursor"))
+            next_cursor = str(cursor_raw) if isinstance(cursor_raw, str) else None
+        return ArtifactListResult(items=items, next_cursor=next_cursor, raw=raw)
+
+    async def delete(self, ref: Any = None, **kwargs: Any) -> bool:
+        ctx = self._ctx
+        if ref is None:
+            ref = kwargs.pop("artifact_id", kwargs.pop("id", None))
+        aid = _artifact_id_of(ref)
+        path = ctx._next_path("artifact.delete")
+        recorded = ctx._m4_lookup("artifacts", "artifact.delete", path)
+        if recorded is not None:
+            result = _unwrap_result(recorded)
+        else:
+            params = {"artifact_id": aid}
+            result = _unwrap_result(await ctx._wire_request(
+                "artifact.delete", params,
+                idempotency_key=fingerprint_command("artifact.delete", path, params),
+                step_path=path,
+            ))
+            ctx._m4_store("artifacts", path, result)
+        if isinstance(result, dict) and isinstance(result.get("deleted"), bool):
+            return bool(result["deleted"])
+        return bool(result)
+
+    def make_ref(self, artifact_id: Any, sha256: Any = "", size_bytes: Any = 0) -> dict[str, Any]:
+        """Sync spillover-dict helper (no wire call)."""
+        return ArtifactRef(
+            artifact_id=str(artifact_id), sha256=str(sha256),
+            bytes=int(size_bytes) if isinstance(size_bytes, int) else 0,
+        ).to_wire()
+
+    async def ref(
+        self, ref_or_id: Any = None, *, sha256: Any = None, bytes: Any = None,
+        size_bytes: Any = None, **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Resolve to the exact spillover dict {"$artifact", "sha256", "bytes"}.
+
+        Complete refs (ArtifactRef / spillover dict / id+sha256+size)
+        resolve locally with no wire call; a bare id resolves via
+        ``artifact.list`` metadata (the catalog has no resolve verb).
+        """
+        if isinstance(ref_or_id, ArtifactRef):
+            return ref_or_id.to_wire()
+        if _is_spillover_ref(ref_or_id):
+            return _parse_artifact_ref(ref_or_id).to_wire()
+        size_value = bytes if bytes is not None else size_bytes
+        if size_value is None:
+            size_value = kwargs.pop("size", None)
+        if sha256 is None and isinstance(ref_or_id, dict):
+            sha256 = ref_or_id.get("sha256")
+        if size_value is None and isinstance(ref_or_id, dict):
+            size_value = ref_or_id.get("bytes", ref_or_id.get("size_bytes"))
+        aid = _artifact_id_of(ref_or_id)
+        if sha256 is not None and size_value is not None:
+            return ArtifactRef(
+                artifact_id=aid, sha256=str(sha256),
+                bytes=int(size_value) if isinstance(size_value, int) and not isinstance(size_value, bool) else -1,
+            ).to_wire()
+        listing = await self.list(limit=1000)
+        for item in listing.items:
+            if item.artifact_id == aid:
+                return item.to_wire()
+        raise ArtifactNotFoundError(f"artifact {aid!r} not found", details={"artifact_id": aid})
 
 
-class _SecretsHandle(_StubAsync):
-    _what = "ctx.secrets.get"
+class _SecretsHandle:
+    """``ctx.secrets`` — handle-only (ADR-0014, App.C)."""
 
-    async def get(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.secrets.get")
+    def __init__(self, ctx: "AgentContext") -> None:
+        self._ctx = ctx
+
+    async def get(
+        self, name: Any = None, *, required: bool = True,
+        purpose: Any = None, **kwargs: Any,
+    ) -> Optional[SecretHandle]:
+        if name is None:
+            name = kwargs.pop("secret_name", kwargs.pop("name", None))
+        if "required" in kwargs:
+            required = bool(kwargs.pop("required"))
+        if not isinstance(name, str) or not name:
+            raise InvalidArgumentError("secrets.get requires a non-empty secret name")
+        params: dict[str, Any] = {"secret_name": name}
+        purpose_value = purpose if purpose is not None else kwargs.pop("purpose", None)
+        if purpose_value is not None:
+            if not isinstance(purpose_value, str):
+                raise InvalidArgumentError("secrets.get purpose must be a string")
+            params["purpose"] = purpose_value
+        try:
+            result = await self._ctx._wire_request("secret.get", params, step_path=self._ctx.current_step_path())
+        except PermissionDeniedError as exc:
+            if not required:
+                return None
+            raise SecretDeniedError(
+                str(exc) or "secret access denied",
+                subcode=exc.subcode or "secret_denied",
+                details=dict(exc.details or {}),
+                cause=exc,
+            ) from exc
+        data = _unwrap_result(result)
+        if not isinstance(data, dict):
+            raise ProtocolError("secret.get result is not an object")
+        handle_id = data.get("handle_id") or data.get("id") or data.get("$secret_ref")
+        if not isinstance(handle_id, str) or not handle_id:
+            # A bare value (pre-ADR-0014 shape) is never exposed or echoed.
+            raise ProtocolError("secret.get result missing handle_id (bare secret values are never returned)")
+        return SecretHandle(handle_id)
 
 
 class _BudgetHandle(_StubAsync):
@@ -2217,12 +4035,1070 @@ class _BudgetHandle(_StubAsync):
         raise _unsupported("ctx.budget.remaining")
 
 
-class _UiHandle:
-    def publish(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.ui.publish")
+_CALLTONE = ("info", "success", "warning", "error")
+_BADGE_TONES = ("info", "success", "warning", "error", "neutral")
+_STEP_STATUSES = ("pending", "running", "completed", "failed", "cancelled")
+_CHART_TYPES = ("bar", "line", "pie")
+_ACTION_STYLES = ("primary", "secondary", "danger")
+_FORM_FIELD_TYPES = ("text", "number", "boolean", "textarea")
+_NOTIFY_SEVERITIES = ("info", "success", "warning", "error")
 
-    def progress(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.ui.progress")
+
+def _ui_scalar(value: Any, what: str) -> Any:
+    _assert_no_secret(value, "ui")
+    if value is None or isinstance(value, (str, int, float, bool)):
+        if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+            raise InvalidArgumentError(f"{what} must be finite")
+        return value
+    raise InvalidArgumentError(f"{what} must be a string, number, boolean, or null")
+
+
+def _ui_str(value: Any, what: str) -> str:
+    _assert_no_secret(value, "ui")
+    if not isinstance(value, str):
+        raise InvalidArgumentError(f"{what} must be a string")
+    return value
+
+
+class _UiHandle:
+    """``ctx.ui`` — catalogue builders (agent-ui.schema.json, closed 17)
+    plus ``ui.render`` render/patch/remove and ``notify.user``."""
+
+    def __init__(self, ctx: "AgentContext") -> None:
+        self._ctx = ctx
+        self._components: dict[str, dict[str, Any]] = {}
+
+    # -- builder plumbing ---------------------------------------------------
+    def _component(self, type_name: str, fields: dict[str, Any], component_id: Any = None) -> dict[str, Any]:
+        _assert_no_secret(fields, "ui")
+        out: dict[str, Any] = {}
+        if component_id is not None:
+            if not isinstance(component_id, str) or not component_id:
+                raise InvalidArgumentError("ui component id must be a non-empty string")
+            out["id"] = component_id
+        out["type"] = type_name
+        out.update(fields)
+        return out
+
+    def markdown(self, text: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if text is None:
+            text = kwargs.pop("content", kwargs.pop("body", None))
+        return self._component("Markdown", {"text": _ui_str(text, "markdown text")}, id)
+
+    def code_block(self, code: Any = None, language: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if code is None:
+            code = kwargs.pop("source", kwargs.pop("text", None))
+        if language is None:
+            language = kwargs.pop("language", None)
+        fields: dict[str, Any] = {"code": _ui_str(code, "code_block code")}
+        if language is not None:
+            fields["language"] = _ui_str(language, "code_block language")
+        return self._component("CodeBlock", fields, id)
+
+    def code_diff(self, diff: Any = None, language: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if diff is None:
+            diff = kwargs.pop("text", kwargs.pop("code", None))
+        if language is None:
+            language = kwargs.pop("language", None)
+        fields: dict[str, Any] = {"diff": _ui_str(diff, "code_diff diff")}
+        if language is not None:
+            fields["language"] = _ui_str(language, "code_diff language")
+        return self._component("CodeDiff", fields, id)
+
+    def callout(self, text: Any = None, tone: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if text is None:
+            text = kwargs.pop("message", kwargs.pop("content", None))
+        if tone is None:
+            tone = kwargs.pop("tone", None)
+        fields: dict[str, Any] = {"text": _ui_str(text, "callout text")}
+        if tone is not None:
+            if tone not in _CALLTONE:
+                raise InvalidArgumentError(f"callout tone must be one of {list(_CALLTONE)}")
+            fields["tone"] = tone
+        return self._component("Callout", fields, id)
+
+    def citation_list(self, items: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if items is None:
+            items = kwargs.pop("citations", None)
+        if not isinstance(items, (list, tuple)) or not items:
+            raise InvalidArgumentError("citation_list requires a non-empty items list")
+        parsed: list[dict[str, Any]] = []
+        for item in items:
+            if isinstance(item, str):
+                if not item:
+                    raise InvalidArgumentError("citation label must be non-empty")
+                parsed.append({"label": item})
+            elif isinstance(item, (list, tuple)) and item:
+                label = _ui_str(item[0], "citation label")
+                if not label:
+                    raise InvalidArgumentError("citation label must be non-empty")
+                entry: dict[str, Any] = {"label": label}
+                if len(item) > 1 and item[1] is not None:
+                    url = _ui_str(item[1], "citation url")
+                    if "://" not in url:
+                        raise InvalidArgumentError("citation url must be a URI")
+                    entry["url"] = url
+                parsed.append(entry)
+            elif isinstance(item, dict):
+                citation_label = item.get("label")
+                if not isinstance(citation_label, str) or not citation_label:
+                    raise InvalidArgumentError("citation label must be a non-empty string")
+                entry = {"label": citation_label}
+                citation_url = item.get("url")
+                if citation_url is not None:
+                    citation_url = _ui_str(citation_url, "citation url")
+                    if "://" not in citation_url:
+                        raise InvalidArgumentError("citation url must be a URI")
+                    entry["url"] = citation_url
+                parsed.append(entry)
+            else:
+                raise InvalidArgumentError("citation items must be strings, (label, url) pairs, or dicts")
+        return self._component("CitationList", {"items": parsed}, id)
+
+    def metric_card(self, label: Any = None, value: Any = None, unit: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if label is None:
+            label = kwargs.pop("label", None)
+        if value is None:
+            value = kwargs.pop("value", None)
+        if unit is None:
+            unit = kwargs.pop("unit", None)
+        label = _ui_str(label, "metric_card label")
+        if not label:
+            raise InvalidArgumentError("metric_card label must be non-empty")
+        _assert_no_secret(value, "ui")
+        if value is None or isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise InvalidArgumentError("metric_card value must be a string or number")
+        if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+            raise InvalidArgumentError("metric_card value must be finite")
+        fields: dict[str, Any] = {"label": label, "value": value}
+        if unit is not None:
+            fields["unit"] = _ui_str(unit, "metric_card unit")
+        return self._component("MetricCard", fields, id)
+
+    def data_table(self, columns: Any = None, rows: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if columns is None:
+            columns = kwargs.pop("columns", None)
+        if rows is None:
+            rows = kwargs.pop("rows", None)
+        if not isinstance(columns, (list, tuple)) or not columns or not all(isinstance(c, str) for c in columns):
+            raise InvalidArgumentError("data_table columns must be a non-empty list of strings")
+        if not isinstance(rows, (list, tuple)):
+            raise InvalidArgumentError("data_table rows must be a list of rows")
+        parsed_rows: list[list[Any]] = []
+        for row in rows:
+            if isinstance(row, dict):
+                cells = [row.get(str(col)) for col in columns]
+            elif isinstance(row, (list, tuple)):
+                cells = list(row)
+            else:
+                raise InvalidArgumentError("data_table rows must be lists or dicts keyed by column")
+            parsed_rows.append([_ui_scalar(cell, "data_table cell") for cell in cells])
+        return self._component("DataTable", {"columns": [str(c) for c in columns], "rows": parsed_rows}, id)
+
+    def chart(self, chart_type: Any = "bar", data: Any = None, *, title: Any = None, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if isinstance(chart_type, dict) and data is None:
+            merged = dict(chart_type)
+            data = merged.pop("data", None)
+            title = title if title is not None else merged.pop("title", None)
+            chart_type = merged.pop("chart_type", merged.pop("chartType", merged.pop("type", "bar")))
+        if data is None:
+            for alias in ("points", "series", "values", "items"):
+                if alias in kwargs:
+                    data = {alias: kwargs.pop(alias)}
+                    break
+        if chart_type not in _CHART_TYPES:
+            raise InvalidArgumentError(f"chart_type must be one of {list(_CHART_TYPES)}")
+        if data is None:
+            data = kwargs.pop("data", None)
+        if not isinstance(data, dict):
+            raise InvalidArgumentError("chart data must be an object")
+        fields: dict[str, Any] = {"chart_type": chart_type, "data": _wire_json(data)}
+        if title is not None:
+            fields["title"] = _ui_str(title, "chart title")
+        return self._component("Chart", fields, id)
+
+    def key_value_list(self, items: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if items is None:
+            items = kwargs.pop("pairs", kwargs.pop("entries", None))
+        pairs: list[tuple[Any, Any]] = []
+        if isinstance(items, dict):
+            pairs = list(items.items())
+        elif isinstance(items, (list, tuple)):
+            for item in items:
+                if isinstance(item, dict):
+                    if "key" not in item or "value" not in item:
+                        raise InvalidArgumentError("key_value_list items require key and value")
+                    pairs.append((item["key"], item["value"]))
+                elif isinstance(item, (list, tuple)) and len(item) == 2:
+                    pairs.append((item[0], item[1]))
+                else:
+                    raise InvalidArgumentError("key_value_list items must be dicts or (key, value) pairs")
+        else:
+            raise InvalidArgumentError("key_value_list requires a mapping or list of pairs")
+        if not pairs:
+            raise InvalidArgumentError("key_value_list requires at least one item")
+        parsed: list[dict[str, Any]] = []
+        for key, value in pairs:
+            key = _ui_str(key, "key_value_list key")
+            if not key:
+                raise InvalidArgumentError("key_value_list key must be non-empty")
+            if isinstance(value, bool):
+                wire_value: Any = str(value).lower()
+            elif isinstance(value, (str, int, float)):
+                if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+                    raise InvalidArgumentError("key_value_list value must be finite")
+                wire_value = value
+            elif value is None:
+                wire_value = ""
+            else:
+                raise InvalidArgumentError("key_value_list value must be a string or number")
+            parsed.append({"key": key, "value": wire_value})
+        return self._component("KeyValueList", {"items": parsed}, id)
+
+    def status_badge(self, label: Any = None, tone: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if label is None:
+            label = kwargs.pop("label", kwargs.pop("text", None))
+        if tone is None:
+            tone = kwargs.pop("tone", None)
+        label = _ui_str(label, "status_badge label")
+        if not label:
+            raise InvalidArgumentError("status_badge label must be non-empty")
+        fields: dict[str, Any] = {"label": label}
+        if tone is not None:
+            if tone not in _BADGE_TONES:
+                raise InvalidArgumentError(f"status_badge tone must be one of {list(_BADGE_TONES)}")
+            fields["tone"] = tone
+        return self._component("StatusBadge", fields, id)
+
+    def step_timeline(self, steps: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if steps is None:
+            steps = kwargs.pop("steps", None)
+        if not isinstance(steps, (list, tuple)) or not steps:
+            raise InvalidArgumentError("step_timeline requires a non-empty steps list")
+        parsed: list[dict[str, Any]] = []
+        for step in steps:
+            if isinstance(step, str):
+                if not step:
+                    raise InvalidArgumentError("step_timeline label must be non-empty")
+                parsed.append({"label": step, "status": "pending"})
+            elif isinstance(step, (list, tuple)) and step:
+                label = _ui_str(step[0], "step_timeline label")
+                status = str(step[1]) if len(step) > 1 else "pending"
+                if status not in _STEP_STATUSES:
+                    raise InvalidArgumentError(f"step_timeline status must be one of {list(_STEP_STATUSES)}")
+                entry: dict[str, Any] = {"label": label, "status": status}
+                if len(step) > 2 and step[2] is not None:
+                    entry["detail"] = _ui_str(step[2], "step_timeline detail")
+                parsed.append(entry)
+            elif isinstance(step, dict):
+                timeline_label = step.get("label")
+                if not isinstance(timeline_label, str) or not timeline_label:
+                    raise InvalidArgumentError("step_timeline label must be a non-empty string")
+                status = str(step.get("status") or "pending")
+                if status not in _STEP_STATUSES:
+                    raise InvalidArgumentError(f"step_timeline status must be one of {list(_STEP_STATUSES)}")
+                entry = {"label": timeline_label, "status": status}
+                if step.get("detail") is not None:
+                    entry["detail"] = _ui_str(step["detail"], "step_timeline detail")
+                parsed.append(entry)
+            else:
+                raise InvalidArgumentError("step_timeline steps must be strings, pairs, or dicts")
+        return self._component("StepTimeline", {"steps": parsed}, id)
+
+    def progress_bar(self, value: Any = None, label: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if value is None:
+            value = kwargs.pop("value", kwargs.pop("percent", None))
+            if value is None and "fraction" in kwargs:
+                frac = kwargs.pop("fraction")
+                if not isinstance(frac, (int, float)) or isinstance(frac, bool) or not (0 <= frac <= 1):
+                    raise InvalidArgumentError("progress_bar fraction must be in [0, 1]")
+                value = frac * 100
+        if label is None:
+            label = kwargs.pop("label", None)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not (0 <= value <= 100):
+            raise InvalidArgumentError("progress_bar value must be a number in [0, 100]")
+        fields: dict[str, Any] = {"value": value}
+        if label is not None:
+            fields["label"] = _ui_str(label, "progress_bar label")
+        return self._component("ProgressBar", fields, id)
+
+    def artifact_preview(
+        self, ref: Any = None, media_type: Any = None, name: Any = None, *, id: Any = None, **kwargs: Any,
+    ) -> dict[str, Any]:
+        if ref is None:
+            ref = kwargs.pop("artifact_id", kwargs.pop("artifact_ref", None))
+        _assert_no_secret(ref, "ui")
+        aid = _artifact_id_of(ref)
+        fields: dict[str, Any] = {"artifact_id": aid}
+        resolved_media = media_type or kwargs.pop("media_type", None)
+        if resolved_media is None and isinstance(ref, ArtifactRef):
+            resolved_media = ref.media_type
+        if resolved_media is None and isinstance(ref, dict):
+            candidate = ref.get("media_type") or ref.get("content_type")
+            resolved_media = candidate if isinstance(candidate, str) else None
+        if resolved_media is not None:
+            fields["media_type"] = _ui_str(resolved_media, "artifact_preview media_type")
+        resolved_name = name or kwargs.pop("filename", None)
+        if resolved_name is None and isinstance(ref, ArtifactRef):
+            resolved_name = ref.filename
+        if resolved_name is not None:
+            fields["name"] = _ui_str(resolved_name, "artifact_preview name")
+        return self._component("ArtifactPreview", fields, id)
+
+    def cost_summary(
+        self, amount_minor: Any = None, currency: Any = "USD", label: Any = None, *, id: Any = None, **kwargs: Any,
+    ) -> dict[str, Any]:
+        if amount_minor is None:
+            amount_minor = kwargs.pop("amount_minor", kwargs.pop("amountMinor", None))
+        if not isinstance(amount_minor, int) or isinstance(amount_minor, bool) or amount_minor < 0:
+            raise InvalidArgumentError("cost_summary amount_minor must be a non-negative integer (minor units)")
+        currency_value = str(currency)
+        if not re.fullmatch(r"[A-Z]{3}", currency_value):
+            raise InvalidArgumentError("cost_summary currency must be a 3-letter uppercase code")
+        fields: dict[str, Any] = {"amount_minor": amount_minor, "currency": currency_value}
+        if label is not None:
+            fields["label"] = _ui_str(label, "cost_summary label")
+        return self._component("CostSummary", fields, id)
+
+    def action_row(self, actions: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if actions is None:
+            actions = kwargs.pop("actions", None)
+        if not isinstance(actions, (list, tuple)) or not actions:
+            raise InvalidArgumentError("action_row requires a non-empty actions list")
+        parsed: list[dict[str, Any]] = []
+        for action in actions:
+            if isinstance(action, str):
+                if not action:
+                    raise InvalidArgumentError("action_row action id must be non-empty")
+                parsed.append({"id": action, "label": action})
+            elif isinstance(action, (list, tuple)) and len(action) >= 2:
+                action_id = _ui_str(action[0], "action_row id")
+                action_label = _ui_str(action[1], "action_row label")
+                if not action_id or not action_label:
+                    raise InvalidArgumentError("action_row id and label must be non-empty")
+                entry: dict[str, Any] = {"id": action_id, "label": action_label}
+                if len(action) > 2 and action[2] is not None:
+                    if action[2] not in _ACTION_STYLES:
+                        raise InvalidArgumentError(f"action_row style must be one of {list(_ACTION_STYLES)}")
+                    entry["style"] = action[2]
+                parsed.append(entry)
+            elif isinstance(action, dict):
+                row_id = action.get("id")
+                row_label = action.get("label")
+                if not isinstance(row_id, str) or not row_id or not isinstance(row_label, str) or not row_label:
+                    raise InvalidArgumentError("action_row actions require non-empty id and label")
+                entry = {"id": row_id, "label": row_label}
+                style = action.get("style")
+                if style is not None:
+                    if style not in _ACTION_STYLES:
+                        raise InvalidArgumentError(f"action_row style must be one of {list(_ACTION_STYLES)}")
+                    entry["style"] = style
+                parsed.append(entry)
+            else:
+                raise InvalidArgumentError("action_row actions must be strings, tuples, or dicts")
+        return self._component("ActionRow", {"actions": parsed}, id)
+
+    def approval_card(
+        self, approval_id: Any = None, prompt: Any = None, scopes: Any = None, *, id: Any = None, **kwargs: Any,
+    ) -> dict[str, Any]:
+        if approval_id is None:
+            approval_id = kwargs.pop("approval_id", None)
+        if prompt is None:
+            prompt = kwargs.pop("prompt", kwargs.pop("text", None))
+        if scopes is None:
+            scopes = kwargs.pop("scopes", None)
+        approval_id = _ui_str(approval_id, "approval_card approval_id")
+        prompt = _ui_str(prompt, "approval_card prompt")
+        if not approval_id or not prompt:
+            raise InvalidArgumentError("approval_card requires non-empty approval_id and prompt")
+        fields: dict[str, Any] = {"approval_id": approval_id, "prompt": prompt}
+        if scopes is not None:
+            if not isinstance(scopes, (list, tuple)) or not all(isinstance(s, str) and s for s in scopes):
+                raise InvalidArgumentError("approval_card scopes must be a list of non-empty strings")
+            fields["scopes"] = [str(s) for s in scopes]
+        return self._component("ApprovalCard", fields, id)
+
+    def inline_form(self, form_id: Any = None, fields: Any = None, *, id: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if form_id is None:
+            form_id = kwargs.pop("form_id", None)
+        if fields is None:
+            fields = kwargs.pop("fields", None)
+        form_id = _ui_str(form_id, "inline_form form_id")
+        if not form_id:
+            raise InvalidArgumentError("inline_form form_id must be non-empty")
+        if not isinstance(fields, (list, tuple)) or not fields:
+            raise InvalidArgumentError("inline_form requires a non-empty fields list")
+        parsed: list[dict[str, Any]] = []
+        for field in fields:
+            if isinstance(field, (list, tuple)) and len(field) >= 3:
+                entry = {
+                    "name": _ui_str(field[0], "inline_form field name"),
+                    "label": _ui_str(field[1], "inline_form field label"),
+                    "type": field[2],
+                }
+                if not entry["name"] or not entry["label"]:
+                    raise InvalidArgumentError("inline_form field name and label must be non-empty")
+            elif isinstance(field, dict):
+                fname = field.get("name")
+                flabel = field.get("label")
+                if not isinstance(fname, str) or not fname or not isinstance(flabel, str) or not flabel:
+                    raise InvalidArgumentError("inline_form field name and label must be non-empty strings")
+                entry = {"name": fname, "label": flabel, "type": field.get("type")}
+                if field.get("required") is not None:
+                    if not isinstance(field["required"], bool):
+                        raise InvalidArgumentError("inline_form field required must be a boolean")
+                    entry["required"] = field["required"]
+            else:
+                raise InvalidArgumentError("inline_form fields must be dicts or (name, label, type) tuples")
+            if entry.get("type") not in _FORM_FIELD_TYPES:
+                raise InvalidArgumentError(f"inline_form field type must be one of {list(_FORM_FIELD_TYPES)}")
+            parsed.append(entry)
+        return self._component("InlineForm", {"form_id": form_id, "fields": parsed}, id)
+
+    # -- render / patch / remove over ui.render ----------------------------
+    @staticmethod
+    def _normalize_components(value: Any) -> list[dict[str, Any]]:
+        components: list[Any]
+        if isinstance(value, dict) and isinstance(value.get("components"), list) and "type" not in value:
+            components = list(value["components"])
+        elif isinstance(value, dict):
+            components = [value]
+        elif isinstance(value, (list, tuple)):
+            components = list(value)
+        else:
+            raise InvalidArgumentError("ui.render requires a component dict or list of components")
+        if not components:
+            raise InvalidArgumentError("ui.render requires at least one component")
+        out: list[dict[str, Any]] = []
+        for component in components:
+            if not isinstance(component, dict) or not isinstance(component.get("type"), str) or not component.get("type"):
+                raise InvalidArgumentError("ui components must be dicts with a non-empty type")
+            out.append(copy.deepcopy(component))
+        return out
+
+    @classmethod
+    def _normalize_payload(cls, value: Any) -> dict[str, Any]:
+        if isinstance(value, dict) and isinstance(value.get("components"), list) and "type" not in value:
+            return {"ui_schema_version": 1, "components": cls._normalize_components(value)}
+        return {"ui_schema_version": 1, "components": cls._normalize_components(value)}
+
+    def _register(self, components: list[dict[str, Any]], *, replace: bool) -> None:
+        if replace:
+            self._components = {}
+        for component in components:
+            cid = component.get("id")
+            if isinstance(cid, str) and cid:
+                self._components[cid] = copy.deepcopy(component)
+
+    async def _render_wire(self, params: dict[str, Any]) -> dict[str, Any]:
+        _assert_no_secret(params, "ui")
+        step_path = self._ctx.current_step_path()
+        if step_path and "step_path" not in params:
+            params["step_path"] = step_path
+        result = await self._ctx._wire_request(
+            "ui.render", params,
+            idempotency_key=fingerprint_command("ui.render", step_path, params),
+            step_path=step_path,
+        )
+        data = _unwrap_result(result)
+        return dict(data) if isinstance(data, dict) else ({} if data is None else {"result": data})
+
+    async def render(
+        self, components: Any = None, *, ui: Any = None, mode: str = "replace",
+        render_id: Any = None, **kwargs: Any,
+    ) -> dict[str, Any]:
+        if ui is not None:
+            payload = self._normalize_payload(ui)
+            normalized = payload["components"]
+        else:
+            if components is None:
+                components = kwargs.pop("component", kwargs.pop("components", None))
+            payload = self._normalize_payload(components)
+            normalized = payload["components"]
+        _assert_no_secret(normalized, "ui")
+        if mode not in ("replace", "append"):
+            raise InvalidArgumentError("ui.render mode must be 'replace' or 'append'")
+        params: dict[str, Any] = {}
+        if render_id is not None:
+            if not isinstance(render_id, str) or not render_id:
+                raise InvalidArgumentError("ui.render render_id must be a non-empty string")
+            params["render_id"] = render_id
+        if mode == "append":
+            params["ops"] = [{"op": "append", "component": component} for component in normalized]
+        else:
+            params["ui"] = payload
+        result = await self._render_wire(params)
+        if "render_id" not in result and isinstance(render_id, str):
+            result = {**result, "render_id": render_id}
+        self._register(normalized, replace=(mode == "replace"))
+        return result
+
+    async def patch(self, component_id: Any = None, patch: Any = None, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if isinstance(component_id, dict) and patch is None:
+            source = dict(component_id)
+            patch = {k: v for k, v in source.items() if k != "id"}
+            component_id = source.get("id")
+        if args and patch is None:
+            patch = args[0]
+        if component_id is None:
+            component_id = kwargs.pop("id", kwargs.pop("component_id", None))
+        if patch is None:
+            patch = kwargs.pop("patch", None)
+        if patch is None and kwargs:
+            patch = dict(kwargs)
+        if not isinstance(component_id, str) or not component_id:
+            raise InvalidArgumentError("ui.patch requires a non-empty component id")
+        if not isinstance(patch, dict):
+            raise InvalidArgumentError("ui.patch requires a patch object")
+        _assert_no_secret(patch, "ui")
+        wire_patch = _wire_json(patch)
+        params: dict[str, Any] = {"ops": [{"op": "update", "id": component_id, "patch": wire_patch}]}
+        result = await self._render_wire(params)
+        tracked = self._components.get(component_id)
+        if tracked is not None:
+            tracked.update(copy.deepcopy(wire_patch))
+        return result
+
+    async def remove(self, target: Any = None, **kwargs: Any) -> dict[str, Any]:
+        if target is None:
+            target = kwargs.pop("id", kwargs.pop("component_id", kwargs.pop("component", None)))
+        _assert_no_secret(target, "ui")
+        if isinstance(target, dict):
+            component_id = target.get("id")
+        else:
+            component_id = target
+        if not isinstance(component_id, str) or not component_id:
+            raise InvalidArgumentError("ui.remove requires a non-empty component id")
+        if component_id in self._components:
+            del self._components[component_id]
+            remaining = list(self._components.values())
+            if remaining:
+                params: dict[str, Any] = {"ui": {"ui_schema_version": 1, "components": copy.deepcopy(remaining)}}
+                return await self._render_wire(params)
+        params = {"ops": [{"op": "update", "id": component_id, "patch": {"removed": True}}]}
+        return await self._render_wire(params)
+
+    async def notify_user(
+        self, message: Any = None, *, severity: Any = "info",
+        render_id: Any = None, **kwargs: Any,
+    ) -> NotifyResult:
+        if isinstance(message, dict):
+            message = message.get("body") or message.get("message") or message.get("title")
+        if message is None:
+            message = kwargs.pop("message", kwargs.pop("text", kwargs.pop("body", kwargs.pop("title", None))))
+        if severity is None:
+            severity = kwargs.pop("severity", "info")
+        _assert_no_secret(message, "notify_user")
+        if not isinstance(message, str) or not message:
+            raise InvalidArgumentError("notify_user requires a non-empty message string")
+        if severity not in _NOTIFY_SEVERITIES:
+            raise InvalidArgumentError(f"notify_user severity must be one of {list(_NOTIFY_SEVERITIES)}")
+        params: dict[str, Any] = {"message": message, "severity": severity}
+        if render_id is not None:
+            params["render_id"] = str(render_id)
+        step_path = self._ctx.current_step_path()
+        result = await self._ctx._wire_request(
+            "notify.user", params,
+            idempotency_key=fingerprint_command("notify.user", step_path, params),
+            step_path=step_path,
+        )
+        data = _unwrap_result(result)
+        notification_id = ""
+        raw: dict[str, Any] = {}
+        if isinstance(data, dict):
+            raw = data
+            notification_id = str(data.get("notification_id") or data.get("id") or "")
+        return NotifyResult(notification_id=notification_id, message=message, severity=str(severity), raw=raw)
+
+    notifyUser = notify_user
+
+    def publish(self, *args: Any, **kwargs: Any) -> None:
+        """Legacy fire-and-forget channel publish (05 2.10), mapped to
+        ``ui.render`` for component payloads. Synchronous/observational."""
+        channel: Any = None
+        payload: Any = None
+        if len(args) == 1:
+            payload = args[0]
+        elif len(args) >= 2:
+            channel, payload = args[0], args[1]
+        if payload is None:
+            payload = kwargs.pop("payload", kwargs.pop("component", kwargs.pop("components", None)))
+        if channel is None:
+            channel = kwargs.pop("channel", None)
+        _assert_no_secret(payload, "ui")
+        if isinstance(payload, (dict, list, tuple)):
+            is_component = (
+                isinstance(payload, dict) and ("type" in payload or "components" in payload)
+            ) or isinstance(payload, (list, tuple))
+            if is_component:
+                normalized = self._normalize_payload(payload)
+                self._register(normalized["components"], replace=True)
+                self._ctx._schedule_notify("ui.render", {"ui": normalized})
+                return
+        wire_payload = _wire_json(payload) if payload is not None else {}
+        params: dict[str, Any] = {"payload": wire_payload}
+        if isinstance(channel, str) and channel:
+            params["channel"] = channel
+        self._ctx._schedule_notify("ui.publish", params)
+
+    def progress(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Legacy progress narration -> tracked ProgressBar render."""
+        value: Any = kwargs.pop("value", kwargs.pop("percent", None))
+        label: Any = kwargs.pop("label", kwargs.pop("title", None))
+        fraction: Any = kwargs.pop("fraction", None)
+        if args and value is None and isinstance(args[0], (int, float)) and not isinstance(args[0], bool):
+            value = args[0]
+        if len(args) >= 2 and isinstance(args[1], str) and label is None:
+            label = args[1]
+        if value is None and fraction is not None:
+            if not isinstance(fraction, (int, float)) or isinstance(fraction, bool) or not (0 <= fraction <= 1):
+                raise InvalidArgumentError("ui.progress fraction must be in [0, 1]")
+            value = fraction * 100
+        if value is None:
+            value = 0
+        component_id = kwargs.pop("id", None) or kwargs.pop("step_path", None) or "progress"
+        component = self.progress_bar(value, label=label, id=str(component_id))
+        _assert_no_secret(component, "ui")
+        self._components[str(component_id)] = copy.deepcopy(component)
+        self._ctx._schedule_notify(
+            "ui.render",
+            {"ui": {"ui_schema_version": 1, "components": [component]}},
+        )
+        return component
+
+
+class _ContextHandle:
+    """``ctx.context`` — minimal budgeter (05 6.3): pinned/evictable
+    segments, labelled token counts (wire ``model.count_tokens`` when
+    available, else ``len//4`` estimates marked ``estimate`` — never
+    silent), and recorded ``compact`` (a ``ctx.step``) that offloads
+    evicted raw turns to an artifact before summarizing via
+    ``model.generate``."""
+
+    _ROLES = ("system", "user", "assistant", "tool")
+    _POLICIES = {
+        "sliding_window": "sliding_window",
+        "sliding-window": "sliding_window",
+        "slidingwindow": "sliding_window",
+        "summarize_older_turns": "summarize_older_turns",
+        "summarize": "summarize_older_turns",
+        "summarize_older": "summarize_older_turns",
+        "summarize-older-turns": "summarize_older_turns",
+        "hierarchical_digest": "hierarchical_digest",
+        "hierarchical-digest": "hierarchical_digest",
+        "digest": "hierarchical_digest",
+    }
+
+    def __init__(self, ctx: "AgentContext") -> None:
+        self._ctx = ctx
+        self._entries: list[ContextEntry] = []
+        self._next_seq = 0
+        self.budget_tokens: Optional[int] = None
+        self._tier: Optional[str] = None
+
+    @property
+    def tier(self) -> str:
+        if self._tier:
+            return self._tier
+        declared = self._ctx._declared_tiers
+        return str(declared[0]) if declared else "balanced"
+
+    @property
+    def entries(self) -> list[ContextEntry]:
+        return list(self._entries)
+
+    def set_budget(self, budget_tokens: Any = None, *, tier: Any = None, **kwargs: Any) -> Optional[int]:
+        if budget_tokens is None:
+            budget_tokens = kwargs.pop("budget_tokens", kwargs.pop("max_tokens", kwargs.pop("budget", None)))
+        if tier is None:
+            tier = kwargs.pop("tier", None)
+        if budget_tokens is not None:
+            if not isinstance(budget_tokens, int) or isinstance(budget_tokens, bool) or budget_tokens <= 0:
+                raise InvalidArgumentError("context budget_tokens must be a positive integer")
+            self.budget_tokens = int(budget_tokens)
+        if tier is not None:
+            if not isinstance(tier, str) or not tier:
+                raise InvalidArgumentError("context tier must be a non-empty string")
+            self._tier = tier
+        return self.budget_tokens
+
+    configure_budget = set_budget
+    set_token_budget = set_budget
+
+    def _add_entry(
+        self, content: Any, *, role: str = "user", pinned: bool = False,
+        label: Optional[str] = None, tokens: Optional[int] = None,
+        token_source: Optional[str] = None,
+    ) -> ContextEntry:
+        _assert_no_secret(content, "context")
+        if not isinstance(content, str):
+            raise InvalidArgumentError("context entry content must be a string")
+        if role not in self._ROLES:
+            raise InvalidArgumentError(f"context entry role must be one of {list(self._ROLES)}")
+        entry = ContextEntry(
+            id=f"segment-{self._next_seq}", role=role, content=content,
+            pinned=bool(pinned), label=label, tokens=tokens, token_source=token_source,
+        )
+        self._next_seq += 1
+        self._entries.append(entry)
+        return entry
+
+    def _parse_add(
+        self, entry: Any, content: Any, role: Any, pinned: Any, label: Any, kwargs: dict[str, Any],
+    ) -> tuple[Any, str, bool, Optional[str], Optional[int], Optional[str]]:
+        resolved_role = role or kwargs.pop("role", None) or "user"
+        resolved_pinned = pinned
+        resolved_label = label if label is not None else kwargs.pop("label", kwargs.pop("name", None))
+        resolved_tokens = kwargs.pop("tokens", None)
+        resolved_source = kwargs.pop("token_source", None)
+        if content is not None:
+            resolved_content: Any = content
+        elif isinstance(entry, ContextEntry):
+            resolved_content = entry.content
+            resolved_role = role or entry.role
+            if resolved_pinned is None:
+                resolved_pinned = entry.pinned
+            if resolved_label is None:
+                resolved_label = entry.label
+        elif isinstance(entry, dict):
+            resolved_content = entry.get("content", entry.get("text"))
+            resolved_role = role or str(entry.get("role") or resolved_role)
+            if resolved_pinned is None and isinstance(entry.get("pinned"), bool):
+                resolved_pinned = entry["pinned"]
+            if resolved_label is None and isinstance(entry.get("label"), str):
+                resolved_label = entry["label"]
+        elif entry is not None:
+            resolved_content = entry
+        else:
+            resolved_content = kwargs.pop("content", kwargs.pop("text", None))
+        if kwargs.pop("evictable", None) is True:
+            resolved_pinned = False
+        if resolved_pinned is None:
+            resolved_pinned = False
+        return resolved_content, str(resolved_role), bool(resolved_pinned), (
+            str(resolved_label) if isinstance(resolved_label, str) else None
+        ), (int(resolved_tokens) if isinstance(resolved_tokens, int) and not isinstance(resolved_tokens, bool) else None), (
+            str(resolved_source) if isinstance(resolved_source, str) else None
+        )
+
+    async def add(
+        self, entry: Any = None, content: Any = None, *, role: Any = None,
+        pinned: Any = None, label: Any = None, **kwargs: Any,
+    ) -> ContextEntry:
+        resolved = self._parse_add(entry, content, role, pinned, label, dict(kwargs))
+        return self._add_entry(resolved[0], role=resolved[1], pinned=resolved[2], label=resolved[3], tokens=resolved[4], token_source=resolved[5])
+
+    def add_sync(self, *args: Any, **kwargs: Any) -> ContextEntry:
+        entry = args[0] if len(args) >= 1 else kwargs.pop("entry", None)
+        content = args[1] if len(args) >= 2 else kwargs.pop("content", None)
+        resolved = self._parse_add(entry, content, kwargs.pop("role", None), kwargs.pop("pinned", None), kwargs.pop("label", None), dict(kwargs))
+        return self._add_entry(resolved[0], role=resolved[1], pinned=resolved[2], label=resolved[3], tokens=resolved[4], token_source=resolved[5])
+
+    async def add_segment(self, *args: Any, **kwargs: Any) -> ContextEntry:
+        return await self.add(*args, **kwargs)
+
+    async def pin(self, entry: Any = None, content: Any = None, **kwargs: Any) -> ContextEntry:
+        kwargs["pinned"] = True
+        return await self.add(entry, content, **kwargs)
+
+    async def evictable(self, entry: Any = None, content: Any = None, **kwargs: Any) -> ContextEntry:
+        kwargs["pinned"] = False
+        return await self.add(entry, content, **kwargs)
+
+    def messages(self) -> list[ContextEntry]:
+        """Current window: pinned first (stable), then evictable."""
+        pinned = [e for e in self._entries if e.pinned]
+        evictable = [e for e in self._entries if not e.pinned]
+        return [copy.deepcopy(e) for e in pinned + evictable]
+
+    def segments(self) -> list[ContextEntry]:
+        return [copy.deepcopy(e) for e in self._entries]
+
+    def clear(self, *, pinned: bool = False) -> None:
+        if pinned:
+            self._entries = [e for e in self._entries if not e.pinned]
+        else:
+            self._entries = []
+
+    @staticmethod
+    def _estimate_tokens(text: str) -> int:
+        if not text:
+            return 0
+        return max(1, len(text) // 4)
+
+    async def _count_text(self, text: str, tier: Optional[str] = None) -> tuple[int, str]:
+        if self._ctx._client is not None:
+            try:
+                count = await self._ctx.model.count_tokens(tier=tier or self.tier, text=text)
+                return int(count), "wire"
+            except UnsupportedError:
+                pass
+            except AgentStoreError as exc:
+                if exc.code != "unsupported":
+                    raise
+        return self._estimate_tokens(text), "estimate"
+
+    async def count_tokens(self, target: Any = None, *, tier: Any = None, **kwargs: Any) -> TokenCount:
+        _assert_no_secret(target, "model")
+        if target is None:
+            text = "\n".join(e.content for e in self.messages())
+        elif isinstance(target, ContextEntry):
+            text = target.content
+        elif isinstance(target, str):
+            text = target
+        elif isinstance(target, dict):
+            raw = target.get("content") or target.get("text") or ""
+            text = raw if isinstance(raw, str) else str(raw)
+        elif isinstance(target, (list, tuple)):
+            parts: list[str] = []
+            for item in target:
+                if isinstance(item, ContextEntry):
+                    parts.append(item.content)
+                elif isinstance(item, dict):
+                    parts.append(str(item.get("content") or ""))
+                else:
+                    parts.append(str(item))
+            text = "\n".join(parts)
+        else:
+            text = str(target)
+        resolved_tier = str(tier) if isinstance(tier, str) else None
+        tokens, source = await self._count_text(text, resolved_tier)
+        return TokenCount(tokens=tokens, source=source, estimate=(source == "estimate"))
+
+    async def _ensure_counts(self) -> tuple[int, str, bool]:
+        sources: set[str] = set()
+        total = 0
+        for entry in self._entries:
+            if entry.tokens is None:
+                tokens, source = await self._count_text(entry.content)
+                entry.tokens = tokens
+                entry.token_source = source
+            total += int(entry.tokens or 0)
+            sources.add(entry.token_source or "estimate")
+        if sources == {"estimate"}:
+            source_name = "estimate"
+        elif sources == {"wire"}:
+            source_name = "wire"
+        elif not sources:
+            source_name = "estimate"
+        else:
+            source_name = "mixed"
+        return total, source_name, ("estimate" in sources)
+
+    async def usage(self) -> dict[str, Any]:
+        total, source, estimate = await self._ensure_counts()
+        pinned_tokens = sum(int(e.tokens or 0) for e in self._entries if e.pinned)
+        evictable_tokens = sum(int(e.tokens or 0) for e in self._entries if not e.pinned)
+        return {
+            "tokens": total,
+            "total_tokens": total,
+            "pinned_tokens": pinned_tokens,
+            "evictable_tokens": evictable_tokens,
+            "budget_tokens": self.budget_tokens,
+            "remaining_tokens": (self.budget_tokens - total) if self.budget_tokens is not None else None,
+            "estimate": estimate,
+            "source": source,
+            "token_source": source,
+        }
+
+    def usage_sync(self) -> dict[str, Any]:
+        """Local-only usage: cached counts or labelled len//4 estimates."""
+        total = 0
+        pinned_tokens = 0
+        evictable_tokens = 0
+        estimate = False
+        sources: set[str] = set()
+        for entry in self._entries:
+            if entry.tokens is None:
+                tokens = self._estimate_tokens(entry.content)
+                entry_source = "estimate"
+                estimate = True
+            else:
+                tokens = int(entry.tokens)
+                entry_source = entry.token_source or "estimate"
+                if entry_source == "estimate":
+                    estimate = True
+            sources.add(entry_source)
+            total += tokens
+            if entry.pinned:
+                pinned_tokens += tokens
+            else:
+                evictable_tokens += tokens
+        source = "estimate" if sources == {"estimate"} else ("wire" if sources == {"wire"} else ("mixed" if sources else "estimate"))
+        return {
+            "tokens": total,
+            "total_tokens": total,
+            "pinned_tokens": pinned_tokens,
+            "evictable_tokens": evictable_tokens,
+            "budget_tokens": self.budget_tokens,
+            "remaining_tokens": (self.budget_tokens - total) if self.budget_tokens is not None else None,
+            "estimate": estimate,
+            "source": source,
+            "token_source": source,
+        }
+
+    async def compact(
+        self, policy: Any = "summarize_older_turns", *,
+        preserve_pinned: bool = True, offload_to_artifact: bool = True,
+        tier: Any = None, keep_recent: Any = None, **kwargs: Any,
+    ) -> CompactResult:
+        if isinstance(policy, dict):
+            opts = dict(policy)
+            policy = opts.pop("policy", "summarize_older_turns")
+            preserve_pinned = bool(opts.pop("preserve_pinned", opts.pop("preservePinned", preserve_pinned)))
+            offload_to_artifact = bool(opts.pop("offload_to_artifact", opts.pop("offloadToArtifact", offload_to_artifact)))
+            tier = tier if tier is not None else opts.pop("tier", None)
+            keep_recent = keep_recent if keep_recent is not None else opts.pop("keep_recent", None)
+            kwargs.update(opts)
+        canonical_policy = self._POLICIES.get(str(policy)) if isinstance(policy, str) else None
+        if canonical_policy is None:
+            raise InvalidArgumentError(
+                "context.compact policy must be sliding_window, summarize_older_turns, or hierarchical_digest"
+            )
+        if keep_recent is not None and (not isinstance(keep_recent, int) or isinstance(keep_recent, bool) or keep_recent < 0):
+            raise InvalidArgumentError("context.compact keep_recent must be a non-negative integer")
+        resolved_tier = str(tier) if isinstance(tier, str) and tier else self.tier
+        applied: list[dict[str, Any]] = []
+
+        async def _work() -> dict[str, Any]:
+            record = await self._compact_work(
+                canonical_policy,
+                preserve_pinned=preserve_pinned,
+                offload_to_artifact=offload_to_artifact,
+                tier=resolved_tier,
+                keep_recent=keep_recent,
+            )
+            applied.append(record)
+            return record
+
+        result = await self._ctx.step("context.compact", _work)
+        record = self._compact_record_to_dict(result)
+        if not applied:
+            self._apply_compact_record(record)
+        artifact_ref = record.get("artifact_ref") if isinstance(record.get("artifact_ref"), dict) else None
+        evicted_raw = record.get("evicted_segment_ids") or record.get("evicted") or []
+        return CompactResult(
+            before_tokens=int(record.get("before_tokens") or record.get("beforeTokens") or 0),
+            after_tokens=int(record.get("after_tokens") or record.get("afterTokens") or 0),
+            artifact_ref=copy.deepcopy(artifact_ref) if artifact_ref is not None else None,
+            evicted_segment_ids=[str(x) for x in evicted_raw] if isinstance(evicted_raw, list) else [],
+            summary=str(record["summary"]) if isinstance(record.get("summary"), str) else None,
+            policy=str(record.get("policy") or canonical_policy),
+            estimate=bool(record.get("estimate", False)),
+            source=str(record.get("source") or record.get("token_source") or "wire"),
+            raw=copy.deepcopy(record),
+        )
+
+    @staticmethod
+    def _compact_record_to_dict(result: Any) -> dict[str, Any]:
+        if isinstance(result, CompactResult):
+            return {
+                "before_tokens": result.before_tokens,
+                "after_tokens": result.after_tokens,
+                "artifact_ref": copy.deepcopy(result.artifact_ref),
+                "evicted_segment_ids": list(result.evicted_segment_ids),
+                "summary": result.summary,
+                "policy": result.policy,
+                "estimate": result.estimate,
+                "source": result.source,
+            }
+        data = _unwrap_result(result)
+        return dict(data) if isinstance(data, dict) else {"summary": None}
+
+    def _apply_compact_record(self, record: dict[str, Any]) -> None:
+        evicted_raw = record.get("evicted_segment_ids") or record.get("evicted") or []
+        evicted_ids = {str(x) for x in evicted_raw} if isinstance(evicted_raw, list) else set()
+        if evicted_ids:
+            self._entries = [e for e in self._entries if e.id not in evicted_ids]
+        summary = record.get("summary")
+        if isinstance(summary, str) and summary and evicted_ids:
+            already = any(e.label == "compact-summary" and e.content == summary for e in self._entries)
+            if not already:
+                entry = self._add_entry(summary, role="system", pinned=False, label="compact-summary")
+                entry.tokens = self._estimate_tokens(summary)
+                entry.token_source = "estimate"
+
+    async def _compact_work(
+        self, policy: str, *, preserve_pinned: bool, offload_to_artifact: bool,
+        tier: str, keep_recent: Optional[int],
+    ) -> dict[str, Any]:
+        before, source_name, estimate = await self._ensure_counts()
+        candidates = [e for e in self._entries if (not preserve_pinned) or (not e.pinned)]
+        evicted: list[ContextEntry] = []
+        if keep_recent is not None:
+            evicted = candidates[:max(0, len(candidates) - int(keep_recent))]
+        elif self.budget_tokens is not None:
+            remaining = before
+            index = 0
+            while remaining > int(self.budget_tokens) and index < len(candidates):
+                if len(candidates) - index <= 1:
+                    break  # keep the newest evictable segment verbatim
+                entry = candidates[index]
+                evicted.append(entry)
+                remaining -= int(entry.tokens or 0)
+                index += 1
+        elif candidates:
+            evicted = candidates[:-1] if len(candidates) > 1 else list(candidates)
+        if not evicted:
+            return {
+                "before_tokens": before, "after_tokens": before,
+                "artifact_ref": None, "evicted_segment_ids": [],
+                "summary": None, "policy": policy,
+                "estimate": estimate, "source": source_name,
+            }
+        raw_text = "\n\n".join(f"{e.role}: {e.content}" for e in evicted)
+        artifact_ref: Optional[dict[str, Any]] = None
+        if offload_to_artifact:
+            ref = await self._ctx.artifacts.put(
+                raw_text,
+                content_type="text/plain; charset=utf-8",
+                filename="context-evicted.txt",
+            )
+            artifact_ref = ref.to_wire()
+        summary: Optional[str] = None
+        if policy in ("summarize_older_turns", "hierarchical_digest"):
+            prompt = (
+                "Summarize the following conversation turns concisely, "
+                "preserving facts needed later:\n\n" + raw_text
+            )
+            try:
+                generated = await self._ctx.model.generate(tier=tier, prompt=prompt)
+                summary = (generated.text or "").strip()
+            except UnsupportedError:
+                summary = "[extractive summary; model unavailable] " + raw_text[:500]
+            if not summary:
+                summary = "[no summary produced]"
+            if policy == "hierarchical_digest":
+                summary = "[digest] " + summary
+        evicted_ids = [e.id for e in evicted]
+        evicted_id_set = set(evicted_ids)
+        self._entries = [e for e in self._entries if e.id not in evicted_id_set]
+        summary_text: Optional[str] = None
+        summary_estimate = estimate
+        if summary is not None:
+            summary_text = summary
+            if artifact_ref is not None:
+                summary_text = summary + f"\n[raw turns offloaded to artifact {artifact_ref.get('$artifact')}]"
+            entry = self._add_entry(summary_text, role="system", pinned=False, label="compact-summary")
+            tokens, token_source = await self._count_text(summary_text, tier)
+            entry.tokens = tokens
+            entry.token_source = token_source
+            if token_source == "estimate":
+                summary_estimate = True
+        after = sum(int(e.tokens or 0) for e in self._entries)
+        any_estimate = summary_estimate or any(e.token_source == "estimate" for e in self._entries)
+        sources = {e.token_source or "estimate" for e in self._entries}
+        source_out = "estimate" if sources == {"estimate"} else ("wire" if sources == {"wire"} else ("mixed" if sources else source_name))
+        return {
+            "before_tokens": before,
+            "after_tokens": after,
+            "artifact_ref": artifact_ref,
+            "evicted_segment_ids": evicted_ids,
+            "summary": summary_text,
+            "policy": policy,
+            "estimate": bool(any_estimate),
+            "source": source_out,
+        }
 
 
 class _HistoryHandle(_StubAsync):
@@ -2347,16 +5223,26 @@ class AgentContext:
         declared_tiers = getattr(definition, "tiers", None) if definition is not None else None
         self._declared_tiers: tuple[str, ...] = tuple(declared_tiers) if declared_tiers else ()
 
+        self._m4_history: M4HistoryCache = extract_m4_history(history_events)
+        self._m4_memory_by_path: dict[str, dict[str, Any]] = dict(self._m4_history.memory_by_path)
+        self._m4_memory_by_op: dict[str, list[dict[str, Any]]] = {
+            op: list(entries) for op, entries in self._m4_history.memory_by_op.items()
+        }
+        self._m4_artifacts_by_path: dict[str, dict[str, Any]] = dict(self._m4_history.artifacts_by_path)
+        self._m4_artifacts_by_op: dict[str, list[dict[str, Any]]] = {
+            op: list(entries) for op, entries in self._m4_history.artifacts_by_op.items()
+        }
         self.tools = _ToolsHandle(self)
         self.model = _ModelHandle(self)
         self.approval = _ApprovalHandle(self)
         self.signal = _SignalHandle(self)
         self.saga = _SagaHandle(self)
-        self.memory = _MemoryHandle()
-        self.artifacts = _ArtifactsHandle()
-        self.secrets = _SecretsHandle()
+        self.memory = _MemoryHandle(self)
+        self.artifacts = _ArtifactsHandle(self)
+        self.secrets = _SecretsHandle(self)
         self.budget = _BudgetHandle()
-        self.ui = _UiHandle()
+        self.ui = _UiHandle(self)
+        self.context = _ContextHandle(self)
         self.history = _HistoryHandle()
         self.status = _StatusHandle(self)
         self.metrics = _MetricsHandle(self)
@@ -2457,6 +5343,9 @@ class AgentContext:
         task.add_done_callback(_swallow)
 
     def log(self, level: str = "info", message: str = "", fields: Optional[dict[str, Any]] = None, **kwargs: Any) -> None:
+        _assert_no_secret(message, "log")
+        _assert_no_secret(fields, "log")
+        _assert_no_secret(kwargs, "log")
         params: dict[str, Any] = {"level": level, "message": str(message)}
         merged = dict(fields or {})
         merged.update(kwargs)
@@ -2467,8 +5356,12 @@ class AgentContext:
                 return
         self._schedule_notify("log", params)
 
-    async def notify(self, *args: Any, **kwargs: Any) -> Any:
-        raise _unsupported("ctx.notify")
+    async def notify(self, *args: Any, **kwargs: Any) -> NotifyResult:
+        """User notification (notify.user wire); see ``ctx.ui.notify_user``."""
+        return await self.ui.notify_user(*args, **kwargs)
+
+    async def notify_user(self, *args: Any, **kwargs: Any) -> NotifyResult:
+        return await self.ui.notify_user(*args, **kwargs)
 
     # -- steps ---------------------------------------------------------------
     def step(
@@ -2584,7 +5477,9 @@ class AgentContext:
     # -- output validation (used by serve) ------------------------------------
     def validate_output(self, value: Any) -> Any:
         """JSON form of a run() return value, validated vs the output model."""
+        _assert_no_secret(value, "run output")
         converted = convert_value(value, self._output_model) if self._output_model is not None else value
+        _assert_no_secret(converted, "run output")
         return to_json_value(converted)
 
     # -- M3 infrastructure: paths, wire, pending waits, patch markers --
@@ -2666,6 +5561,41 @@ class AgentContext:
                 continue
         return task.result()
 
+    def _m4_lookup(self, group: str, op: str, path: str) -> Optional[Any]:
+        """Recorded M4 command lookup (durable mode only, 04 row 4/5).
+
+        Sources, in order: M4 history by allocated path, M4 history by
+        per-op order (counter fallback, like timers), then the generic
+        step cache. A recorded ``error`` envelope rethrows typed (the
+        cas caller remaps precondition_failed -> cas_conflict).
+        """
+        if self._execution_mode == "checkpoint":
+            return None
+        by_path = self._m4_memory_by_path if group == "memory" else self._m4_artifacts_by_path
+        by_op = self._m4_memory_by_op if group == "memory" else self._m4_artifacts_by_op
+        entry: Any = by_path.get(path)
+        if entry is None:
+            counter = self._counter_of(path)
+            op_entries = by_op.get(op, [])
+            if counter < len(op_entries):
+                entry = op_entries[counter]
+        if entry is None:
+            cached = self._step_cache.get(path)
+            if cached is not None:
+                entry = cached if isinstance(cached, dict) else {"result": cached}
+        if entry is None:
+            return None
+        if isinstance(entry, dict):
+            error_raw = entry.get("error")
+            if isinstance(error_raw, dict):
+                raise error_body_from_wire(error_raw)
+        return entry
+
+    def _m4_store(self, group: str, path: str, result: Any) -> None:
+        by_path = self._m4_memory_by_path if group == "memory" else self._m4_artifacts_by_path
+        if isinstance(result, dict):
+            by_path[path] = {"result": copy.deepcopy(result)}
+
     async def _wire_request(
         self,
         method: str,
@@ -2673,14 +5603,18 @@ class AgentContext:
         *,
         idempotency_key: Optional[str] = None,
         step_path: str = "",
+        labels: Any = (),
     ) -> Any:
         if self._client is None:
             raise _unsupported(f"{method} without a connected host client")
         if not self._flushing_patches:
             await self._flush_patch_markers()
-        return await self._client.request(
-            method, params, idempotency_key=idempotency_key, step_path=step_path
-        )
+        request_kwargs: dict[str, Any] = {
+            "idempotency_key": idempotency_key, "step_path": step_path,
+        }
+        if labels:
+            request_kwargs["labels"] = [str(x) for x in labels]
+        return await self._client.request(method, params, **request_kwargs)
 
     async def _wire_quiet(self, method: str, params: dict[str, Any], step_path: str = "") -> None:
         """Best-effort wire call for cancellation cleanup; never raises."""

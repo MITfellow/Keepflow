@@ -62,6 +62,7 @@ __all__ = [
     "ArtifactNotFoundError",
     "ArtifactRangeInvalidError",
     "SecretDeniedError",
+    "SecretExposureError",
     "ChildAgentFailedError",
     "CheckpointTooLargeError",
     "PatchedMisuseError",
@@ -418,6 +419,17 @@ class SecretDeniedError(PermissionDeniedError):
     default_subcode = "secret_denied"
 
 
+class SecretExposureError(TaintViolationError):
+    """Secret material reached a non-credential surface (log/ui/model).
+
+    ARP code ``taint_violation`` with ``details.subcode="secret_exposure"``
+    (mirrors the TS SecretExposureError for cross-language parity).
+    """
+
+    sdk_code = "SECRET_EXPOSURE"
+    default_subcode = "secret_exposure"
+
+
 class ChildAgentFailedError(UnavailableError):
     sdk_code = "CHILD_FAILED"
     default_subcode = "child_failed"
@@ -480,6 +492,12 @@ _SUBCODE_TO_CLASS: dict[str, type[AgentStoreError]] = {
     "saga_incomplete": SagaIncompleteError,
     "saga_compensation_failed": SagaCompensationFailedError,
     "wait_timeout": WaitTimeoutError,
+    "cas_conflict": MemoryCasConflictError,
+    "memory_cas_conflict": MemoryCasConflictError,
+    "secret_denied": SecretDeniedError,
+    "secret_exposure": SecretExposureError,
+    "artifact_not_found": ArtifactNotFoundError,
+    "artifact_range_invalid": ArtifactRangeInvalidError,
 }
 
 

@@ -3,6 +3,8 @@
  * Layer 0 transport/client + Layer 1 minimal agent surface (05 App.C).
  */
 export * from "./errors.js";
+export * from "./brands.js";
+export * from "./ui.js";
 export * from "./transport.js";
 export * from "./client.js";
 export * from "./zod-schema.js";

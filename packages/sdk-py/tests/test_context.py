@@ -281,17 +281,36 @@ class ModelObjectTests(unittest.IsolatedAsyncioTestCase):
 
 class StubAndLogTests(unittest.IsolatedAsyncioTestCase):
     async def test_m3_stubs_raise_unsupported(self) -> None:
-        # M3 surfaces are implemented; memory/artifacts/secrets/input-request
-        # and child spawn remain honest UnsupportedError stubs (M4+).
-        ctx = make_ctx()
-        with self.assertRaises(UnsupportedError):
-            await ctx.memory.user.get("key")
-        with self.assertRaises(UnsupportedError):
-            await ctx.memory.run.put("key", {"v": 1})
-        with self.assertRaises(UnsupportedError):
-            await ctx.artifacts.put({})
-        with self.assertRaises(UnsupportedError):
-            await ctx.secrets.get("crm/api_key")
+        # M3+M4 surfaces are implemented (memory/artifacts/secrets/context
+        # are covered in test_m4.py); input-request and child spawn remain
+        # honest UnsupportedError stubs (M5+).
+        def responder(method: str, params: dict[str, Any], n: int) -> Any:
+            if method == "secret.get":
+                return {"handle_id": "handle-1", "labels": ["secret"]}
+            if method.startswith("memory."):
+                return {"key": params.get("key"), "version": "v1", "value": {"v": 1}, "labels": []}
+            if method == "artifact.put":
+                import hashlib
+
+                return {"artifact_id": "art-1", "sha256": hashlib.sha256(b"{}").hexdigest(), "bytes": 2}
+            return {}
+
+        client = FakeClient(responder)
+        ctx = make_ctx(client)
+        got = await ctx.memory.user.get("key")
+        self.assertIsNotNone(got)
+        assert got is not None
+        self.assertEqual(got.value, {"v": 1})
+        wrote = await ctx.memory.run.put("key", {"v": 1})
+        self.assertEqual(wrote.etag, "v1")
+        ref = await ctx.artifacts.put({})
+        self.assertEqual(ref.artifact_id, "art-1")
+        handle = await ctx.secrets.get("crm/api_key")
+        self.assertIsNotNone(handle)
+        assert handle is not None
+        self.assertEqual(handle.to_wire(), {"$secret_ref": "handle-1"})
+        methods = [m for m, _p, _k in client.calls]
+        self.assertEqual(methods, ["memory.get", "memory.put", "artifact.put", "secret.get"])
         with self.assertRaises(UnsupportedError):
             await ctx.request_input(key="k")
         with self.assertRaises(UnsupportedError):

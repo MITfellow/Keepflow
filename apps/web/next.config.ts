@@ -5,7 +5,7 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  transpilePackages: ["@agentstore/contracts"],
+  transpilePackages: ["@agentstore/contracts", "@agentstore/agent-ui", "@agentstore/ui", "@agentstore/arp-spec"],
   experimental: {
     optimizePackageImports: [
       "phosphor-react",

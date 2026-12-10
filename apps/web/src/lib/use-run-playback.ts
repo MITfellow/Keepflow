@@ -12,6 +12,9 @@ import { initialRunState, reduceRunEvent, type RunState } from "./run-reducer";
  */
 export function useRunPlayback(runId: string | null) {
   const [state, setState] = React.useState<RunState>(initialRunState);
+  /** Raw events played so far (incl. types the reducer ignores, e.g.
+   *  ui.render) — the Run Console S-UI derives hints from this. */
+  const [rawEvents, setRawEvents] = React.useState<unknown[]>([]);
   const [loaded, setLoaded] = React.useState(false);
   const timers = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const queue = React.useRef<Array<{ delayMs: number; event: RunEvent }>>([]);
@@ -23,6 +26,7 @@ export function useRunPlayback(runId: string | null) {
     let cancelled = false;
     stopped.current = false;
     setState(initialRunState);
+    setRawEvents([]);
     setLoaded(false);
     timers.current.forEach(clearTimeout);
     timers.current = [];
@@ -32,6 +36,7 @@ export function useRunPlayback(runId: string | null) {
       const next = queue.current.shift();
       if (!next) return;
       const timer = setTimeout(() => {
+        setRawEvents((prev) => [...prev, next.event]);
         setState((s) => {
           const ns = reduceRunEvent(s, next.event);
           if (next.event.type === "approval.requested") {
@@ -87,6 +92,7 @@ export function useRunPlayback(runId: string | null) {
           const next = queue.current.shift();
           if (!next || stopped.current) return;
           const timer = setTimeout(() => {
+            setRawEvents((prev) => [...prev, next.event]);
             setState((s) => reduceRunEvent(s, next.event));
             if (next.event.type === "run.completed" || next.event.type === "run.failed") return;
             resume();
@@ -108,5 +114,5 @@ export function useRunPlayback(runId: string | null) {
     setState((s) => (s.runId ? reduceRunEvent(s, { type: "run.stopped", runId: s.runId, at: Date.now() }) : s));
   }, []);
 
-  return { state, loaded, decide, stop };
+  return { state, loaded, decide, stop, rawEvents };
 }

@@ -75,6 +75,11 @@ jobs:
         run: |
           pnpm --filter @agentstore/lint-ts typecheck
           pnpm --filter @agentstore/lint-ts test
+      - name: Agent UI typecheck + lint + tests
+        run: |
+          pnpm --filter @agentstore/agent-ui typecheck
+          pnpm --filter @agentstore/agent-ui lint
+          pnpm --filter @agentstore/agent-ui test
       - name: Generated Go vet + build (toolchain pinned by go.mod)
         uses: actions/setup-go@v5
         with:

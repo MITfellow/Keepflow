@@ -197,5 +197,10 @@ export function reduceRunEvent(state: RunState, event: RunEvent): RunState {
       };
     case "run.stopped":
       return { ...state, status: "stopped", awaitingYou: false };
+    default:
+      // Unknown event types (e.g. ui.render, runtime waiting hints)
+      // are ignored by the typed reducer; the S-UI layer derives
+      // them from the raw event stream via lib/run-sui.ts.
+      return state;
   }
 }

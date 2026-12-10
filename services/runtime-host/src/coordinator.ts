@@ -22,9 +22,11 @@
  *    peer delivery persisted in the target run's history, cross-tenant
  *    answers not_found
  *
- * Scope honesty: memory/artifact/checkpoint/streaming/agent.call methods
- * are capability-gated, then answered `unsupported` (not_in_m2_skeleton)
- * rather than faked. The PostgreSQL history adapter (M3) makes each
+ * Scope honesty: checkpoint/streaming/agent.call methods are
+ * capability-gated, then answered `unsupported` (not_in_m2_skeleton)
+ * rather than faked; memory/artifact methods are implemented since M4
+ * behind the MemoryStore/ArtifactStore ports (host-derived scopes,
+ * strict capability gating). The PostgreSQL history adapter (M3) makes each
  * append — and the continueAsNew close — one transaction under a per-run
  * advisory lock; the append+dedupe-record pair is still sequenced across
  * the (process-local) dedupe store and history, not one cross-store
@@ -58,6 +60,7 @@ import {
   HistoryConflictError,
   HostError,
   IDEMPOTENCY_REQUIRED,
+  MEMORY_NAMESPACES,
   ModelGatewayError,
   RUN_FAIL_CODES,
   STREAM_METHODS,
@@ -71,12 +74,18 @@ import {
   type ArpErrorBody,
   type ArpMessage,
   type ArpMeta,
+  type ArtifactRefValue,
+  type ArtifactStore,
   type BudgetReservation,
   type BudgetSnapshot,
   type HistoryStore,
   type KernelDecision,
   type KernelPolicy,
   type KernelRisk,
+  type MemoryNamespace,
+  type MemoryPredicate,
+  type MemoryScopeRef,
+  type MemoryStore,
   type ModelGateway,
   type RunKey,
   type SandboxRunner,
@@ -84,6 +93,7 @@ import {
   type TenantRef,
   type ToolGateway,
 } from "./ports.js";
+import { InMemoryArtifactStore, InMemoryMemoryStore, validateMemoryPredicate } from "./memory-artifacts.js";
 import { InMemoryTimerStore, type TimerStore } from "./timers.js";
 
 export type ExecutionMode = "durable" | "checkpoint";
@@ -178,6 +188,8 @@ export interface HostLimits {
   max_history_events: number;
   max_history_bytes: number;
   max_inline_payload_bytes: number;
+  /** Hard cap for a single stored artifact / memory value (M4). Default 16 MiB (dev-scale BYTEA/JSONB). */
+  max_artifact_bytes: number;
   max_concurrent_commands: number;
   rate_limits: Record<string, unknown>;
 }
@@ -187,6 +199,7 @@ const DEFAULT_LIMITS: HostLimits = {
   max_history_events: 100000,
   max_history_bytes: 268435456,
   max_inline_payload_bytes: 262144,
+  max_artifact_bytes: 16777216,
   max_concurrent_commands: 8,
   rate_limits: {},
 };
@@ -232,6 +245,19 @@ export interface CoordinatorConfig {
   predecessorRunId?: string | null;
   parentRunId?: string | null;
   rootRunId?: string;
+  /**
+   * Host-bound end-user identity for the `user` memory namespace (M4).
+   * Exposed read-only as run_context.user_id; absent = user namespace is
+   * unavailable to this run (typed user_context_missing, never a shared
+   * anonymous scope).
+   */
+  userId?: string;
+  /**
+   * Host-bound session identity for the `session` memory namespace (M4).
+   * Exposed as run_context.session_id; absent = session scope falls back
+   * to this run's root_run_id.
+   */
+  sessionId?: string;
   patchedSet?: string[];
   contentDigest?: string;
   signatureKeyId?: string;
@@ -261,6 +287,20 @@ export interface CoordinatorDeps {
    * Inject PgTimerStore for restart-surviving timers (M3).
    */
   timers?: TimerStore;
+  /**
+   * Memory store (M4). Default: InMemoryMemoryStore (non-durable,
+   * per-coordinator). Inject a SHARED store (PgMemoryStore in production)
+   * across coordinators for cross-run user/agent/team/session scopes to
+   * actually share — each coordinator with its own default store would
+   * silently not share. Scope derivation is host-side either way.
+   */
+  memoryStore?: MemoryStore;
+  /**
+   * Artifact store (M4). Default: InMemoryArtifactStore (non-durable).
+   * Inject PgArtifactStore for durable artifacts; spillover results are
+   * stored here and fetched back via artifact.get.
+   */
+  artifactStore?: ArtifactStore;
   /**
    * Cross-run signal routing hub. When supplied, this coordinator
    * registers itself so `signal.send` can reach same-tenant peer runs
@@ -384,7 +424,7 @@ const CAPABILITY_FOR: Record<string, string> = {
 
 /** R-14: secret-labelled payloads are rejected at these sinks. */
 const SECRET_SINK_METHODS: ReadonlySet<string> = new Set([
-  "history.append", "checkpoint.save", "memory.put", "artifact.put", "signal.send", "run.spawn_child", "agent.call",
+  "history.append", "checkpoint.save", "memory.put", "memory.cas", "artifact.put", "signal.send", "run.spawn_child", "agent.call",
 ]);
 
 function fail(
@@ -509,6 +549,8 @@ export class ExecutionCoordinator {
 
   private readonly depsHistory: HistoryStore;
   private readonly timerStore: TimerStore;
+  private readonly memoryStore: MemoryStore;
+  private readonly artifactStore: ArtifactStore;
   private readonly signalHub?: SignalHub;
   readonly fastWaitThresholdMs: number;
   private readonly instanceSeq = ++coordinatorInstanceCounter;
@@ -562,6 +604,8 @@ export class ExecutionCoordinator {
     this.clock = deps.clock ?? new ManualClock();
     this.depsHistory = deps.history;
     this.timerStore = deps.timers ?? new InMemoryTimerStore();
+    this.memoryStore = deps.memoryStore ?? new InMemoryMemoryStore();
+    this.artifactStore = deps.artifactStore ?? new InMemoryArtifactStore();
     if (deps.signalHub !== undefined) this.signalHub = deps.signalHub;
     const fastWait = config.fastWaitThresholdMs ?? 5000;
     if (!Number.isInteger(fastWait) || fastWait < 0) {
@@ -1318,6 +1362,9 @@ export class ExecutionCoordinator {
       budget_snapshot: this.budgetSnapshot(),
       parent_run_id: this.config.parentRunId ?? null,
       root_run_id: this.config.rootRunId ?? this.runId,
+      // M4 host-bound memory scope identities (read-only session truth).
+      user_id: this.config.userId ?? null,
+      session_id: this.config.sessionId ?? null,
       trigger_event: null,
       execution_mode: this.executionMode,
       replay_info: { is_replay: isReplay, history_event_count: historyCount, resume_seq: 1 },
@@ -1734,6 +1781,288 @@ export class ExecutionCoordinator {
     }
   }
 
+  // ---------------------------------------------------------- memory/artifacts (M4)
+
+  private runContextString(field: string): string | null {
+    const value = this.runContext?.[field];
+    return typeof value === "string" && value !== "" ? value : null;
+  }
+
+  private memoryAgentId(): string {
+    return this.runContextString("agent_id") ?? this.config.agentId ?? "com.example.agent";
+  }
+
+  /**
+   * Host-side memory scope derivation (04 §11 / S-053). The agent chooses
+   * only the namespace NAME (`run|session|user|agent|team`, default `run`);
+   * the scope_key is derived here from server-bound run_context facts.
+   * Client-sent `scope_key`/`scope`/`user_id`/`session_id`/`tenant_id`
+   * fields are deliberately never read.
+   *  - run:     this segment chain's chain_id (survives continueAsNew)
+   *  - session: config.sessionId, else this run tree's root_run_id
+   *  - user:    (agent_id, userId) — requires a host-bound userId, else typed failure
+   *  - agent:   (tenant_kind, tenant_id, agent_id) — shared by all runs of this agent in this tenant
+   *  - team:    this run tree's root_run_id (parent chain root; parent/child share)
+   */
+  private deriveMemoryScope(params: Record<string, unknown>, defaultNamespace: MemoryNamespace = "run"): MemoryScopeRef {
+    const raw = params["namespace"];
+    let ns: string = defaultNamespace;
+    if (raw !== undefined) {
+      if (typeof raw !== "string") fail("invalid_argument", "memory namespace must be a string", { subcode: "invalid_namespace" });
+      ns = raw;
+    }
+    if (!MEMORY_NAMESPACES.includes(ns)) {
+      fail("invalid_argument", `unknown memory namespace: ${ns}`, { subcode: "invalid_namespace", details: { namespace: ns } });
+    }
+    const namespace = ns as MemoryNamespace;
+    const enc = (s: string): string => encodeURIComponent(s);
+    const agentId = this.memoryAgentId();
+    let scopeKey: string;
+    switch (namespace) {
+      case "run":
+        scopeKey = this.chainId;
+        break;
+      case "session":
+        scopeKey = this.config.sessionId ?? this.runContextString("session_id") ?? this.runContextString("root_run_id") ?? this.config.rootRunId ?? this.chainId;
+        break;
+      case "user": {
+        const userId = this.config.userId ?? this.runContextString("user_id");
+        if (userId === null) {
+          fail("invalid_argument", "user memory namespace requires a host-bound user_id in run_context", {
+            subcode: "user_context_missing",
+            details: { namespace },
+          });
+        }
+        scopeKey = `${enc(agentId)}:${enc(userId)}`;
+        break;
+      }
+      case "agent":
+        scopeKey = [this.config.tenantKind, this.config.tenantId, agentId].map(enc).join(":");
+        break;
+      case "team":
+        scopeKey = this.runContextString("root_run_id") ?? this.config.rootRunId ?? this.chainId;
+        break;
+    }
+    return { tenant: this.tenantRef, namespace, scopeKey };
+  }
+
+  /** Union of meta labels and params.labels for a write (validated against the closed set). */
+  private unionWriteLabels(params: Record<string, unknown>, metaLabels: string[]): string[] {
+    const out: string[] = [];
+    const add = (lab: unknown): void => {
+      if (typeof lab !== "string" || !VALID_LABELS.includes(lab)) {
+        fail("invalid_argument", `unknown security label: ${String(lab)}`, { subcode: "invalid_labels" });
+      }
+      if (!out.includes(lab)) out.push(lab);
+    };
+    for (const lab of metaLabels) add(lab);
+    const paramLabels = params["labels"];
+    if (paramLabels !== undefined) {
+      if (!Array.isArray(paramLabels)) fail("invalid_argument", "labels must be an array", { subcode: "invalid_labels" });
+      for (const lab of paramLabels) add(lab);
+    }
+    return out;
+  }
+
+  /** Discovery labels (wire memory_labels): string→string record, validated by the store. */
+  private memoryLabelsParam(params: Record<string, unknown>): Record<string, string> | undefined {
+    const raw = params["memory_labels"];
+    if (raw === undefined) return undefined;
+    if (!isRecord(raw)) fail("invalid_argument", "memory_labels must be an object", { subcode: "invalid_memory_labels" });
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v !== "string") {
+        fail("invalid_argument", "memory_labels values must be strings", { subcode: "invalid_memory_labels" });
+      }
+      out[k] = v;
+    }
+    return out;
+  }
+
+  private async callMemoryStore<T>(op: string, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof HostError) throw err;
+      fail("unavailable", `memory store failed during ${op}`, { retryable: true, subcode: "memory_store_failed" });
+    }
+  }
+
+  private async callArtifactStore<T>(op: string, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof HostError) throw err;
+      fail("unavailable", `artifact store failed during ${op}`, { retryable: true, subcode: "artifact_store_failed" });
+    }
+  }
+
+  /** Store oversize bytes as an artifact and record the spillover event (03 §6.10.2). */
+  private async spillBytes(data: Uint8Array, labels: string[], stepPath: string, source: string): Promise<ArtifactRefValue> {
+    const stored = await this.callArtifactStore("spillover put", () =>
+      this.artifactStore.put({
+        tenant: this.tenantRef,
+        data: Buffer.from(data),
+        contentType: source.startsWith("model.") ? "text/plain; charset=utf-8" : "application/json",
+        labels: [...labels],
+        maxBytes: this.limits.max_artifact_bytes,
+        nowMs: this.clock.nowMs(),
+      }),
+    );
+    const ref: ArtifactRefValue = { $artifact: stored.artifactId, sha256: stored.sha256, bytes: stored.bytes };
+    await this.appendHistory(
+      "artifact.spillover.completed",
+      stepPath,
+      { source, artifact_id: stored.artifactId, sha256: stored.sha256, bytes: stored.bytes },
+      labels,
+      this.fingerprintFor("artifact.spillover", stepPath, { source, artifact_id: stored.artifactId }),
+    );
+    this.auditHost("artifact_spillover", { source, artifact_id: stored.artifactId, bytes: stored.bytes });
+    return ref;
+  }
+
+  /**
+   * Spillover (03 §6.10.2): a result payload whose canonical size exceeds
+   * max_inline_payload_bytes is stored as an artifact and replaced in the
+   * agent-visible result by exactly `{$artifact, sha256, bytes}`. Values
+   * that are not canonical JSON are returned unchanged (callers' existing
+   * handling applies); oversize-but-unstorable values fail typed.
+   */
+  private async spillIfOversize(value: unknown, labels: string[], stepPath: string, source: string): Promise<unknown> {
+    let bytes: Buffer;
+    try {
+      bytes = canonicalBytes(value);
+    } catch {
+      return value;
+    }
+    if (bytes.length <= this.limits.max_inline_payload_bytes) return value;
+    return this.spillBytes(bytes, labels, stepPath, source);
+  }
+
+  /** Memory values are capped at max_artifact_bytes (oversize reads still spill, §6.10.2). */
+  private assertMemoryValueWithinCap(value: unknown): void {
+    let bytes: number;
+    try {
+      bytes = canonicalBytes(value).length;
+    } catch {
+      return; // the store's JSON validation produces the typed invalid_argument
+    }
+    if (bytes > this.limits.max_artifact_bytes) {
+      fail("payload_too_large", `memory value exceeds size cap of ${this.limits.max_artifact_bytes} bytes`, {
+        subcode: "memory_entry_too_large",
+        details: { max_bytes: this.limits.max_artifact_bytes, bytes },
+      });
+    }
+  }
+
+  private requireMemoryKey(params: Record<string, unknown>): string {
+    const key = params["key"];
+    if (typeof key !== "string" || key === "") fail("invalid_argument", "memory key must be a non-empty string", { subcode: "invalid_key" });
+    return key;
+  }
+
+  private optionalStringParam(params: Record<string, unknown>, field: string): string | undefined {
+    const value = params[field];
+    if (value === undefined) return undefined;
+    if (typeof value !== "string") fail("invalid_argument", `${field} must be a string`, { subcode: "invalid_argument" });
+    return value;
+  }
+
+  private memoryExpiryParams(params: Record<string, unknown>): { ttlMs?: number; expiresAtIso?: string } {
+    const out: { ttlMs?: number; expiresAtIso?: string } = {};
+    const ttl = params["ttl_ms"];
+    if (ttl !== undefined) {
+      if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 0) {
+        fail("invalid_argument", "ttl_ms must be a non-negative integer", { subcode: "invalid_ttl" });
+      }
+      out.ttlMs = ttl;
+    }
+    const exp = this.optionalStringParam(params, "expires_at");
+    if (exp !== undefined) out.expiresAtIso = exp;
+    return out;
+  }
+
+  /**
+   * Build the effective query predicate: the pinned MemoryPredicate tree
+   * when supplied, AND-combined with the simple metadata filters
+   * (prefix/contains on key, label(s) equality) when also supplied.
+   */
+  private buildMemoryPredicate(params: Record<string, unknown>): MemoryPredicate | undefined {
+    const parts: MemoryPredicate[] = [];
+    if (params["predicate"] !== undefined) {
+      const predicate = params["predicate"] as MemoryPredicate;
+      validateMemoryPredicate(predicate);
+      parts.push(predicate);
+    }
+    const prefix = this.optionalStringParam(params, "prefix") ?? this.optionalStringParam(params, "key_prefix");
+    if (prefix !== undefined) parts.push({ op: "prefix", field: "key", value: prefix });
+    const contains =
+      this.optionalStringParam(params, "contains") ?? this.optionalStringParam(params, "text") ?? this.optionalStringParam(params, "contains_text");
+    if (contains !== undefined) parts.push({ op: "contains", field: "key", value: contains });
+    const label = this.optionalStringParam(params, "label");
+    if (label !== undefined) parts.push({ op: "eq", field: "labels", value: label });
+    const labelsParam = params["labels"];
+    if (labelsParam !== undefined) {
+      if (!Array.isArray(labelsParam)) fail("invalid_argument", "labels filter must be an array of strings", { subcode: "invalid_predicate" });
+      for (const lab of labelsParam) {
+        if (typeof lab !== "string") fail("invalid_argument", "labels filter must be an array of strings", { subcode: "invalid_predicate" });
+        parts.push({ op: "eq", field: "labels", value: lab });
+      }
+    }
+    if (parts.length === 0) return undefined;
+    if (parts.length === 1) return parts[0] as MemoryPredicate;
+    return { op: "and", args: parts };
+  }
+
+  /** Decode an artifact.put body: base64 field, base64 chunks, string, JSON value, or an existing $artifact ref. */
+  private async artifactBytesFromPutParams(params: Record<string, unknown>): Promise<Uint8Array> {
+    const decodeBase64 = (field: string, raw: string): Buffer => {
+      if (!/^[A-Za-z0-9+/=_-]+$/.test(raw)) fail("invalid_argument", `${field} must be base64`, { subcode: "invalid_encoding" });
+      return Buffer.from(raw, "base64");
+    };
+    const b64 = params["content_base64"] ?? params["data_base64"] ?? params["data"];
+    if (typeof b64 === "string") return decodeBase64("content_base64", b64);
+    if (b64 !== undefined && typeof b64 !== "string") fail("invalid_argument", "content_base64 must be a string", { subcode: "invalid_encoding" });
+    const chunks = params["chunks"];
+    if (chunks !== undefined) {
+      if (!Array.isArray(chunks)) fail("invalid_argument", "chunks must be an array of base64 strings", { subcode: "invalid_encoding" });
+      const buffers: Buffer[] = [];
+      for (const chunk of chunks) {
+        if (typeof chunk !== "string") fail("invalid_argument", "chunks must be an array of base64 strings", { subcode: "invalid_encoding" });
+        buffers.push(decodeBase64("chunks", chunk));
+      }
+      return Buffer.concat(buffers);
+    }
+    const content = params["content"];
+    if (content === undefined) {
+      fail("invalid_argument", "artifact.put requires content (inline value, base64 string, content_base64, or chunks)", { subcode: "missing_content" });
+    }
+    if (isRecord(content) && typeof content["$artifact"] === "string") {
+      const artifactId = content["$artifact"];
+      const refSha = content["sha256"];
+      const refBytes = content["bytes"];
+      if (refSha !== undefined && typeof refSha !== "string") fail("invalid_argument", "artifact reference sha256 must be a string", { subcode: "invalid_artifact_ref" });
+      if (refBytes !== undefined && (typeof refBytes !== "number" || !Number.isInteger(refBytes) || refBytes < 0)) {
+        fail("invalid_argument", "artifact reference bytes must be a non-negative integer", { subcode: "invalid_artifact_ref" });
+      }
+      const got = await this.callArtifactStore("get reference", () => this.artifactStore.get(this.tenantRef, artifactId));
+      if (got === null) fail("not_found", "artifact not found", { subcode: "artifact_not_found", details: { artifact_id: artifactId } });
+      if (refSha !== undefined && refSha !== got.sha256) {
+        fail("invalid_argument", "artifact reference sha256 mismatch", { subcode: "artifact_ref_mismatch", details: { artifact_id: artifactId } });
+      }
+      if (refBytes !== undefined && refBytes !== got.bytes) {
+        fail("invalid_argument", "artifact reference bytes mismatch", { subcode: "artifact_ref_mismatch", details: { artifact_id: artifactId } });
+      }
+      return got.data;
+    }
+    if (typeof content === "string") return Buffer.from(content, "utf8");
+    try {
+      return canonicalBytes(content);
+    } catch {
+      fail("invalid_argument", "artifact content must be a JSON value or base64", { subcode: "invalid_content" });
+    }
+  }
+
   // ------------------------------------------------------------------ dispatch
 
   private async dispatch(method: string, params: Record<string, unknown>, msg: ArpMessage, labels: string[]): Promise<Record<string, unknown>> {
@@ -2121,6 +2450,332 @@ export class ExecutionCoordinator {
       }
       case "run.continue_as_new":
         return this.dispatchContinueAsNew(params, labels, stepPath);
+      case "memory.get": {
+        const scope = this.deriveMemoryScope(params);
+        const key = this.requireMemoryKey(params);
+        const got = await this.callMemoryStore("get", () => this.memoryStore.get(scope, key, { nowMs: this.clock.nowMs() }));
+        if (got.status === "expired") {
+          // S-058: expiry is auditable — record it (key/namespace only, no value) before answering.
+          await this.appendHistory("memory.expired", stepPath, { key, namespace: scope.namespace }, labels, this.fingerprintFor(method, stepPath, { key, namespace: scope.namespace }));
+          this.auditHost("memory_expired", { key, namespace: scope.namespace });
+          fail("not_found", "memory entry not found", { subcode: "memory_not_found", details: { key, namespace: scope.namespace } });
+        }
+        if (got.status === "not_found") {
+          fail("not_found", "memory entry not found", { subcode: "memory_not_found", details: { key, namespace: scope.namespace } });
+        }
+        const entry = got.entry;
+        const visibleValue = await this.spillIfOversize(entry.value, entry.labels, stepPath, "memory.get");
+        await this.appendHistory("memory.get.completed", stepPath, { key, namespace: scope.namespace, version: entry.version, labels: [...entry.labels] }, labels, this.fingerprintFor(method, stepPath, params));
+        const out: Record<string, unknown> = {
+          key,
+          value: visibleValue,
+          version: entry.version,
+          labels: [...entry.labels],
+          namespace: scope.namespace,
+          expires_at: entry.expiresAt,
+        };
+        if (visibleValue !== entry.value) out["value_artifact"] = visibleValue;
+        return out;
+      }
+      case "memory.put": {
+        const scope = this.deriveMemoryScope(params);
+        const key = this.requireMemoryKey(params);
+        if (!("value" in params)) fail("invalid_argument", "memory.put requires value");
+        this.assertMemoryValueWithinCap(params["value"]);
+        const writeLabels = this.unionWriteLabels(params, labels);
+        const memoryLabels = this.memoryLabelsParam(params);
+        const expectedVersion = this.optionalStringParam(params, "expected_version");
+        let createOnly = false;
+        if (params["create_only"] !== undefined) {
+          if (typeof params["create_only"] !== "boolean") fail("invalid_argument", "create_only must be a boolean");
+          createOnly = params["create_only"];
+        }
+        const expiry = this.memoryExpiryParams(params);
+        const entry = await this.callMemoryStore("put", () =>
+          this.memoryStore.put({
+            scope,
+            key,
+            value: params["value"],
+            labels: writeLabels,
+            ...(memoryLabels !== undefined ? { memoryLabels } : {}),
+            ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+            ...(createOnly ? { createOnly: true } : {}),
+            ...expiry,
+            nowMs: this.clock.nowMs(),
+          }),
+        );
+        await this.appendHistory("memory.put.completed", stepPath, { key, namespace: scope.namespace, version: entry.version, labels: [...entry.labels], expires_at: entry.expiresAt }, labels, this.fingerprintFor(method, stepPath, params));
+        return { key, version: entry.version, namespace: scope.namespace };
+      }
+      case "memory.cas": {
+        const scope = this.deriveMemoryScope(params);
+        const key = this.requireMemoryKey(params);
+        if (!("value" in params)) fail("invalid_argument", "memory.cas requires value");
+        this.assertMemoryValueWithinCap(params["value"]);
+        const expectedVersion = params["expected_version"];
+        if (typeof expectedVersion !== "string" || expectedVersion === "") {
+          fail("invalid_argument", "memory.cas requires expected_version", { subcode: "missing_expected_version" });
+        }
+        const writeLabels = this.unionWriteLabels(params, labels);
+        const memoryLabels = this.memoryLabelsParam(params);
+        const expiry = this.memoryExpiryParams(params);
+        const entry = await this.callMemoryStore("cas", () =>
+          this.memoryStore.cas({
+            scope,
+            key,
+            expectedVersion,
+            value: params["value"],
+            labels: writeLabels,
+            ...(memoryLabels !== undefined ? { memoryLabels } : {}),
+            ...expiry,
+            nowMs: this.clock.nowMs(),
+          }),
+        );
+        await this.appendHistory("memory.cas.completed", stepPath, { key, namespace: scope.namespace, version: entry.version, labels: [...entry.labels], expires_at: entry.expiresAt }, labels, this.fingerprintFor(method, stepPath, params));
+        return { key, version: entry.version, namespace: scope.namespace };
+      }
+      case "memory.delete": {
+        const scope = this.deriveMemoryScope(params);
+        const key = this.requireMemoryKey(params);
+        const expectedVersion = this.optionalStringParam(params, "expected_version");
+        const deleted = await this.callMemoryStore("delete", () =>
+          this.memoryStore.delete(scope, key, {
+            nowMs: this.clock.nowMs(),
+            ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+          }),
+        );
+        await this.appendHistory("memory.delete.completed", stepPath, { key, namespace: scope.namespace, deleted }, labels, this.fingerprintFor(method, stepPath, params));
+        this.auditHost("memory_delete", { key, namespace: scope.namespace, deleted });
+        return { deleted };
+      }
+      case "memory.list": {
+        const scope = this.deriveMemoryScope(params);
+        const prefix = this.optionalStringParam(params, "prefix");
+        const cursor = this.optionalStringParam(params, "cursor");
+        const limitRaw = params["limit"];
+        if (limitRaw !== undefined && typeof limitRaw !== "number") fail("invalid_argument", "limit must be an integer");
+        const listed = await this.callMemoryStore("list", () =>
+          this.memoryStore.list(scope, {
+            ...(prefix !== undefined ? { prefix } : {}),
+            ...(cursor !== undefined ? { cursor } : {}),
+            ...(limitRaw !== undefined ? { limit: limitRaw } : {}),
+            nowMs: this.clock.nowMs(),
+          }),
+        );
+        await this.appendHistory("memory.list.completed", stepPath, { namespace: scope.namespace, count: listed.items.length, keys: listed.items.map((i) => i.key) }, labels, this.fingerprintFor(method, stepPath, params));
+        const out: Record<string, unknown> = {
+          items: listed.items.map((i) => ({
+            key: i.key,
+            version: i.version,
+            labels: [...i.labels],
+            namespace: i.namespace,
+            expires_at: i.expiresAt,
+          })),
+        };
+        if (listed.nextCursor !== undefined) out["next_cursor"] = listed.nextCursor;
+        return out;
+      }
+      case "memory.query": {
+        const scope = this.deriveMemoryScope(params);
+        const predicate = this.buildMemoryPredicate(params);
+        const cursor = this.optionalStringParam(params, "cursor");
+        const limitRaw = params["limit"];
+        if (limitRaw !== undefined && typeof limitRaw !== "number") fail("invalid_argument", "limit must be an integer");
+        const queried = await this.callMemoryStore("query", () =>
+          this.memoryStore.query(scope, {
+            ...(predicate !== undefined ? { predicate } : {}),
+            ...(cursor !== undefined ? { cursor } : {}),
+            ...(limitRaw !== undefined ? { limit: limitRaw } : {}),
+            nowMs: this.clock.nowMs(),
+          }),
+        );
+        const items: Array<Record<string, unknown>> = [];
+        for (const entry of queried.items) {
+          const visibleValue = await this.spillIfOversize(entry.value, entry.labels, stepPath, "memory.query");
+          items.push({
+            key: entry.key,
+            value: visibleValue,
+            version: entry.version,
+            labels: [...entry.labels],
+            namespace: entry.namespace,
+            expires_at: entry.expiresAt,
+          });
+        }
+        // Deterministic snapshot recorded for replay (S-056): result keys+labels in order, never values.
+        await this.appendHistory(
+          "memory.query.completed",
+          stepPath,
+          {
+            namespace: scope.namespace,
+            count: queried.items.length,
+            results: queried.items.map((e) => ({ key: e.key, labels: [...e.labels], version: e.version })),
+          },
+          labels,
+          this.fingerprintFor(method, stepPath, params),
+        );
+        const out: Record<string, unknown> = { items };
+        if (queried.nextCursor !== undefined) out["next_cursor"] = queried.nextCursor;
+        return out;
+      }
+      case "memory.export": {
+        // Default export scope is the user namespace for (agent, user), tenant-checked by derivation.
+        const scope = this.deriveMemoryScope(params, "user");
+        const format = this.optionalStringParam(params, "format");
+        if (format !== undefined && format !== "json" && format !== "json-lines") {
+          fail("invalid_argument", `unsupported memory export format: ${format}`, { subcode: "unsupported_export_format" });
+        }
+        const allEntries: Awaited<ReturnType<MemoryStore["query"]>>["items"] = [];
+        let cursor: string | undefined;
+        for (;;) {
+          const page = await this.callMemoryStore("export query", () =>
+            this.memoryStore.query(scope, {
+              limit: 1000,
+              ...(cursor !== undefined ? { cursor } : {}),
+              nowMs: this.clock.nowMs(),
+            }),
+          );
+          allEntries.push(...page.items);
+          if (page.nextCursor === undefined) break;
+          cursor = page.nextCursor;
+        }
+        // S-059: secret-labelled entries are excluded; granted secret values are redacted.
+        const live = allEntries.filter((e) => !e.labels.includes("secret"));
+        const bundle = live.map((e) => ({
+          key: e.key,
+          value: this.redactSecretValues(deepClone(e.value)),
+          version: e.version,
+          labels: [...e.labels],
+          namespace: e.namespace,
+          expires_at: e.expiresAt,
+        }));
+        const bundleSha = sha256Hex(canonicalBytes(bundle));
+        const exportId = this.idGen();
+        const visibleBundle = await this.spillIfOversize(bundle, labels, stepPath, "memory.export");
+        await this.appendHistory(
+          "memory.export.completed",
+          stepPath,
+          { export_id: exportId, namespace: scope.namespace, count: bundle.length, keys: bundle.map((b) => b.key), sha256: bundleSha },
+          labels,
+          this.fingerprintFor(method, stepPath, params),
+        );
+        this.auditHost("memory_export", { export_id: exportId, namespace: scope.namespace, count: bundle.length });
+        const out: Record<string, unknown> = {
+          export_id: exportId,
+          format: "json",
+          namespace: scope.namespace,
+          count: bundle.length,
+          entries: visibleBundle,
+          sha256: bundleSha,
+        };
+        if (visibleBundle !== bundle) out["artifact"] = visibleBundle;
+        return out;
+      }
+      case "artifact.put": {
+        if (params["stream"] === true && params["content"] === undefined && params["chunks"] === undefined && params["content_base64"] === undefined) {
+          fail("unsupported", "streaming artifact.put (stream quartet) is not implemented in M4; send content inline, content_base64, or base64 chunks", {
+            subcode: "streaming_not_in_m4",
+          });
+        }
+        const data = await this.artifactBytesFromPutParams(params);
+        const writeLabels = this.unionWriteLabels(params, labels);
+        const expectedSha = this.optionalStringParam(params, "sha256") ?? this.optionalStringParam(params, "expected_sha256");
+        const contentType = this.optionalStringParam(params, "media_type") ?? this.optionalStringParam(params, "content_type");
+        const artifactId = this.optionalStringParam(params, "artifact_id");
+        const stored = await this.callArtifactStore("put", () =>
+          this.artifactStore.put({
+            tenant: this.tenantRef,
+            data,
+            ...(contentType !== undefined ? { contentType } : {}),
+            labels: writeLabels,
+            ...(expectedSha !== undefined ? { expectedSha256: expectedSha } : {}),
+            ...(artifactId !== undefined ? { artifactId } : {}),
+            maxBytes: this.limits.max_artifact_bytes,
+            nowMs: this.clock.nowMs(),
+          }),
+        );
+        const mediaType = stored.contentType ?? "application/octet-stream";
+        await this.appendHistory("artifact.put.completed", stepPath, { artifact_id: stored.artifactId, sha256: stored.sha256, bytes: stored.bytes, deduplicated: stored.deduplicated }, labels, this.fingerprintFor(method, stepPath, { artifact_id: stored.artifactId, sha256: stored.sha256, bytes: stored.bytes }));
+        this.auditHost("artifact_put", { artifact_id: stored.artifactId, bytes: stored.bytes, deduplicated: stored.deduplicated });
+        return {
+          artifact_id: stored.artifactId,
+          sha256: stored.sha256,
+          bytes: stored.bytes,
+          media_type: mediaType,
+          content_type: mediaType,
+          content_type_trusted: false,
+          labels: [...stored.labels],
+          deduplicated: stored.deduplicated,
+        };
+      }
+      case "artifact.get": {
+        const artifactId = params["artifact_id"];
+        if (typeof artifactId !== "string" || artifactId === "") fail("invalid_argument", "artifact.get requires artifact_id");
+        const rangeRec = isRecord(params["range"]) ? params["range"] : {};
+        const offsetRaw = params["offset"] ?? params["byte_offset"] ?? rangeRec["offset"];
+        const lengthRaw = params["length"] ?? params["byte_length"] ?? rangeRec["length"];
+        if (offsetRaw !== undefined && typeof offsetRaw !== "number") fail("invalid_argument", "artifact offset must be an integer", { subcode: "invalid_range" });
+        if (lengthRaw !== undefined && typeof lengthRaw !== "number") fail("invalid_argument", "artifact length must be an integer", { subcode: "invalid_range" });
+        const got = await this.callArtifactStore("get", () =>
+          this.artifactStore.get(this.tenantRef, artifactId, {
+            ...(offsetRaw !== undefined ? { offset: offsetRaw } : {}),
+            ...(lengthRaw !== undefined ? { length: lengthRaw } : {}),
+          }),
+        );
+        if (got === null) fail("not_found", "artifact not found", { subcode: "artifact_not_found", details: { artifact_id: artifactId } });
+        await this.appendHistory("artifact.get.completed", stepPath, { artifact_id: artifactId, offset: got.offset, length: got.length, sha256: got.sha256, bytes: got.bytes }, labels, this.fingerprintFor(method, stepPath, { artifact_id: artifactId, offset: got.offset, length: got.length }));
+        const mediaType = got.meta.contentType ?? "application/octet-stream";
+        const contentBase64 = Buffer.from(got.data).toString("base64");
+        return {
+          artifact_id: artifactId,
+          content: contentBase64,
+          content_base64: contentBase64,
+          sha256: got.sha256,
+          bytes: got.bytes,
+          total_bytes: got.bytes,
+          media_type: mediaType,
+          content_type: mediaType,
+          content_type_trusted: false,
+          labels: [...got.meta.labels],
+          offset: got.offset,
+          length: got.length,
+        };
+      }
+      case "artifact.list": {
+        const prefix = this.optionalStringParam(params, "prefix");
+        const cursor = this.optionalStringParam(params, "cursor");
+        const limitRaw = params["limit"];
+        if (limitRaw !== undefined && typeof limitRaw !== "number") fail("invalid_argument", "limit must be an integer");
+        const listed = await this.callArtifactStore("list", () =>
+          this.artifactStore.list(this.tenantRef, {
+            ...(prefix !== undefined ? { prefix } : {}),
+            ...(cursor !== undefined ? { cursor } : {}),
+            ...(limitRaw !== undefined ? { limit: limitRaw } : {}),
+          }),
+        );
+        await this.appendHistory("artifact.list.completed", stepPath, { count: listed.items.length, artifact_ids: listed.items.map((i) => i.artifactId) }, labels, this.fingerprintFor(method, stepPath, params));
+        const out: Record<string, unknown> = {
+          items: listed.items.map((i) => ({
+            artifact_id: i.artifactId,
+            sha256: i.sha256,
+            bytes: i.sizeBytes,
+            media_type: i.contentType ?? "application/octet-stream",
+            content_type: i.contentType ?? "application/octet-stream",
+            content_type_trusted: false,
+            labels: [...i.labels],
+            created_at: i.createdAt,
+          })),
+        };
+        if (listed.nextCursor !== undefined) out["next_cursor"] = listed.nextCursor;
+        return out;
+      }
+      case "artifact.delete": {
+        const artifactId = params["artifact_id"];
+        if (typeof artifactId !== "string" || artifactId === "") fail("invalid_argument", "artifact.delete requires artifact_id");
+        const deleted = await this.callArtifactStore("delete", () => this.artifactStore.delete(this.tenantRef, artifactId));
+        await this.appendHistory("artifact.delete.completed", stepPath, { artifact_id: artifactId, deleted }, labels, this.fingerprintFor(method, stepPath, { artifact_id: artifactId }));
+        this.auditHost("artifact_delete", { artifact_id: artifactId, deleted });
+        return { deleted };
+      }
       default:
         fail("unsupported", `method not implemented in the M2 runtime-host skeleton: ${method}`, {
           subcode: "not_in_m2_skeleton",
@@ -2197,11 +2852,29 @@ export class ExecutionCoordinator {
       throw err;
     }
     this.auditHost("tool_call", { tool_id: toolId });
+    const resultLabels = [...(gatewayResult.labels ?? labels)];
+    const redactedResult = this.redactSecretValues(deepClone(gatewayResult.result));
+    // Spillover (03 §6.10.2): oversize results are stored as artifacts and
+    // the agent-visible result becomes exactly {$artifact, sha256, bytes}.
+    let visibleResult: unknown;
+    try {
+      visibleResult = await this.spillIfOversize(redactedResult, resultLabels, stepPath, "tool.call");
+    } catch (err) {
+      await this.appendHistory("tool.call.failed", stepPath, { tool_id: toolId }, labels, this.fingerprintFor("tool.call", stepPath, params)).catch(() => undefined);
+      throw err;
+    }
     // R-1: completion + dedupe terminality land before the ack is returned.
-    await this.appendHistory("tool.call.completed", stepPath, { tool_id: toolId }, labels, this.fingerprintFor("tool.call", stepPath, params));
+    const completedPayload: Record<string, unknown> = { tool_id: toolId };
+    if (visibleResult !== redactedResult && isRecord(visibleResult) && typeof visibleResult["$artifact"] === "string") {
+      completedPayload["spilled"] = true;
+      completedPayload["artifact_id"] = visibleResult["$artifact"];
+      completedPayload["sha256"] = visibleResult["sha256"];
+      completedPayload["bytes"] = visibleResult["bytes"];
+    }
+    await this.appendHistory("tool.call.completed", stepPath, completedPayload, labels, this.fingerprintFor("tool.call", stepPath, params));
     return {
-      result: this.redactSecretValues(deepClone(gatewayResult.result)),
-      labels: [...(gatewayResult.labels ?? labels)],
+      result: visibleResult,
+      labels: resultLabels,
     };
   }
 
@@ -2259,11 +2932,25 @@ export class ExecutionCoordinator {
       throw err;
     }
     this.auditHost("model_call", { method: "model.generate" });
+    const visibleContentRaw = this.redactSecretValues(generated.content);
+    const visibleContent: string = typeof visibleContentRaw === "string" ? visibleContentRaw : String(visibleContentRaw ?? "");
+    // Spillover (03 §6.10.2): oversize model output is stored (raw text bytes)
+    // and `content` becomes the {$artifact, sha256, bytes} reference.
+    let contentValue: unknown = visibleContent;
+    try {
+      if (canonicalBytes(visibleContent).length > this.limits.max_inline_payload_bytes) {
+        contentValue = await this.spillBytes(Buffer.from(visibleContent, "utf8"), labels, stepPath, "model.generate");
+      }
+    } catch (err) {
+      await this.appendHistory("model.generate.failed", stepPath, {}, labels, this.fingerprintFor("model.generate", stepPath, params)).catch(() => undefined);
+      throw err;
+    }
     await this.appendHistory("model.generate.completed", stepPath, {}, labels, this.fingerprintFor("model.generate", stepPath, params));
     const result: Record<string, unknown> = {
-      content: this.redactSecretValues(generated.content),
+      content: contentValue,
       finish_reason: "stop",
     };
+    if (contentValue !== visibleContent) result["content_artifact"] = contentValue;
     if (generated.usage !== undefined) result["usage"] = deepClone(generated.usage);
     if (generated.modelRef !== undefined) result["model_ref"] = generated.modelRef;
     if (generated.providerKind !== undefined) result["provider_kind"] = generated.providerKind;
@@ -2917,9 +3604,12 @@ export class ExecutionCoordinator {
     if (carry["budget"] === false) {
       this.budget = { currency: this.currency, total_minor: this.initialBudgetTotal, reserved_minor: 0, spent_minor: 0, reservations: [] };
     }
-    // Memory carry is a no-op in M3: memory.* is not implemented (unsupported);
-    // memory references carry by virtue of the chain, contents stay in the
-    // (future) memory service per §8.3.
+    // Memory carry (M4): contents stay in the MemoryStore (§8.3) and need no
+    // segment action — the `run` namespace is keyed by chain_id and the
+    // user/agent/team scopes are segment-independent, so the successor
+    // resolves the same scopes through its own run_context. carry.memory
+    // === false is not yet honoured as a scope-narrowing instruction (M4
+    // records the flag only; narrowing is a successor-policy follow-up).
     this.sessionState = "awaiting_successor";
     this.auditHost("run_continue_as_new", { new_run_id: newRunId });
     return { new_run_id: newRunId };
