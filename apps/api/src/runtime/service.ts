@@ -85,6 +85,17 @@ export interface CreateRunInput {
   actor: string;
   idempotencyKey?: string;
   trial?: boolean;
+  /**
+   * Run provenance (H-5), set atomically at INSERT: "production"
+   * (default) for consumer runs, "developer_test" for playground
+   * live-tests, "eval" for eval-suite executor runs. Null source in
+   * legacy rows counts as production everywhere it is filtered.
+   */
+  source?: string;
+  /** Owning organization for non-production runs; null for production. */
+  organizationId?: string | null;
+  /** Extra keys merged into the run input JSON at INSERT (e.g. playground mode). */
+  extraInput?: Record<string, unknown>;
 }
 
 export async function createRun(
@@ -113,12 +124,15 @@ export async function createRun(
       workspaceId: input.workspaceId,
       task: input.task,
       status: "queued",
+      source: input.source ?? "production",
+      organizationId: input.organizationId ?? null,
       idempotencyKey: input.idempotencyKey ?? null,
       input: {
         agentSlug: input.agentSlug,
         version: agent.version,
         task: input.task,
         ...(input.trial ? { trial: true } : {}),
+        ...(input.extraInput ?? {}),
       },
     })
     .returning();

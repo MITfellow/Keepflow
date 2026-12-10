@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   AgentDetailSchema,
   type AgentDetail,
@@ -7,7 +7,7 @@ import {
 } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
-import { agents, agentVersions, publishers, agentFiles, evalResults } from "../db/schema.js";
+import { agents, agentVersions, publishers, agentFiles, evalResults, evalRuns } from "../db/schema.js";
 import { contentHashOf } from "./canonical.js";
 import { embedText, manifestSearchText } from "../search/embedding.js";
 import { assertEditable, assertTransition } from "./lifecycle.js";
@@ -500,25 +500,52 @@ export async function getAgentDetail(
     })),
   };
 
-  // D5: platform-recorded eval results replace manifest-asserted
-  // scores for this exact version (latest per suite). Sample sizes
-  // stay available via GET /v1/agents/:slug/evals.
+  // D5 + H-4: only executor-path platform results replace
+  // manifest-asserted scores for this exact version (latest per
+  // suite). A qualifying row joins eval_results.detail.runId to a
+  // completed deterministic eval_runs row whose detail.path is
+  // "executor" — recorder/fake-echo results never surface as platform
+  // scores. With no qualifying rows the manifest evalSuites stand.
+  // Sample sizes stay available via GET /v1/agents/:slug/evals.
   const evalRows = await db
     .select()
     .from(evalResults)
     .where(and(eq(evalResults.agentId, agent.id), eq(evalResults.version, target.version)))
     .orderBy(desc(evalResults.createdAt));
   if (evalRows.length > 0) {
-    const bySuite = new Map<string, (typeof evalRows)[number]>();
-    for (const r of evalRows) {
-      if (!bySuite.has(r.suiteName)) bySuite.set(r.suiteName, r);
+    const runIds = [
+      ...new Set(
+        evalRows
+          .map((r) => (r.detail as { runId?: unknown } | null)?.runId)
+          .filter((v): v is string => typeof v === "string" && v.length > 0),
+      ),
+    ];
+    const qualifyingRunIds = new Set<string>();
+    if (runIds.length > 0) {
+      const runRows = await db.select().from(evalRuns).where(inArray(evalRuns.id, runIds));
+      for (const run of runRows) {
+        const runDetail = run.detail as { path?: unknown } | null;
+        if (run.status === "completed" && run.reproducibility === "deterministic" && runDetail?.path === "executor") {
+          qualifyingRunIds.add(run.id);
+        }
+      }
     }
-    detail.evalSuites = [...bySuite.values()].map((r) => ({
-      name: r.suiteName,
-      version: r.version,
-      score: r.score / 10_000,
-      date: r.createdAt.toISOString(),
-    }));
+    const qualifying = evalRows.filter((r) => {
+      const runId = (r.detail as { runId?: unknown } | null)?.runId;
+      return typeof runId === "string" && qualifyingRunIds.has(runId);
+    });
+    if (qualifying.length > 0) {
+      const bySuite = new Map<string, (typeof qualifying)[number]>();
+      for (const r of qualifying) {
+        if (!bySuite.has(r.suiteName)) bySuite.set(r.suiteName, r);
+      }
+      detail.evalSuites = [...bySuite.values()].map((r) => ({
+        name: r.suiteName,
+        version: r.version,
+        score: r.score / 10_000,
+        date: r.createdAt.toISOString(),
+      }));
+    }
   }
   return detail;
 }

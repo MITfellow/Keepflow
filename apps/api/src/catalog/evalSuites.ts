@@ -7,10 +7,11 @@ import {
   evalRuns,
   evalSuites,
   publishers,
+  workspaces,
 } from "../db/schema.js";
 import { ListingError, assertMember, assertWriteRole } from "./devListings.js";
 import { getAgentDetail } from "./service.js";
-import { createPlaygroundRun, resolveActorWorkspace } from "./playground.js";
+import { assertPlatformSpendWithinCap, createPlaygroundRun, resolveActorWorkspace } from "./playground.js";
 import { runEvalSuiteCore } from "../evals/service.js";
 import { getProvider, type ModelConfig } from "../runtime/provider.js";
 
@@ -43,6 +44,8 @@ export interface ParsedSuiteBody {
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const GRADERS = ["contains", "completes"] as const;
+/** H-4: always-reserved platform suite slugs (DB platform rows extend this set). */
+const HARDCODED_PLATFORM_SLUGS = new Set(["core-tasks-v1", "safety-baseline-v1"]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -215,6 +218,18 @@ export async function createSuite(
   assertWriteRole(member);
   const parsed = parseSuiteBody(body, "create");
   const slug = parsed.slug ?? slugifySuiteName(parsed.name ?? "");
+
+  // H-4: platform slugs (org-null eval_suites rows, plus the seeded
+  // baselines) are reserved — an org suite can never shadow a platform
+  // suite slug in slug-addressed lookups.
+  const platformSlugRows = await db
+    .select({ slug: evalSuites.slug })
+    .from(evalSuites)
+    .where(isNull(evalSuites.organizationId));
+  const reservedSlugs = new Set([...HARDCODED_PLATFORM_SLUGS, ...platformSlugRows.map((r) => r.slug)]);
+  if (reservedSlugs.has(slug)) {
+    throw new ListingError(422, "platform_slug_reserved", "That slug is reserved for a platform eval suite. Choose another.");
+  }
 
   const existing = await db
     .select({ id: evalSuites.id })
@@ -411,6 +426,13 @@ export async function runSuite(
   const published = await getAgentDetail(db, input.agentSlug, input.version);
   if (published) {
     path = "executor";
+    // H-3: the eval executor respects the actor workspace kill switch
+    // and the platform spend cap before executing (recorder exempt).
+    const wsRows = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId));
+    if (wsRows[0]?.killSwitchEnabled) {
+      throw new ListingError(403, "kill_switch_active", "Workspace kill switch is on — eval execution is stopped.");
+    }
+    await assertPlatformSpendWithinCap(db, { organizationId: input.orgId, source: "eval" });
     const provider = getProvider(modelConfig);
     providerKind = provider.kind;
     reproducibility = provider.kind === "deterministic-fake" ? "deterministic" : "flaky";
@@ -423,6 +445,9 @@ export async function runSuite(
       provider,
       suiteName: suite.slug,
       version: input.version,
+      // H-5: eval executor runs are provenance-tagged at INSERT.
+      source: "eval",
+      organizationId: input.orgId,
     });
     if (!core) throw new ListingError(404, "not_found", "Agent not found.");
     executedVersion = core.version;

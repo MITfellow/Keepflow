@@ -133,6 +133,9 @@ export function parseAgentArchive(bytes: Uint8Array): ParsedArchive {
   if (!manifestBytes) {
     throw new ArchiveError("manifest_missing", "Archive root must contain agent.json.");
   }
+  if (manifestBytes.byteLength > 512 * 1024) {
+    throw new ArchiveError("archive_manifest_too_large", "agent.json exceeds the 512 KiB limit.");
+  }
   let manifestRaw: unknown;
   try {
     manifestRaw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes)) as unknown;

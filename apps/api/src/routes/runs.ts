@@ -89,7 +89,9 @@ export function registerRunRoutes(
     const { id } = req.params as { id: string };
     const rows = await db.select().from(runs).where(eq(runs.id, id));
     const run = rows[0];
-    if (!run) {
+    // H-5: consumer run routes only ever see production runs (null =
+    // production); developer_test/eval runs 404 with no existence leak.
+    if (!run || (run.source != null && run.source !== "production")) {
       err(reply, 404, "not_found", "Run not found.");
       return null;
     }
@@ -236,7 +238,15 @@ export function registerRunRoutes(
       const { workspaceId, status } = req.query as { workspaceId: string; status?: string };
       const ctx = await loadMemberWorkspace(req, reply, workspaceId);
       if (!ctx) return;
-      const items = await listRuns(ctx.db, workspaceId, status);
+      // H-5: consumer list shows production runs only (null = production).
+      const sourceRows = await ctx.db
+        .select({ id: runs.id, source: runs.source })
+        .from(runs)
+        .where(eq(runs.workspaceId, workspaceId));
+      const productionIds = new Set(
+        sourceRows.filter((r) => r.source == null || r.source === "production").map((r) => r.id),
+      );
+      const items = (await listRuns(ctx.db, workspaceId, status)).filter((i) => productionIds.has(i.id));
       return reply.send({ items, nextCursor: null, hasMore: false, total: items.length });
     },
   );

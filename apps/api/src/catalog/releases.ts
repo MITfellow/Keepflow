@@ -109,6 +109,7 @@ export async function submitRelease(
 ): Promise<SubmitReleaseResult> {
   let orgPublisherSlug: string;
   let publisherId: string;
+  let publisherRow: Awaited<ReturnType<typeof resolveOrgPublisher>>;
   try {
     const member = await assertMember(db, input.orgId, input.actorId);
     assertWriteRole(member);
@@ -120,6 +121,7 @@ export async function submitRelease(
     if (!org) throw new ReleaseError(404, "not_found", "Organization not found.");
     const orgRef: OrgRef = org;
     const publisher = await resolveOrgPublisher(db, orgRef);
+    publisherRow = publisher;
     publisherId = publisher.id;
     orgPublisherSlug = publisher.slug;
   } catch (err) {
@@ -216,14 +218,37 @@ export async function submitRelease(
     ]);
   }
 
-  const hash = contentHashOf(manifest);
-  const embedding = embedText(manifestSearchText(manifest));
+  // H-2 manifest trust normalization: the signature above was verified
+  // on the RAW manifest. The stored form is normalized so a publisher
+  // can never self-assert trust claims (publisher identity/verified,
+  // ratings, success stats, eval scores, run counts) into storage.
+  // Per-file SHAs are not stored (no column today; archiveHash in the
+  // audit/outbox below binds the exact submitted bytes — the column
+  // addition is deferred coordinator wiring).
+  const rawHash = contentHashOf(manifest);
+  const normalized: AgentDetail = {
+    ...manifest,
+    publisher: {
+      id: publisherRow.id,
+      slug: publisherRow.slug,
+      name: publisherRow.name,
+      verified: false,
+    },
+    rating: null,
+    ratingCount: 0,
+    successRate: null,
+    successSample: 0,
+    runsCompleted: 0,
+    evalSuites: [],
+  };
+  const hash = contentHashOf(normalized);
+  const embedding = embedText(manifestSearchText(normalized));
   const textFiles = parsed?.textFiles ?? new Map<string, string>();
   const archiveHash = parsed?.archiveHash ?? null;
   const entryCount = parsed?.entryCount ?? null;
 
   type TxOutcome =
-    | { kind: "unchanged"; releaseId: string; state: string }
+    | { kind: "unchanged"; releaseId: string; state: string; contentHash: string }
     | { kind: "stored"; releaseId: string; filesStored: number };
 
   let outcome: TxOutcome;
@@ -258,12 +283,15 @@ export async function submitRelease(
         .where(and(eq(agentVersions.agentId, agentId), eq(agentVersions.version, manifest.version)));
       const existing = versionRows[0];
 
-      const currentEntry = manifest.versions.find((v) => v.current);
+      const currentEntry = normalized.versions.find((v) => v.current);
       let versionId: string;
       let filesStored = 0;
+      let reusedExisting = false;
 
       if (existing) {
-        if (existing.contentHash !== hash) {
+        // Accept either the raw (signed) hash or the normalized stored
+        // hash (D2 drafts are already zeroed, so reuse matches rawHash).
+        if (existing.contentHash !== rawHash && existing.contentHash !== hash) {
           throw new ReleaseError(
             409,
             "version_conflict",
@@ -271,7 +299,12 @@ export async function submitRelease(
           );
         }
         if (existing.state !== "draft" && existing.state !== "changes_requested") {
-          return { kind: "unchanged", releaseId: existing.id, state: existing.state } as TxOutcome;
+          return {
+            kind: "unchanged",
+            releaseId: existing.id,
+            state: existing.state,
+            contentHash: existing.contentHash,
+          } as TxOutcome;
         }
         try {
           assertTransition(existing.state, "submitted");
@@ -285,24 +318,25 @@ export async function submitRelease(
           .update(agentVersions)
           .set({
             state: "submitted",
-            manifest,
+            manifest: normalized,
             changelog: currentEntry?.changelog ?? existing.changelog,
             contentHash: hash,
             embedding,
           })
-          .where(and(eq(agentVersions.id, existing.id), eq(agentVersions.contentHash, hash)))
+          .where(and(eq(agentVersions.id, existing.id), eq(agentVersions.contentHash, existing.contentHash)))
           .returning({ id: agentVersions.id });
         if (!updated[0]) {
           throw new ReleaseError(409, "version_conflict", "This version changed while submitting. Try again.");
         }
         versionId = existing.id;
+        reusedExisting = true;
       } else {
         const [inserted] = await txDb
           .insert(agentVersions)
           .values({
             agentId,
             version: manifest.version,
-            manifest,
+            manifest: normalized,
             changelog: currentEntry?.changelog ?? "",
             state: "submitted",
             contentHash: hash,
@@ -314,7 +348,14 @@ export async function submitRelease(
       }
 
       // Text files only on a fresh transition/insert — never silently
-      // replace the files of an already-stored version.
+      // replace the files of an already-stored version. On reuse
+      // (draft→submitted or changes_requested resubmit) the previous
+      // archive's files are deleted first so stale files from an
+      // earlier archive can never survive into this submission (H-2:
+      // files are bound to the current archiveHash via the audit row).
+      if (reusedExisting) {
+        await txDb.delete(agentFiles).where(eq(agentFiles.agentVersionId, versionId));
+      }
       for (const [path, content] of textFiles) {
         await txDb
           .insert(agentFiles)
@@ -357,6 +398,9 @@ export async function submitRelease(
         },
       ]);
 
+      // H-2: archiveHash here + release.scanned outbox payload are the
+      // evidence trail binding stored files to the submitted archive
+      // (review decisions read it from audit/outbox; no column today).
       await recordAudit(txDb, {
         actor: input.actorId,
         action: "release.submitted",
@@ -366,6 +410,7 @@ export async function submitRelease(
           version: manifest.version,
           organizationId: input.orgId,
           contentHash: hash.slice(0, 12),
+          archiveHash: archiveHash ?? null,
           keyId: envelope.keyId,
         },
         result: "ok",
@@ -394,7 +439,7 @@ export async function submitRelease(
       slug: manifest.slug,
       version: manifest.version,
       state: outcome.state,
-      contentHash: hash,
+      contentHash: outcome.contentHash,
       archiveHash,
       entryCount,
       filesStored: 0,

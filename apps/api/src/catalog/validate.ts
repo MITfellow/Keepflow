@@ -75,14 +75,29 @@ export function validatePackage(input: unknown): AgentDetail {
     ]);
   }
 
-  // Size bound on the canonical form (zip-bomb analogue for JSON packages).
+  // Size bound (zip-bomb analogue for JSON packages): a cheap
+  // JSON.stringify pre-check rejects oversized input BEFORE building
+  // the canonical form, so oversized packages cost no canonical pass.
+  let packageTooLarge = false;
   try {
-    if (Buffer.byteLength(canonicalJson(input), "utf8") > MAX_CANONICAL_BYTES) {
+    const quick = JSON.stringify(input);
+    if (quick !== undefined && Buffer.byteLength(quick, "utf8") > MAX_CANONICAL_BYTES) {
       issues.push({ code: "package_too_large", path: "$", message: "Manifest exceeds 256 KiB." });
+      packageTooLarge = true;
     }
   } catch {
     issues.push({ code: "schema_invalid", path: "$", message: "Manifest is not serializable JSON." });
     throw new PackageValidationError(issues);
+  }
+  if (!packageTooLarge) {
+    try {
+      if (Buffer.byteLength(canonicalJson(input), "utf8") > MAX_CANONICAL_BYTES) {
+        issues.push({ code: "package_too_large", path: "$", message: "Manifest exceeds 256 KiB." });
+      }
+    } catch {
+      issues.push({ code: "schema_invalid", path: "$", message: "Manifest is not serializable JSON." });
+      throw new PackageValidationError(issues);
+    }
   }
 
   for (const key of Object.keys(input)) {

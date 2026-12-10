@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { AgentDetailSchema, type AgentDetail } from "@agentstore/contracts";
 import { recordAudit } from "../audit.js";
 import type { Db } from "../db/client.js";
@@ -80,6 +80,54 @@ export async function resolveActorWorkspace(db: Db, userId: string): Promise<str
     throw new PlaygroundError(422, "no_workspace", "No workspace found for this user. Create or join a workspace first.");
   }
   return workspaceId;
+}
+
+/**
+ * Platform spend cap (H-3): sums the last 24h of `runs.costMinor` for
+ * platform-funded sources (developer_test + eval) owned by one
+ * organization and rejects new platform-funded runs once the cap is
+ * reached. Cap comes from PLATFORM_RUN_DAILY_CAP_MINOR (default
+ * 50000 minor units), read at call time.
+ *
+ * DEFERRED DEBT: full billing-hold integration — reserve an estimated
+ * hold before execution, capture actual cost on completion, release
+ * the remainder (the routes/runs.ts pattern) — is NOT wired here.
+ * This pre-check bounds daily platform spend per org but does not
+ * reserve against concurrent runs overshooting the cap mid-flight.
+ */
+export const PLATFORM_RUN_DAILY_CAP_DEFAULT_MINOR = 50_000;
+
+export function platformRunDailyCapMinor(): number {
+  const raw = process.env.PLATFORM_RUN_DAILY_CAP_MINOR;
+  if (raw === undefined) return PLATFORM_RUN_DAILY_CAP_DEFAULT_MINOR;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : PLATFORM_RUN_DAILY_CAP_DEFAULT_MINOR;
+}
+
+export async function assertPlatformSpendWithinCap(
+  db: Db,
+  input: { organizationId: string; source?: string },
+): Promise<void> {
+  const cap = platformRunDailyCapMinor();
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const rows = await db
+    .select({ costMinor: runs.costMinor })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.organizationId, input.organizationId),
+        inArray(runs.source, ["developer_test", "eval"]),
+        gte(runs.createdAt, since),
+      ),
+    );
+  const spent = rows.reduce((sum, r) => sum + Number(r.costMinor), 0);
+  if (spent >= cap) {
+    throw new PlaygroundError(
+      403,
+      "platform_spend_cap_exceeded",
+      `Platform run spend for this organization has reached the daily cap (${cap} minor units in the last 24 hours). Try again later.`,
+    );
+  }
 }
 
 /** Agent + publisher, or 404 when missing or owned by another org. */
@@ -263,12 +311,15 @@ async function executeDryRun(
 
   const startedAt = new Date();
   let run: RunRow = inserted;
+  // Recorder events echo at most 500 chars of the task (the run.task
+  // column and run input keep the full text).
+  const taskEcho = input.task.slice(0, 500);
   await appendEvent(db, run.id, {
     type: "run.created",
     runId: run.id,
     at: Date.now(),
     agentSlug: input.slug,
-    task: input.task,
+    task: taskEcho,
   });
   run = await transitionRun(db, run, "starting", { startedAt });
   run = await transitionRun(db, run, "running");
@@ -277,7 +328,7 @@ async function executeDryRun(
   const planText =
     planLines.length > 0
       ? planLines.join(" ")
-      : `Recorded dry-run plan for task "${input.task}" against ${manifest.name} ${versionRow.version}. No tools were executed.`;
+      : `Recorded dry-run plan for task "${taskEcho}" against ${manifest.name} ${versionRow.version}. No tools were executed.`;
 
   await appendEvent(db, run.id, {
     type: "step.started",
@@ -417,27 +468,25 @@ async function executeLiveTest(
     throw new PlaygroundError(403, "kill_switch_active", "Workspace kill switch is on — live tests are stopped.");
   }
 
+  // H-3: platform spend cap, after the opt-in/confirm/published/kill-switch gates.
+  await assertPlatformSpendWithinCap(db, { organizationId: input.orgId, source: "developer_test" });
+
+  // H-5: provenance + playground flags are set atomically at INSERT
+  // (no post-create tagging race where consumer lists could briefly
+  // see a production-sourced developer test).
   const { run } = await createRun(db, {
     workspaceId,
     agentSlug: input.slug,
     task: input.task,
     actor: input.actorEmail,
+    source: "developer_test",
+    organizationId: input.orgId,
+    extraInput: { playground: true, mode: "live-test" },
   });
-  const [tagged] = await db
-    .update(runs)
-    .set({
-      source: "developer_test",
-      organizationId: input.orgId,
-      input: { ...asRecord(run.input), playground: true, mode: "live-test" },
-      updatedAt: new Date(),
-    })
-    .where(eq(runs.id, run.id))
-    .returning();
-  if (!tagged) throw new PlaygroundError(500, "server_error", "Could not tag the playground run.");
 
   // Provider construction mirrors routes/runs.ts (config-driven getProvider).
   const provider = getProvider(input.envConfig ?? {});
-  const finished = await executeRun(db, tagged.id, provider, input.actorEmail, { dryRun: false });
+  const finished = await executeRun(db, run.id, provider, input.actorEmail, { dryRun: false });
 
   await recordAudit(db, {
     workspaceId,

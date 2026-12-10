@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { and, asc, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, lte } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { uploadParts, uploadSessions } from "../db/schema.js";
 import { assertMember, assertWriteRole } from "./devListings.js";
@@ -128,37 +128,42 @@ export async function createUploadSession(
   }
 
   const now = new Date();
-  const active = await db
-    .select({ id: uploadSessions.id })
-    .from(uploadSessions)
-    .where(
-      and(
-        eq(uploadSessions.organizationId, input.orgId),
-        eq(uploadSessions.status, "open"),
-        gt(uploadSessions.expiresAt, now),
-      ),
-    );
-  if (active.length >= MAX_ACTIVE_SESSIONS) {
-    throw new UploadError(
-      429,
-      "upload_quota_exceeded",
-      "Too many active uploads for this organization. Finish or abandon one first.",
-    );
-  }
-
-  const [row] = await db
-    .insert(uploadSessions)
-    .values({
-      organizationId: input.orgId,
-      createdBy: input.actorId,
-      filename,
-      totalSize: input.totalSize,
-      partSize,
-      status: "open",
-      expiresAt: new Date(now.getTime() + SESSION_TTL_MS),
-    })
-    .returning();
-  if (!row) throw new UploadError(500, "server_error", "Could not create the upload session.");
+  // H-1: quota count + insert in one transaction so concurrent creates
+  // cannot race past the active-session cap.
+  const row = await db.transaction(async (tx) => {
+    const txDb = tx as unknown as Db;
+    const active = await txDb
+      .select({ id: uploadSessions.id })
+      .from(uploadSessions)
+      .where(
+        and(
+          eq(uploadSessions.organizationId, input.orgId),
+          eq(uploadSessions.status, "open"),
+          gt(uploadSessions.expiresAt, now),
+        ),
+      );
+    if (active.length >= MAX_ACTIVE_SESSIONS) {
+      throw new UploadError(
+        429,
+        "upload_quota_exceeded",
+        "Too many active uploads for this organization. Finish or abandon one first.",
+      );
+    }
+    const [inserted] = await txDb
+      .insert(uploadSessions)
+      .values({
+        organizationId: input.orgId,
+        createdBy: input.actorId,
+        filename,
+        totalSize: input.totalSize,
+        partSize,
+        status: "open",
+        expiresAt: new Date(now.getTime() + SESSION_TTL_MS),
+      })
+      .returning();
+    if (!inserted) throw new UploadError(500, "server_error", "Could not create the upload session.");
+    return inserted;
+  });
   await mkdir(sessionDir(row.id), { recursive: true });
   return row;
 }
@@ -186,11 +191,36 @@ export async function putPart(
       { path: "partNumber", issue: "part_number_invalid", message: "must be 1..10000" },
     ]);
   }
+  // H-1: part number must exist within the declared upload shape.
+  const expectedParts = Math.ceil(session.totalSize / session.partSize);
+  if (input.partNumber > expectedParts) {
+    throw new UploadError(422, "part_out_of_range", "partNumber is beyond the declared upload size.", [
+      { path: "partNumber", issue: "part_out_of_range", message: `must be 1..${expectedParts}` },
+    ]);
+  }
   const bytes = Buffer.isBuffer(input.bytes) ? input.bytes : Buffer.from(input.bytes);
   if (bytes.byteLength === 0) {
     throw new UploadError(422, "validation_failed", "Part bodies must not be empty.", [
       { path: "partNumber", issue: "part_empty", message: "part body is empty" },
     ]);
+  }
+  // H-1: a part may never exceed the session's declared part size.
+  if (bytes.byteLength > session.partSize) {
+    throw new UploadError(422, "part_too_large", "Part exceeds the session part size.", [
+      { path: "partNumber", issue: "part_too_large", message: `must be at most ${session.partSize} bytes` },
+    ]);
+  }
+  // H-1: cumulative bytes (replacement-adjusted) may not exceed the
+  // declared totalSize, capped at 512 MiB.
+  const existingParts = await db
+    .select({ partNumber: uploadParts.partNumber, size: uploadParts.size })
+    .from(uploadParts)
+    .where(eq(uploadParts.sessionId, session.id));
+  const replacedSize = existingParts.find((p) => p.partNumber === input.partNumber)?.size ?? 0;
+  const cumulative =
+    existingParts.reduce((sum, p) => sum + Number(p.size), 0) - Number(replacedSize) + bytes.byteLength;
+  if (cumulative > Math.min(session.totalSize, MAX_TOTAL_BYTES)) {
+    throw new UploadError(413, "payload_too_large", "Upload exceeds its declared total size.");
   }
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   await mkdir(sessionDir(session.id), { recursive: true });
@@ -306,4 +336,66 @@ export async function completeUploadBytes(
 export async function deleteUploadFiles(sessionId: string): Promise<void> {
   if (!UUID_RE.test(sessionId)) return;
   await rm(path.join(uploadRoot(), sessionId), { recursive: true, force: true });
+}
+
+export interface UploadSweepResult {
+  expiredSessionsDeleted: number;
+  completedDirsDeleted: number;
+}
+
+const COMPLETED_LEFTOVER_MS = 60 * 60 * 1000;
+
+/**
+ * H-1 sweeper: delete expired open sessions (rows cascade to
+ * upload_parts; part files removed first so a failure can retry) and
+ * completed-session leftover part directories older than 1h (rows are
+ * kept — only the on-disk parts are reclaimed).
+ */
+export async function sweepExpiredUploads(db: Db, now: Date): Promise<UploadSweepResult> {
+  const expired = await db
+    .select({ id: uploadSessions.id })
+    .from(uploadSessions)
+    .where(and(eq(uploadSessions.status, "open"), lte(uploadSessions.expiresAt, now)));
+  for (const row of expired) {
+    await deleteUploadFiles(row.id);
+    await db.delete(uploadSessions).where(eq(uploadSessions.id, row.id));
+  }
+
+  const leftoverCutoff = new Date(now.getTime() - COMPLETED_LEFTOVER_MS);
+  const completed = await db
+    .select({ id: uploadSessions.id })
+    .from(uploadSessions)
+    .where(
+      and(
+        eq(uploadSessions.status, "completed"),
+        isNotNull(uploadSessions.completedAt),
+        lte(uploadSessions.completedAt, leftoverCutoff),
+      ),
+    );
+  for (const row of completed) {
+    await deleteUploadFiles(row.id);
+  }
+
+  return { expiredSessionsDeleted: expired.length, completedDirsDeleted: completed.length };
+}
+
+export interface UploadSweeperHandle {
+  stop: () => void;
+}
+
+/**
+ * Start the periodic upload sweeper (every 10 minutes, unref'd so it
+ * never keeps the process alive). Registration lives in the app entry
+ * point (coordinator wiring); the returned handle stops the timer.
+ */
+export function startUploadSweeper(db: Db): UploadSweeperHandle {
+  const timer = setInterval(() => {
+    void sweepExpiredUploads(db, new Date()).catch((err: unknown) => {
+      console.error(`upload sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }, 10 * 60 * 1000);
+  timer.unref();
+  return {
+    stop: () => clearInterval(timer),
+  };
 }

@@ -24,6 +24,8 @@ export interface RunStats {
 export async function computeRunStats(db: Db, agentSlug: string): Promise<RunStats> {
   const rows = await db.select().from(runs);
   const mine = rows.filter((r) => {
+    // H-5: only production runs count toward trust stats (null = production).
+    if (r.source != null && r.source !== "production") return false;
     const input = (r.input ?? {}) as { agentSlug?: string };
     return input.agentSlug === agentSlug;
   });
@@ -121,6 +123,9 @@ export interface RunEvalSuiteCoreInput {
   provider: ModelProvider;
   suiteName: string;
   version?: string;
+  /** Provenance threaded to createRun (H-5); defaults to production. */
+  source?: string;
+  organizationId?: string | null;
 }
 
 export interface RunEvalSuiteCoreResult {
@@ -167,6 +172,8 @@ export async function runEvalSuiteCore(
       agentSlug: input.agentSlug,
       task: c.task,
       actor: input.actor,
+      source: input.source ?? "production",
+      organizationId: input.organizationId ?? null,
     });
     const finished = await executeRun(db, run.id, input.provider, input.actor, { dryRun: true });
     let ok = finished.status === "completed";
