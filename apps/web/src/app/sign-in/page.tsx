@@ -50,6 +50,11 @@ export default function SignInPage() {
     }
   };
 
+  const [demoEnabled, setDemoEnabled] = React.useState(false);
+  React.useEffect(() => {
+    if (process.env.NEXT_PUBLIC_DEMO_LOGIN === "1") setDemoEnabled(true);
+  }, []);
+
   return (
     <div className="auth-col mx-auto flex w-full flex-col items-center px-4 pt-16 pb-16">
       <AppLogo size={56} />
@@ -78,6 +83,33 @@ export default function SignInPage() {
           {ta("continue")}
         </Button>
       </form>
+
+      {demoEnabled ? (
+        <div className="mt-6 flex w-full flex-col items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="large"
+            className="w-full"
+            onClick={async () => {
+              setError(null);
+              setBusy(true);
+              try {
+                await api.login({ email: "dev@agentstore.demo", password: "DemoDev12345!" });
+                toast("Signed in as demo developer.");
+                router.push("/");
+              } catch (err) {
+                setError(err instanceof ApiError ? err.message : "Demo login failed. Is the API running?");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Demo login — explore as developer
+          </Button>
+          <p className="type-subhead text-ink-3">Local demo account only.</p>
+        </div>
+      ) : null}
 
       <div className="type-subhead mt-6 flex flex-col items-center gap-2 text-ink-2">
         <a href="/forgot" className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">

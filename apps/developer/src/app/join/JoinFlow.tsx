@@ -38,7 +38,14 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Select, TextArea, TextField } from "@agentstore/ui";
+import {
+  Button,
+  Checkbox,
+  QrCode,
+  Select,
+  TextArea,
+  TextField,
+} from "@agentstore/ui";
 import {
   DevApiError,
   asRecord,
@@ -53,6 +60,7 @@ import {
   storeOrgId,
   type OrganizationSummary,
 } from "@/lib/devApi";
+import { DEMO_LOGIN_ENABLED, demoLogin } from "@/lib/demoLogin";
 
 const STEP_TITLES = [
   "Account",
@@ -152,6 +160,8 @@ export function JoinFlow() {
     Partial<Record<"name" | "email" | "password" | "passwordConfirm", string>>
   >({});
   const [accountBusy, setAccountBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
   const [accountBlocked, setAccountBlocked] = useState<BlockedState | null>(
     null,
   );
@@ -667,6 +677,11 @@ export function JoinFlow() {
         })}
       </ol>
 
+      <p className="field-note auth-account-note">
+        <strong>One account across AgentStore.</strong> The storefront and
+        Developer Portal (<code>/join</code>) use the same sign-in.
+      </p>
+
       {createdOrg ? (
         <section className="panel" aria-labelledby="join-created-title">
           <h2 id="join-created-title" ref={headingRef} tabIndex={-1}>
@@ -701,6 +716,38 @@ export function JoinFlow() {
             Step 1: Create your account
           </h2>
           <p>Your account signs you in to the Developer Portal.</p>
+          {DEMO_LOGIN_ENABLED ? (
+            <div className="demo-login-panel">
+              <p>
+                <strong>Just looking?</strong> Open the demo organization
+                instantly — signed in as the demo developer, org selected,
+                with a sample agent ready. Local demo only.
+              </p>
+              <Button
+                type="button"
+                size="large"
+                loading={demoBusy}
+                onClick={async () => {
+                  setDemoBusy(true);
+                  setDemoError(null);
+                  try {
+                    await demoLogin();
+                    window.location.href = "/agents";
+                  } catch (err) {
+                    setDemoError(problemMessage(err));
+                    setDemoBusy(false);
+                  }
+                }}
+              >
+                Demo login — explore as developer
+              </Button>
+              {demoError ? (
+                <p className="action-reason" role="alert">
+                  {demoError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {accountBlocked ? (
             <ServiceBanner
               blocked={accountBlocked}
@@ -830,23 +877,60 @@ export function JoinFlow() {
             </div>
           ) : (
             <>
-              <ol className="instruction-list">
-                <li>Open your authenticator app and add a new account.</li>
-                <li>
-                  Choose “Enter a setup key manually” and enter this key:
-                  <span className="record-block" role="note">
-                    <code>{totpSecret}</code>
-                  </span>
-                </li>
+              <div className="totp-setup">
                 {otpauthUri ? (
+                  <div className="totp-qr-card">
+                    <QrCode
+                      value={otpauthUri}
+                      className="totp-qr"
+                      ariaLabel={`QR code to add two-factor authentication${
+                        email.trim() ? ` for ${email.trim()}` : ""
+                      } to your authenticator app`}
+                    />
+                  </div>
+                ) : (
+                  <p className="notice" role="status">
+                    QR code unavailable — the service did not return a setup
+                    link. Use the manual key below instead.
+                  </p>
+                )}
+                <ol className="instruction-list auth-steps">
+                  <li>Open your authenticator app</li>
                   <li>
-                    Or use this setup link in a supported app:
-                    <span className="record-block">
-                      <code>{otpauthUri}</code>
-                    </span>
+                    Tap <strong>+</strong> then “Scan a QR code”
                   </li>
+                  <li>Point your camera at this code</li>
+                  <li>Enter the 6-digit code below</li>
+                </ol>
+                {otpauthUri ? (
+                  <p className="totp-deep-link">
+                    <a
+                      className="button button-secondary-local"
+                      href={otpauthUri}
+                    >
+                      Open in authenticator app
+                    </a>
+                  </p>
                 ) : null}
-              </ol>
+                <details className="totp-manual">
+                  <summary>Enter code manually instead</summary>
+                  <p>
+                    In your authenticator app, choose “Enter a setup key
+                    manually” and enter this key:
+                    <span className="record-block" role="note">
+                      <code>{totpSecret}</code>
+                    </span>
+                  </p>
+                  {otpauthUri ? (
+                    <p>
+                      Setup link:
+                      <span className="record-block">
+                        <code>{otpauthUri}</code>
+                      </span>
+                    </p>
+                  ) : null}
+                </details>
+              </div>
 
               {!twoFactorConfirmed ? (
                 <form className="form-stack" onSubmit={confirmTwoFactor} noValidate>
