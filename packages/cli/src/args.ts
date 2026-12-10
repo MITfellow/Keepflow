@@ -75,12 +75,22 @@ export const HELP_ROOT = `agentstore ${VERSION} — AgentStore CLI
 
 Authoring commands live under the "agent" group (ADR-0012). Portal
 commands (validate, pack, submit, status, preview-link, test) are the
-remote /dev/v1 surface and land with portal D7 — top-level "test" never
-means the local emulator.
+remote /dev/v1 surface (portal D7) — top-level "test" is a remote
+playground dry-run, never the local emulator.
 
 Usage:
   agentstore agent <command> [options]
+  agentstore <validate|pack|submit|status|preview-link|test> [options]
   agentstore --help | --version
+
+Portal commands (remote /dev/v1; --api-url/--token or
+$AGENTSTORE_API_URL/$AGENTSTORE_TOKEN):
+  validate <manifestPath>                 local JSON check only (labelled)
+  pack <dir|zip> [--out FILE]             local ZIP with agent.json at root
+  submit <zip> --org ID (--sign-key PEM | --key-id ID --signature B64)
+  status [slug] --org ID                  list org releases (filtered)
+  preview-link <slug> --org ID [--version V]
+  test <slug> --org ID [--task TEXT]      remote playground dry-run
 
 Agent commands:
   dev [entry] [--port N] [--input JSON]   local emulator + Dev Console

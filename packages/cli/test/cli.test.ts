@@ -48,14 +48,27 @@ describe("parseArgs", () => {
 });
 
 describe("main arbitration (ADR-0012)", () => {
-  it("bare portal verbs return the typed D7 error (exit 1)", async () => {
+  it("bare portal verbs (D7) demand their required args as typed errors — never the not-implemented stub, never the emulator", async () => {
     for (const verb of ["validate", "pack", "submit", "status", "preview-link", "test"]) {
       const { io, err } = captureIO();
-      const code = await main([verb], io, {});
+      const code = await main([verb], io, { env: {} });
       expect(code).toBe(1);
-      expect(err.join("\n")).toContain("portal_cli_not_in_m6");
-      expect(err.join("\n")).toContain("D7");
+      expect(err.join("\n")).toContain("invalid_argument");
+      expect(err.join("\n")).not.toContain("portal_cli_not_in_m6");
+      expect(err.join("\n")).toContain("usage:");
     }
+    // status/preview-link/test additionally require --org even with a slug.
+    for (const argv of [["status", "my-agent"], ["preview-link", "my-agent"], ["test", "my-agent"]]) {
+      const { io, err } = captureIO();
+      expect(await main(argv, io, { env: {} })).toBe(1);
+      expect(err.join("\n")).toContain("--org");
+      expect(err.join("\n")).not.toContain("portal_cli_not_in_m6");
+    }
+    // `agent test` stays the local emulator path (entry_not_found here), untouched by portal dispatch.
+    const dir = makeTmp();
+    const local = captureIO();
+    expect(await main(["agent", "test", "nope.ts"], local.io, { cwd: dir, env: {} })).toBe(1);
+    expect(local.err.join("\n")).toContain("entry_not_found");
   });
 
   it("--help and no-args print root help with exit 0; unknown commands fail", async () => {

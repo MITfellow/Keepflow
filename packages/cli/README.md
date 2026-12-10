@@ -3,9 +3,22 @@
 Authoring CLI for AgentStore agents (ADR-0012 arbitration): SDK
 authoring commands live under `agentstore agent …`. Bare portal verbs
 (`validate|pack|submit|status|preview-link|test`) are the remote
-`/dev/v1` surface and land with portal D7 — invoking them here returns
-a typed `portal_cli_not_in_m6` error. Top-level `test` never means the
-local emulator.
+`/dev/v1` surface (portal D7, `src/portal.ts`). Top-level `test` is a
+remote playground dry-run — never the local emulator (`agent test`).
+
+Portal verbs use `--api-url` (default `$AGENTSTORE_API_URL` or
+`http://127.0.0.1:8080`) and `--token` (default `$AGENTSTORE_TOKEN`),
+sent as `Authorization: Bearer …` and never printed. OIDC token
+exchange is a separate backend slice; this CLI never mints tokens.
+
+| Command | What it does |
+|---|---|
+| `agentstore validate <manifestPath>` | **Local only** (labelled): read + JSON-parse check. Server validation is authoritative. |
+| `agentstore pack <dir\|zip> [--out FILE]` | ZIP the directory (skips `node_modules/.git/dist/...`; `agentstore.manifest.json` is packed as `agent.json` when no `agent.json` exists) or verify/copy an existing `.zip`. Stdlib ZIP writer, no new dependency. |
+| `agentstore submit <zip> --org ID (--sign-key PEM \| --key-id ID --signature B64)` | Chunked upload (create session → PUT 4 MiB parts → complete with envelope). `--sign-key` signs `agent.json` locally with Ed25519 over canonical JSON; the derived keyId matches the server's registration derivation. |
+| `agentstore status [slug] --org ID [--json]` | List the org's releases, filtered by slug when given. |
+| `agentstore preview-link <slug> --org ID [--version V] [--ttl-minutes N]` | Create a preview token; prints the `/dev/v1/preview/<token>` link. |
+| `agentstore test <slug> --org ID [--task TEXT] [--version V]` | Remote playground **dry-run** (`mode: "dry-run"`). |
 
 ## Commands
 

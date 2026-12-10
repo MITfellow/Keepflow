@@ -1,0 +1,25 @@
+# agentstore-sdk (Python portal client, portal D7, ADR-0012).
+# Stdlib-only: no runtime dependencies. This is the *portal client*
+# (import: agentstore_sdk), not the agent-authoring SDK
+# (agentstore_agent, packages/sdk-py) — see ADR-0012.
+# No install needed for local tests: tests put src/ on sys.path.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentstore-sdk"
+version = "0.1.0"
+description = "Python portal client for the AgentStore /dev/v1 API (ADR-0012)"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "AgentStore" }]
+keywords = ["agentstore", "portal", "api-client"]
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+agentstore_sdk = ["py.typed"]

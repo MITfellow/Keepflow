@@ -115,6 +115,11 @@ jobs:
           pnpm --filter @agentstore/cli typecheck
           pnpm --filter @agentstore/cli test
           pnpm --filter @agentstore/cli build
+      - name: Portal clients (TS + Py) typecheck + tests
+        run: |
+          pnpm --filter @agentstore/sdk typecheck
+          pnpm --filter @agentstore/sdk test
+          python -m unittest discover -s packages/portal-client-py/tests
       - name: API surface snapshot drift gate
         run: pnpm --filter @agentstore/codegen check-snapshot
       - name: Test harness (TS) typecheck + tests

@@ -3,9 +3,9 @@
  * agentstore CLI entrypoint (bin `agentstore`, ADR-0012 arbitration).
  *
  * Authoring commands live under `agentstore agent ...`; bare portal
- * verbs (validate/pack/submit/status/preview-link/test) return a typed
- * honest error — the portal CLI lands in D7, and top-level `test` never
- * means the local emulator.
+ * verbs (validate/pack/submit/status/preview-link/test) are the remote
+ * `/dev/v1` surface (portal D7, ./portal.ts), and top-level `test` is a
+ * remote playground dry-run — never the local emulator (`agent test`).
  *
  * The built dist/cli.js runs under plain Node for help/doctor/init;
  * commands that need agent/runtime modules load them dynamically and
@@ -46,6 +46,13 @@ import {
   type BundleEvent,
 } from "./jsonl-history.js";
 import { discoverEntry } from "./load-agent.js";
+import {
+  PortalClient,
+  portalVerbHelp,
+  redactSecret,
+  resolvePortalSettings,
+  type PortalFetchFn,
+} from "./portal.js";
 import { defaultCorpusDir, runReplayCorpus } from "./replay-test.js";
 import { runUpgrade } from "./upgrade.js";
 
@@ -60,6 +67,8 @@ export interface CliDeps {
   cwd?: string;
   /** Stop dev/replay loops without a real signal (tests). */
   stopAfterMs?: number;
+  /** Injectable fetch for portal verbs (tests); defaults to global fetch. */
+  fetchFn?: PortalFetchFn;
 }
 
 const defaultIO: CliIO = {
@@ -442,6 +451,171 @@ async function cmdRun(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<num
   }
 }
 
+/* ------------------------- portal verbs (D7, ADR-0012) ------------------------- */
+
+function portalClientFor(parsed: ParsedArgs, deps: CliDeps): { client: PortalClient; token: string | undefined } {
+  const settings = resolvePortalSettings({
+    apiUrlFlag: flagValue(parsed, "api-url"),
+    tokenFlag: flagValue(parsed, "token"),
+    env: deps.env ?? process.env,
+  });
+  return {
+    client: new PortalClient({
+      baseUrl: settings.baseUrl,
+      token: settings.token,
+      ...(deps.fetchFn !== undefined ? { fetchFn: deps.fetchFn } : {}),
+    }),
+    token: settings.token,
+  };
+}
+
+function portalCwd(deps: CliDeps): string {
+  return deps.cwd ?? process.cwd();
+}
+
+function requirePortalArg(value: string | undefined, usage: string): string {
+  if (value === undefined || value.length === 0) {
+    throw new CliError("invalid_argument", `usage: ${usage}`);
+  }
+  return value;
+}
+
+async function cmdPortalValidate(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const target = requirePortalArg(parsed.positionals[1], "agentstore validate <manifestPath>");
+  const { client } = portalClientFor(parsed, deps);
+  const result = client.validateManifest(path.resolve(portalCwd(deps), target));
+  const bits: string[] = [];
+  for (const key of ["slug", "name", "version"] as const) {
+    const v = result.manifest[key];
+    if (typeof v === "string" && v.length > 0) bits.push(`${key}=${v}`);
+  }
+  io.stdout(`validate (local): ok ${result.path} — JSON parses${bits.length > 0 ? ` (${bits.join(", ")})` : ""}; server-side validation is authoritative`);
+  return 0;
+}
+
+async function cmdPortalPack(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const target = requirePortalArg(parsed.positionals[1], "agentstore pack <dir|zip> [--out FILE]");
+  const { client } = portalClientFor(parsed, deps);
+  const result = client.pack(target, {
+    cwd: portalCwd(deps),
+    outPath: flagValue(parsed, "out"),
+  });
+  io.stdout(
+    `pack: wrote ${result.zipPath} (${result.bytes.length} bytes, ${result.entries.length} entries, includes agent.json)` +
+      (result.manifestSource !== undefined ? ` — manifest source: ${result.manifestSource}` : ""),
+  );
+  return 0;
+}
+
+async function cmdPortalSubmit(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const target = requirePortalArg(parsed.positionals[1], "agentstore submit <zip> --org <organizationId> (--sign-key <pem> | --key-id <id> --signature <base64>)");
+  const org = flagValue(parsed, "org");
+  if (org === undefined) {
+    throw new CliError("invalid_argument", "usage: agentstore submit <zip> --org <organizationId> (--sign-key <pem> | --key-id <id> --signature <base64>)");
+  }
+  const { client, token } = portalClientFor(parsed, deps);
+  const signKey = flagValue(parsed, "sign-key") ?? flagValue(parsed, "sign-key-path");
+  const signature = flagValue(parsed, "signature");
+  const keyId = flagValue(parsed, "key-id");
+  const result = await client.submit(path.resolve(portalCwd(deps), target), {
+    orgId: org,
+    ...(keyId !== undefined ? { keyId } : {}),
+    ...(signature !== undefined ? { signature } : {}),
+    ...(signKey !== undefined ? { signKeyPath: path.resolve(portalCwd(deps), signKey) } : {}),
+  });
+  io.stdout(`submit: ${redactSecret(JSON.stringify(result), token)}`);
+  return 0;
+}
+
+async function cmdPortalStatus(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const org = flagValue(parsed, "org");
+  if (org === undefined) {
+    throw new CliError("invalid_argument", "usage: agentstore status [slug] --org <organizationId>");
+  }
+  const slug = parsed.positionals[1];
+  const { client, token } = portalClientFor(parsed, deps);
+  const items = await client.status(slug, { orgId: org });
+  if (flagBool(parsed, "json")) {
+    io.stdout(redactSecret(JSON.stringify({ items }, null, 2), token));
+    return 0;
+  }
+  if (items.length === 0) {
+    io.stdout(slug !== undefined ? `status: no releases found for "${slug}" in this organization` : "status: no releases found in this organization");
+    return 0;
+  }
+  for (const item of items) {
+    const parts = [
+      typeof item["slug"] === "string" ? item["slug"] : "?",
+      typeof item["version"] === "string" ? `@${item["version"]}` : "",
+      typeof item["state"] === "string" ? `[${item["state"]}]` : "",
+      typeof item["updatedAt"] === "string" ? item["updatedAt"] : "",
+    ].filter((p) => p.length > 0);
+    io.stdout(`status: ${parts.join(" ")}`);
+  }
+  return 0;
+}
+
+async function cmdPortalPreviewLink(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const slug = requirePortalArg(parsed.positionals[1], "agentstore preview-link <slug> --org <organizationId> [--version V]");
+  const org = flagValue(parsed, "org");
+  if (org === undefined) {
+    throw new CliError("invalid_argument", "usage: agentstore preview-link <slug> --org <organizationId> [--version V]");
+  }
+  const ttlRaw = flagValue(parsed, "ttl-minutes");
+  let ttlMinutes: number | undefined;
+  if (ttlRaw !== undefined) {
+    ttlMinutes = Number(ttlRaw);
+    if (!Number.isInteger(ttlMinutes) || ttlMinutes <= 0) {
+      throw new CliError("invalid_argument", `--ttl-minutes must be a positive integer, got ${ttlRaw}`);
+    }
+  }
+  const { client, token } = portalClientFor(parsed, deps);
+  const version = flagValue(parsed, "version");
+  const result = await client.previewLink(slug, {
+    orgId: org,
+    ...(version !== undefined ? { version } : {}),
+    ...(ttlMinutes !== undefined ? { ttlMinutes } : {}),
+  });
+  const previewToken = typeof result["token"] === "string" ? result["token"] : "";
+  const expiresAt = typeof result["expiresAt"] === "string" ? result["expiresAt"] : "";
+  if (previewToken.length > 0) {
+    io.stdout(`preview-link: ${client.baseUrl}/dev/v1/preview/${previewToken}${expiresAt.length > 0 ? ` (expires ${expiresAt})` : ""}`);
+  } else {
+    io.stdout(`preview-link: ${redactSecret(JSON.stringify(result), token)}`);
+  }
+  return 0;
+}
+
+async function cmdPortalTest(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const slug = requirePortalArg(
+    parsed.positionals[1],
+    "agentstore test <slug> --org <organizationId> [--task TEXT] (remote playground dry-run; use `agentstore agent test` for the local emulator)",
+  );
+  const org = flagValue(parsed, "org");
+  if (org === undefined) {
+    throw new CliError("invalid_argument", "usage: agentstore test <slug> --org <organizationId> [--task TEXT] (remote playground dry-run)");
+  }
+  const { client, token } = portalClientFor(parsed, deps);
+  const task = flagValue(parsed, "task");
+  const version = flagValue(parsed, "version");
+  const result = await client.remoteTest(slug, {
+    orgId: org,
+    ...(task !== undefined ? { task } : {}),
+    ...(version !== undefined ? { version } : {}),
+  });
+  io.stdout(`test (remote playground, dry-run): ${redactSecret(JSON.stringify(result), token)}`);
+  return 0;
+}
+
+const PORTAL_HANDLERS: Record<string, (parsed: ParsedArgs, io: CliIO, deps: CliDeps) => Promise<number>> = {
+  validate: cmdPortalValidate,
+  pack: cmdPortalPack,
+  submit: cmdPortalSubmit,
+  status: cmdPortalStatus,
+  "preview-link": cmdPortalPreviewLink,
+  test: cmdPortalTest,
+};
+
 const COMMANDS: Record<string, (parsed: ParsedArgs, io: CliIO, deps: CliDeps) => Promise<number>> = {
   dev: cmdDev,
   test: cmdTest,
@@ -502,10 +676,13 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
       return 0;
     }
     if (PORTAL_VERBS.has(top)) {
-      io.stderr(
-        `error[portal_cli_not_in_m6]: "${top}" is a portal verb (remote /dev/v1 semantics per ADR-0012).\n` +
-          `The portal CLI lands in D7 — it is not part of this build. For local authoring use \`agentstore agent test\` / \`agentstore agent dev\`.`,
-      );
+      if (flagBool(parsed, "help") || flagBool(parsed, "h")) {
+        io.stdout(portalVerbHelp(top));
+        return 0;
+      }
+      const portalHandler = PORTAL_HANDLERS[top];
+      if (portalHandler !== undefined) return await portalHandler(parsed, io, deps);
+      io.stderr(`error[unknown_command]: unknown portal command "${top}".`);
       return 1;
     }
     if (top !== "agent") {

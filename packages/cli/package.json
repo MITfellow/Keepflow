@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "AgentStore CLI (bin `agentstore`): SDK authoring commands under `agentstore agent ...` (ADR-0012), local emulator + Dev Console. Portal verbs (validate/pack/submit/...) are D7 work, not this package yet.",
+  "description": "AgentStore CLI (bin `agentstore`): SDK authoring commands under `agentstore agent ...` (ADR-0012), local emulator + Dev Console, and bare portal verbs (validate/pack/submit/status/preview-link/test) as a thin /dev/v1 client (portal D7; src/portal.ts).",
   "bin": {
     "agentstore": "./dist/cli.js"
   },
