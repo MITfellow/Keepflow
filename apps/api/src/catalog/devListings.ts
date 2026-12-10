@@ -452,6 +452,26 @@ export async function saveOrgDraft(db: Db, input: SaveOrgDraftInput): Promise<Sa
     ]);
   }
 
+  // Security hardening (D2-D5 review): server-owned trust fields are
+  // normalised before hashing/storage so drafts never carry inflated
+  // rating/success/publisher claims (mirrors submit-time normalization).
+  const pubRows = agent.publisherId
+    ? await db.select().from(publishers).where(eq(publishers.id, agent.publisherId))
+    : [];
+  const pub = pubRows[0];
+  if (pub) {
+    manifest = {
+      ...manifest,
+      publisher: { id: pub.id, slug: pub.slug, name: pub.name, verified: false },
+      rating: null,
+      ratingCount: 0,
+      successRate: null,
+      successSample: 0,
+      runsCompleted: 0,
+      evalSuites: [],
+    };
+  }
+
   try {
     assertEditable(row.state);
   } catch {

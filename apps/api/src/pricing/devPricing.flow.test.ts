@@ -17,7 +17,6 @@ import {
   users,
 } from "../db/schema.js";
 import { hashPassword, hashToken } from "../auth.js";
-import { registerDevPricingRoutes } from "../routes/devPricing.js";
 import { currentPlan, pricingPlans, promoCodes, promoRedemptions } from "./pricing.js";
 
 /**
@@ -42,7 +41,7 @@ const describeDb = url ? describe : describe.skip;
 
 describeDb("dev pricing (live DB)", () => {
   const app = buildApp(configFromEnv({ DATABASE_URL: url }));
-  registerDevPricingRoutes(app, { databaseUrl: url });
+  // Routes registered centrally in index.ts (coordinator wiring).
 
   const stamp = Date.now();
   let seq = 0;

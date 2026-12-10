@@ -25,8 +25,12 @@ import { registerDevEvalsRoutes } from "./routes/devEvals.js";
 import { startOutboxRelay } from "./catalog/outbox.js";
 import { registerDevTokenRoutes } from "./routes/devTokens.js";
 import { registerDevOidcRoutes } from "./routes/devOidc.js";
+import { registerDevOidcExchangeRoutes } from "./routes/devOidcExchange.js";
 import { isOidcConfigured, oidcConfigFromEnv, type OidcConfig } from "./auth/oidc.js";
 import { registerDevReviewRoutes } from "./routes/devReview.js";
+import { registerDevPricingRoutes } from "./routes/devPricing.js";
+import { registerDevAnalyticsRoutes } from "./routes/devAnalytics.js";
+import { startUploadSweeper } from "./catalog/uploads.js";
 import { publishDueScheduled } from "./catalog/reviewDecisions.js";
 import { registerTwoFactorRoutes } from "./routes/twoFactor.js";
 import { createDbTwoFactorStore } from "./auth/totpStore.js";
@@ -199,6 +203,10 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerDevReviewRoutes(instance, config.databaseUrl, {
       oidcConfigured: isOidcConfigured(config.sso),
     });
+    // Pricing (D8) + analytics rollups (D10): registered by coordinator
+    // after parallel build-out; tables are feature-local drizzle defs.
+    registerDevPricingRoutes(instance, { databaseUrl: config.databaseUrl });
+    registerDevAnalyticsRoutes(instance, config.databaseUrl);
     // Outbox relay (D3): drains release events every 2s. Started only
     // with a database configured; failures to start are logged, never
     // fatal — the relay is unref'd and stopped on app close.
@@ -209,6 +217,11 @@ export function buildApp(config: ApiConfig): FastifyInstance {
           const relay = startOutboxRelay(relayDb);
           instance.addHook("onClose", async () => {
             relay.stop();
+          });
+          // Upload sweeper (security H-1): expired sessions + orphan dirs.
+          const sweeper = startUploadSweeper(relayDb);
+          instance.addHook("onClose", async () => {
+            sweeper.stop();
           });
           // Scheduled publishes (D6): sweep due submissions every 30s.
           // Unref'd so it never keeps a process (or test run) alive.
@@ -236,6 +249,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     // SSO/OIDC (D1b): registered unconditionally so an unconfigured
     // deployment answers honest 503 not_configured (never a fake login).
     registerDevOidcRoutes(instance, { config: config.sso, databaseUrl: config.databaseUrl });
+    registerDevOidcExchangeRoutes(instance, { databaseUrl: config.databaseUrl, oidcConfig: config.sso });
     // Two-factor (D1): DB-backed store over user_totp (migration 0018);
     // secrets are vault-encrypted by the route layer defaults. Without
     // a database the subsystem is not configured, so its endpoints are

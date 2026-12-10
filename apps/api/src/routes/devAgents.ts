@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, type Db } from "../db/client.js";
 import { requireAuth } from "../auth.js";
+import { devTokenPreHandler } from "../auth/devTokenAuth.js";
 import { organizations } from "../db/schema.js";
 import {
   ListingError,
@@ -91,6 +92,8 @@ function problemResult(
 
 export function registerDevAgentRoutes(app: FastifyInstance, databaseUrl: string | undefined): void {
   const auth = requireAuth(databaseUrl);
+  const tokenDb = getDb(databaseUrl);
+  const tokenPre = tokenDb ? devTokenPreHandler(tokenDb) : async () => {};
 
   // Idempotency: key -> stored response (process-local, 24h TTL, cap 1000).
   const IDEM_TTL_MS = 24 * 60 * 60 * 1000;
@@ -198,7 +201,7 @@ export function registerDevAgentRoutes(app: FastifyInstance, databaseUrl: string
 
   app.post(
     "/dev/v1/organizations/:orgId/agents",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -232,7 +235,7 @@ export function registerDevAgentRoutes(app: FastifyInstance, databaseUrl: string
 
   app.get(
     "/dev/v1/organizations/:orgId/agents",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -249,7 +252,7 @@ export function registerDevAgentRoutes(app: FastifyInstance, databaseUrl: string
 
   app.get(
     "/dev/v1/organizations/:orgId/agents/:slug",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -266,7 +269,7 @@ export function registerDevAgentRoutes(app: FastifyInstance, databaseUrl: string
 
   app.put(
     "/dev/v1/organizations/:orgId/agents/:slug/versions/:version",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -298,7 +301,7 @@ export function registerDevAgentRoutes(app: FastifyInstance, databaseUrl: string
 
   app.post(
     "/dev/v1/organizations/:orgId/agents/:slug/preview-tokens",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -326,7 +329,7 @@ export function registerDevAgentRoutes(app: FastifyInstance, databaseUrl: string
 
   app.post(
     "/dev/v1/organizations/:orgId/agents/:slug/preview-tokens/:id/revoke",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);

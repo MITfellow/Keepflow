@@ -5,6 +5,7 @@ import { z } from "zod";
 import { AgentDetailSchema, type AgentDetail } from "@agentstore/contracts";
 import { getDb, type Db } from "../db/client.js";
 import { requireAuth } from "../auth.js";
+import { devTokenPreHandler } from "../auth/devTokenAuth.js";
 import { recordAudit } from "../audit.js";
 import { SsrfError, assertPublicHttpsUrl } from "../gateway/egress.js";
 import { agents, agentVersions, organizations, orgTools } from "../db/schema.js";
@@ -169,6 +170,8 @@ export function registerDevStudioRoutes(
   modelConfig: ModelConfig = {},
 ): void {
   const auth = requireAuth(databaseUrl);
+  const tokenDb = getDb(databaseUrl);
+  const tokenPre = tokenDb ? devTokenPreHandler(tokenDb) : async () => {};
 
   // Idempotency: key -> stored response (process-local, 24h TTL, cap 1000).
   const IDEM_TTL_MS = 24 * 60 * 60 * 1000;
@@ -274,7 +277,7 @@ export function registerDevStudioRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/tools",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -344,7 +347,7 @@ export function registerDevStudioRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/tools",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -366,7 +369,7 @@ export function registerDevStudioRoutes(
 
   app.delete(
     "/dev/v1/organizations/:orgId/tools/:toolId",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -406,7 +409,7 @@ export function registerDevStudioRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/agents/:slug/lint",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -459,7 +462,7 @@ export function registerDevStudioRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/agents/:slug/playground-runs",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -496,7 +499,7 @@ export function registerDevStudioRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/playground-runs",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -513,7 +516,7 @@ export function registerDevStudioRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/playground-runs/:runId",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -534,7 +537,7 @@ export function registerDevStudioRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/agents/:slug/package",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -558,7 +561,7 @@ export function registerDevStudioRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/live-test-opt-in",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);

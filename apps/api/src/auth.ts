@@ -79,6 +79,10 @@ export async function destroySession(db: Db, req: FastifyRequest): Promise<void>
 /** preHandler: resolves the session cookie to a user, else 401. */
 export function requireAuth(databaseUrl: string | undefined) {
   return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    // D7: requests already authenticated by devTokenPreHandler (Bearer API
+    // token) skip session resolution — the preHandler set req.devToken and
+    // the synthetic req.authUser.
+    if ((req as unknown as { devToken?: { tokenId: string } }).devToken) return;
     const db = databaseUrl ? getDb(databaseUrl) : null;
     if (!db) {
       return reply.status(503).send({

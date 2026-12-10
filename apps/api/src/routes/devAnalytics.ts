@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { getDb, type Db } from "../db/client.js";
 import { requireAuth } from "../auth.js";
+import { devTokenPreHandler } from "../auth/devTokenAuth.js";
 import { ListingError, assertMember, assertWriteRole } from "../catalog/devListings.js";
 import {
   exportAnalytics,
@@ -91,6 +92,8 @@ export function registerDevAnalyticsRoutes(
   databaseUrl: string | undefined,
 ): void {
   const auth = requireAuth(databaseUrl);
+  const tokenDb = getDb(databaseUrl);
+  const tokenPre = tokenDb ? devTokenPreHandler(tokenDb) : async () => {};
 
   function sendExec(reply: FastifyReply, result: ExecResult) {
     return reply
@@ -132,7 +135,7 @@ export function registerDevAnalyticsRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/agents/:slug/analytics",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return runGuarded(reply, async () => {
         const actor = actorOf(req);
@@ -149,7 +152,7 @@ export function registerDevAnalyticsRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/agents/:slug/analytics/export",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       const actor = actorOf(req);
       if ("status" in actor) return sendExec(reply, actor);
@@ -184,7 +187,7 @@ export function registerDevAnalyticsRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/analytics/rollup",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return runGuarded(reply, async () => {
         const actor = actorOf(req);

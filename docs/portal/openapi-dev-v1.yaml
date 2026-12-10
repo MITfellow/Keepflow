@@ -622,7 +622,7 @@ paths:
         envelope against an organization signing key, stores the release
         (state submitted) and emits outbox events atomically. Duplicate
         (agent, version, content hash) is a no-op 200.
-      x-required-scopes: [agents:write, releases:submit]
+      x-required-scopes: [releases:submit]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
@@ -647,7 +647,7 @@ paths:
     post:
       tags: [releases]
       summary: Submit a release from an inline manifest or upload session (D3, implemented)
-      x-required-scopes: [agents:write, releases:submit]
+      x-required-scopes: [releases:submit]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
@@ -1105,7 +1105,7 @@ paths:
         executor; submitted/draft versions use the recorded playground
         path. Results store score (0..1), sample size, date, and
         reproducibility; deterministic results feed storefront scores.
-      x-required-scopes: [agents:write, runs:execute]
+      x-required-scopes: [runs:execute]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
@@ -1130,6 +1130,418 @@ paths:
       x-required-scopes: [agents:read]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/internal/reviewers:
+    post:
+      tags: [releases]
+      summary: Provision reviewer access (platform-admin bootstrap only; D6, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [email, tier], properties: { email: { type: string }, tier: { type: string, enum: [standard, senior] }, ssoSubject: { type: string } } }
+      responses:
+        "201": { description: Created }
+        "403": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/challenge:
+    post:
+      tags: [releases]
+      summary: Issue a WebAuthn assertion challenge for reviewer step-up (D6, implemented)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { challenge: { type: string }, rpId: { type: string } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/credentials:
+    post:
+      tags: [releases]
+      summary: Register a hardware-key credential (WebAuthn none attestation, ES256; enrolled reviewers; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [attestationObject], properties: { attestationObject: { type: string }, label: { type: string } } }
+      responses:
+        "201": { description: Registered }
+        "403": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/queue:
+    get:
+      tags: [releases]
+      summary: Review queue — submitted versions with widening + mandatory-eval evidence (reviewer gate; D6, implemented)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/decisions/{versionId}:
+    parameters: [ { name: versionId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Record a review decision (hardware assertion required; D6, implemented)
+      description: |
+        Approve is tier-gated: permission widening vs the latest published
+        version forces senior tier and sets requiresReapproval; missing
+        deterministic mandatory-suite results reject with 422. Scheduled
+        approval stores scheduled_publish_at for the sweep.
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approve, changes_requested, reject, suspend] }, publicMessage: { type: string }, internalNotes: { type: string }, scheduledAt: { type: string }, assertion: { type: object } } }
+      responses:
+        "200": { description: OK }
+        "201": { description: Created }
+        "403": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/decisions/{decisionId}/messages:
+    parameters: [ { name: decisionId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Reviewer reply on a decision thread (hardware assertion required; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string }, assertion: { type: object } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/appeals:
+    get:
+      tags: [releases]
+      summary: List open appeals (reviewer gate; D6, implemented)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/appeals/{appealId}/decide:
+    parameters: [ { name: appealId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Decide an appeal (decider must differ from striker; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [outcome], properties: { outcome: { type: string, enum: [uphold, overturn] }, decisionMessage: { type: string }, assertion: { type: object } } }
+      responses:
+        "200": { description: OK }
+        "403": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/organizations/{orgId}/strikes:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    post:
+      tags: [releases]
+      summary: Issue an org strike (senior tier + assertion; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string }, agentSlug: { type: string }, assertion: { type: object } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/releases/{releaseId}/rollout:
+    parameters: [ { name: releaseId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Set staged rollout percent (senior + assertion; guardrail-checked; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [percent], properties: { percent: { type: integer, minimum: 0, maximum: 100 }, assertion: { type: object } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/releases/{releaseId}/rollout/pause:
+    parameters: [ { name: releaseId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Pause a staged rollout (senior + assertion; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { assertion: { type: object } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/releases/{releaseId}/rollout/guardrail-check:
+    parameters: [ { name: releaseId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Evaluate rollout guardrails (error-rate/spend tripwires auto-pause; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { assertion: { type: object } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/agents/{slug}/rollback:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Roll back to a prior version (senior + assertion; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [toVersion], properties: { toVersion: { type: string }, assertion: { type: object } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/agents/{slug}/revoke:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Revoke installability (senior + assertion; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string }, assertion: { type: object } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/review/agents/{slug}/takedown:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Takedown (senior + assertion; same-transaction public removal; D6, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string }, assertion: { type: object } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/review-decisions:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [releases]
+      summary: List review decisions + threads for a publisher agent (internal notes never exposed; D6, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/review-decisions/{decisionId}/messages:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } }, { name: decisionId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Publisher reply on a decision thread (D6, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/versions:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Create a new draft version cloned from latest (changes-requested loop; D6, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version], properties: { version: { type: string } } }
+      responses:
+        "201": { description: Created }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/strikes:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [releases]
+      summary: List strikes against an agent (D6, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/strikes/{strikeId}/appeals:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: strikeId, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [releases]
+      summary: Appeal a strike (D6, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/pricing:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [money]
+      summary: List pricing plans and current effective plan (D8, implemented)
+      x-required-scopes: [agents:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [money]
+      summary: Add an immutable pricing plan version (increases need >=7d notice; D8, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [model, displayText], properties: { model: { type: string }, amountMinor: { type: integer }, currency: { type: string }, displayText: { type: string }, trialRunCount: { type: integer }, maxCostPerRunMinor: { type: integer }, effectiveAt: { type: string } } }
+      responses:
+        "201": { description: Created }
+        "422": { $ref: "#/components/responses/Validation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/promo-codes:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [money]
+      summary: List promo codes metadata (owner/admin; D8, implemented)
+      x-required-scopes: [agents:write]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [money]
+      summary: Create a promo code (plaintext returned once; D8, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code, kind, value], properties: { code: { type: string }, kind: { type: string, enum: [percent_off, amount_off_minor] }, value: { type: integer }, maxRedemptions: { type: integer }, expiresAt: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/promo-codes/redeem:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    post:
+      tags: [money]
+      summary: Redeem a promo code (idempotent per workspace; D8, implemented)
+      x-required-scopes: [agents:write]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code, workspaceId], properties: { code: { type: string }, workspaceId: { type: string }, baseAmountMinor: { type: integer } } }
+      responses:
+        "200": { description: OK }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/analytics:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [analytics]
+      summary: Agent analytics rollups with k>=10 suppression (D10, implemented)
+      x-required-scopes: [analytics:read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/agents/{slug}/analytics/export:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: slug, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [analytics]
+      summary: Export analytics JSON/CSV (matches UI exactly; D10, implemented)
+      x-required-scopes: [analytics:read]
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/analytics/rollup:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    post:
+      tags: [analytics]
+      summary: Recompute agent metric rollups now (write role; D10, implemented)
+      x-required-scopes: [analytics:read]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [agentSlug], properties: { agentSlug: { type: string } } }
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/auth/oidc-exchange:
+    post:
+      tags: [organizations]
+      summary: Exchange a CI OIDC ID token for a scoped publish token (D7, implemented)
+      description: |
+        Verifies the RS256 ID token against the issuer JWKS and matches
+        repository/ref/workflow claims against the organization's trusted
+        publisher allowlist. Mints a <=10 minute releases:submit token.
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [organizationId, idToken], properties: { organizationId: { type: string }, idToken: { type: string } } }
+      responses:
+        "200": { description: OK }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/ci-trusted-publishers:
+    parameters: [ { $ref: "#/components/parameters/OrgId" } ]
+    get:
+      tags: [organizations]
+      summary: List CI trusted publisher allowlist (D7, implemented)
+      responses:
+        "200": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [organizations]
+      summary: Allowlist a CI publisher identity (owner/admin; D7, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [repo, ref], properties: { repo: { type: string }, ref: { type: string }, workflow: { type: string } } }
+      responses:
+        "201": { description: Created }
+        default: { $ref: "#/components/responses/Problem" }
+  /dev/v1/organizations/{orgId}/ci-trusted-publishers/{id}:
+    parameters: [ { $ref: "#/components/parameters/OrgId" }, { name: id, in: path, required: true, schema: { type: string } } ]
+    delete:
+      tags: [organizations]
+      summary: Remove a CI trusted publisher (D7, implemented)
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses:
+        "200": { description: OK }
         default: { $ref: "#/components/responses/Problem" }
   /dev/v1/organizations/{orgId}/tools:
     parameters: [ { $ref: "#/components/parameters/OrgId" } ]
@@ -1225,7 +1637,7 @@ paths:
     post:
       tags: [listings]
       summary: Build a release candidate from the draft (submits via D3 orchestrator when a signature envelope is supplied; D4, implemented)
-      x-required-scopes: [agents:write, releases:submit]
+      x-required-scopes: [releases:submit]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: false

@@ -503,6 +503,8 @@ export async function runSuite(
       agentId: agent.id,
       version: executedVersion,
       suiteName: suite.slug,
+      suiteId: suite.id,
+      organizationId: input.orgId,
       score: scoreBp,
       sampleSize: cases.length,
       detail: { runId: runRow.id, reproducibility },

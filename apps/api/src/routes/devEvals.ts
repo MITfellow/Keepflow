@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getDb, type Db } from "../db/client.js";
 import { requireAuth } from "../auth.js";
+import { devTokenPreHandler } from "../auth/devTokenAuth.js";
 import { ListingError } from "../catalog/devListings.js";
 import { PlaygroundError } from "../catalog/playground.js";
 import {
@@ -76,6 +77,8 @@ export function registerDevEvalsRoutes(
   modelConfig: ModelConfig = {},
 ): void {
   const auth = requireAuth(databaseUrl);
+  const tokenDb = getDb(databaseUrl);
+  const tokenPre = tokenDb ? devTokenPreHandler(tokenDb) : async () => {};
 
   // Idempotency: key -> stored response (process-local, 24h TTL, cap 1000).
   const IDEM_TTL_MS = 24 * 60 * 60 * 1000;
@@ -159,7 +162,7 @@ export function registerDevEvalsRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/eval-suites",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -176,7 +179,7 @@ export function registerDevEvalsRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/eval-suites",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -193,7 +196,7 @@ export function registerDevEvalsRoutes(
 
   app.patch(
     "/dev/v1/organizations/:orgId/eval-suites/:suiteId",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -214,7 +217,7 @@ export function registerDevEvalsRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/agents/:slug/eval-runs",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -270,7 +273,7 @@ export function registerDevEvalsRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/agents/:slug/eval-runs",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -287,7 +290,7 @@ export function registerDevEvalsRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/agents/:slug/eval-baseline",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);

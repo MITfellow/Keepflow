@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { getDb, type Db } from "../db/client.js";
 import { requireAuth } from "../auth.js";
+import { devTokenPreHandler } from "../auth/devTokenAuth.js";
 import { ArchiveError } from "../catalog/archive.js";
 import {
   ListingError,
@@ -195,6 +196,8 @@ export function registerDevReleasesRoutes(
   databaseUrl: string | undefined,
 ): void {
   const auth = requireAuth(databaseUrl);
+  const tokenDb = getDb(databaseUrl);
+  const tokenPre = tokenDb ? devTokenPreHandler(tokenDb) : async () => {};
 
   // Raw part bodies: buffer parsers for the two binary content types
   // clients use. Guarded so a second registration in the same process
@@ -313,7 +316,7 @@ export function registerDevReleasesRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/signing-keys",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -337,7 +340,7 @@ export function registerDevReleasesRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/signing-keys",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -354,7 +357,7 @@ export function registerDevReleasesRoutes(
 
   app.delete(
     "/dev/v1/organizations/:orgId/signing-keys/:id",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -375,7 +378,7 @@ export function registerDevReleasesRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/uploads",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -400,7 +403,7 @@ export function registerDevReleasesRoutes(
 
   app.put(
     "/dev/v1/organizations/:orgId/uploads/:uploadId/parts/:partNumber",
-    { preHandler: auth, bodyLimit: 9 * 1024 * 1024 },
+    { preHandler: [tokenPre, auth], bodyLimit: 9 * 1024 * 1024 },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -425,7 +428,7 @@ export function registerDevReleasesRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/uploads/:uploadId",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -444,7 +447,7 @@ export function registerDevReleasesRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/uploads/:uploadId/complete",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -466,7 +469,7 @@ export function registerDevReleasesRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/releases",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -500,7 +503,7 @@ export function registerDevReleasesRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/releases",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -517,7 +520,7 @@ export function registerDevReleasesRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/releases/:releaseId/events",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       const actor = actorOf(req);
       if ("status" in actor) return sendExec(reply, actor);

@@ -321,6 +321,7 @@ export async function submitRelease(
             manifest: normalized,
             changelog: currentEntry?.changelog ?? existing.changelog,
             contentHash: hash,
+            archiveHash,
             embedding,
           })
           .where(and(eq(agentVersions.id, existing.id), eq(agentVersions.contentHash, existing.contentHash)))
@@ -340,6 +341,7 @@ export async function submitRelease(
             changelog: currentEntry?.changelog ?? "",
             state: "submitted",
             contentHash: hash,
+            archiveHash,
             embedding,
           })
           .returning({ id: agentVersions.id });

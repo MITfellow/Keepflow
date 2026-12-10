@@ -139,6 +139,8 @@ export const agentVersions = pgTable(
     state: text("state").notNull().default("draft"),
     /** SHA-256 over canonical manifest JSON (import idempotency key, R-023). */
     contentHash: text("content_hash").notNull().default(""),
+    /** SHA-256 over submitted ZIP bytes (0026; null for JSON-manifest submits). */
+    archiveHash: text("archive_hash"),
     /** Local hashing embedding for semantic search (M13, pgvector). */
     embedding: vector("embedding", { dimensions: 384 }),
     publishedAt: timestamp("published_at", { withTimezone: true }),
@@ -502,6 +504,9 @@ export const evalResults = pgTable("eval_results", {
     .references(() => agents.id),
   version: text("version").notNull(),
   suiteName: text("suite_name").notNull(),
+  /** Provenance (0026): exact suite + requesting org (null = platform/legacy rows). */
+  suiteId: uuid("suite_id").references(() => evalSuites.id, { onDelete: "restrict" }),
+  organizationId: uuid("organization_id").references(() => organizations.id, { onDelete: "restrict" }),
   score: integer("score").notNull(), // basis points 0..10000
   sampleSize: integer("sample_size").notNull(),
   detail: jsonb("detail").notNull().default({}),

@@ -2,6 +2,17 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-10 — Batch integrated: D6 (CP4) + D7 + D8 + D10 + security-review fixes (parallel build-out)
+
+- **D6 CP4:** reviewer SSO+hardware-key gate (WebAuthn none/ES256, sign-count replay protection), tiered decisions (widening→senior+`requiresReapproval`, mandatory-eval gate), scheduled publish, staged rollout+guardrails, rollback/revoke/takedown, strikes/appeals (separation-of-duties), publisher threads, new-version loop; Review Console + Submissions live. Golden path proven live (403 without assertion → hardware-gated approve → public).
+- **Security review (independent, D2–D5):** 0 critical / 5 high / 3 medium — all fixed: upload quotas+sweeper, archive delete-before-insert + `archive_hash` (migration 0026), trust-field normalization at submit and draft-save, per-org daily spend caps + eval kill-switch, eval slug reservation + executor-only storefront scores + `suite_id`/`organization_id` provenance, run-source audience separation.
+- **D7:** CLI portal verbs + TS/Py portal clients; Bearer token auth wired per-route (scope table, org binding, 401/403 semantics live-proven); OIDC RS256 trusted-publishing exchange + CI allowlist (migration 0027).
+- **D8:** pricing plans (≥7d increase notice), promo codes, grandfathering, storefront effective price.
+- **D10:** metric rollups, k≥10 suppression, JSON/CSV equality.
+- **Verified:** root `pnpm verify` **exit 0** (after central duplicate-registration test fix); D6 flow 14/14, security suite 8/8, D7 auth 23/23, D8 21/21, D10 12/12. Evidence: `docs/evidence/portal-d6.md`, `docs/evidence/portal-batch-d6-d10.md`.
+- **Recorded debt:** machine-token membership fail-closed edge; billing-hold integration behind daily caps; feature-local drizzle tables pending schema fold-in; rollout-% install bucketing; reports table (D11); physical hardware-key pass (D13).
+- Next: D9 Finance (statements, test-mode payouts, reconciliation, KYB/tax not_configured states) + D11 Engagement (webhooks, support inbox, review responses) in parallel; D12 preview channels; D13 hardening/fresh-clone G1–G14.
+
 ## 2026-12-10 — Portal D5 complete: evaluations
 
 - **Backend:** migration 0022 (suite registry + runs, seeded platform mandatory suites `core-tasks-v1`/`safety-baseline-v1`); strict suite authoring (score fields 422, mandatory immutable 403); platform-run execution (published → real dry-run executor, draft/submitted → recorder path; deterministic results feed `eval_results`, flaky stored-but-excluded); baselines with regression flags; storefront `getAgentDetail` overrides manifest eval scores with platform results per version.

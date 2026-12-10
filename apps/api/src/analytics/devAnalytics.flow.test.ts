@@ -22,7 +22,6 @@ import {
   workspaces,
 } from "../db/schema.js";
 import { hashPassword, hashToken } from "../auth.js";
-import { registerDevAnalyticsRoutes } from "../routes/devAnalytics.js";
 import {
   agentMetricRollups,
   assertMetricEquality,
@@ -46,7 +45,8 @@ const describeDb = url ? describe : describe.skip;
 
 describeDb("dev analytics (live DB)", () => {
   const app = buildApp(configFromEnv({ DATABASE_URL: url }));
-  registerDevAnalyticsRoutes(app, url);
+  // Routes registered centrally in index.ts (coordinator wiring); registering
+  // again here would duplicate every route.
   const stamp = Date.now();
   let seq = 0;
   const userIds: string[] = [];

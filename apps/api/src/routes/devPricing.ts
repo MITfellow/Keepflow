@@ -4,6 +4,7 @@ import { z } from "zod";
 import { PricingModelSchema } from "@agentstore/contracts";
 import { getDb, type Db } from "../db/client.js";
 import { requireAuth } from "../auth.js";
+import { devTokenPreHandler } from "../auth/devTokenAuth.js";
 import { ListingError } from "../catalog/devListings.js";
 import {
   PricingError,
@@ -156,6 +157,8 @@ export function registerDevPricingRoutes(
   const databaseUrl =
     typeof optsOrDatabaseUrl === "string" ? optsOrDatabaseUrl : optsOrDatabaseUrl?.databaseUrl;
   const auth = requireAuth(databaseUrl);
+  const tokenDb = getDb(databaseUrl);
+  const tokenPre = tokenDb ? devTokenPreHandler(tokenDb) : async () => {};
 
   // Idempotency: key -> stored response (process-local, 24h TTL, cap 1000).
   const IDEM_TTL_MS = 24 * 60 * 60 * 1000;
@@ -236,7 +239,7 @@ export function registerDevPricingRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/agents/:slug/pricing",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -260,7 +263,7 @@ export function registerDevPricingRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/agents/:slug/pricing",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -290,7 +293,7 @@ export function registerDevPricingRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/promo-codes",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -317,7 +320,7 @@ export function registerDevPricingRoutes(
 
   app.get(
     "/dev/v1/organizations/:orgId/promo-codes",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
@@ -334,7 +337,7 @@ export function registerDevPricingRoutes(
 
   app.post(
     "/dev/v1/organizations/:orgId/promo-codes/redeem",
-    { preHandler: auth },
+    { preHandler: [tokenPre, auth] },
     async (req, reply) => {
       return handle(req, reply, async () => {
         const actor = actorOf(req);
