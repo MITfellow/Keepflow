@@ -151,5 +151,53 @@ class TestErrorsAndRedaction(unittest.TestCase):
         self.assertNotIn(TOKEN, str(ctx.exception))
 
 
+class TestNewMethods(unittest.TestCase):
+    def test_list_and_get_agent_paths(self):
+        transport = FakeTransport(lambda call: (200, {"items": [{"slug": "demo"}]}))
+        client = make_client(transport)
+        client.list_agents(ORG)
+        self.assertEqual(transport.calls[0]["url"], "{}/dev/v1/organizations/{}/agents".format(BASE, ORG))
+        transport2 = FakeTransport(lambda call: (200, {"slug": "demo"}))
+        make_client(transport2).get_agent(ORG, "demo")
+        self.assertEqual(
+            transport2.calls[0]["url"],
+            "{}/dev/v1/organizations/{}/agents/demo".format(BASE, ORG),
+        )
+
+    def test_package_agent_body_and_idempotency(self):
+        transport = FakeTransport(lambda call: (201, {"id": "rel-1"}))
+        make_client(transport).package_agent(ORG, "demo", ENVELOPE)
+        call = transport.calls[0]
+        self.assertEqual(call["method"], "POST")
+        self.assertTrue(call["url"].endswith("/agents/demo/package"))
+        self.assertIn("Idempotency-Key", call["headers"])
+        self.assertEqual(json.loads(call["body"].decode("utf-8")), {"envelope": ENVELOPE})
+        transport2 = FakeTransport(lambda call: (201, {"id": "rel-1"}))
+        make_client(transport2).package_agent(ORG, "demo")
+        self.assertEqual(json.loads(transport2.calls[0]["body"].decode("utf-8")), {})
+
+    def test_playground_run_bodies(self):
+        transport = FakeTransport(lambda call: (201, {"id": "pg-1"}))
+        make_client(transport).create_playground_run(ORG, "demo", "do a thing")
+        body = json.loads(transport.calls[0]["body"].decode("utf-8"))
+        self.assertEqual(body, {"task": "do a thing", "mode": "dry-run"})
+        transport2 = FakeTransport(lambda call: (201, {"id": "pg-2"}))
+        make_client(transport2).create_playground_run(
+            ORG, "demo", "live please", mode="live-test", version="2.0.0", confirm_live_test=True
+        )
+        body2 = json.loads(transport2.calls[0]["body"].decode("utf-8"))
+        self.assertEqual(body2["confirmLiveTest"], True)
+        self.assertEqual(body2["version"], "2.0.0")
+        self.assertTrue(transport2.calls[0]["url"].endswith("/agents/demo/playground-runs"))
+
+    def test_playground_list_and_get_paths(self):
+        transport = FakeTransport(lambda call: (200, {"items": []}))
+        make_client(transport).list_playground_runs(ORG, "demo")
+        self.assertTrue(transport.calls[0]["url"].endswith("/agents/demo/playground-runs"))
+        transport2 = FakeTransport(lambda call: (200, {"id": "pg-1"}))
+        make_client(transport2).get_playground_run(ORG, "pg-1")
+        self.assertTrue(transport2.calls[0]["url"].endswith("/playground-runs/pg-1"))
+
+
 if __name__ == "__main__":
     unittest.main()

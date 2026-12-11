@@ -308,6 +308,68 @@ class AgentStoreDevClient:
         )
         return payload or {}
 
+    # -- agents (draft listings, D2/D4) --------------------------------------
+
+    def list_agents(self, org_id: str) -> Dict[str, Any]:
+        payload = self._request("GET", "{}/agents".format(self._org_path(org_id))) or {}
+        items = payload.get("items")
+        return {"items": items if isinstance(items, list) else []}
+
+    def get_agent(self, org_id: str, slug: str) -> Dict[str, Any]:
+        payload = self._request(
+            "GET", "{}/agents/{}".format(self._org_path(org_id), _quote(slug))
+        )
+        return payload or {}
+
+    def package_agent(
+        self, org_id: str, slug: str, envelope: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """Build a release candidate from the draft (D4 package endpoint)."""
+        payload = self._request(
+            "POST",
+            "{}/agents/{}/package".format(self._org_path(org_id), _quote(slug)),
+            json_body={"envelope": envelope} if envelope is not None else {},
+            idempotency_key=True,
+        )
+        return payload or {}
+
+    # -- playground runs (D4; dry-run recorded by default) -------------------
+
+    def create_playground_run(
+        self,
+        org_id: str,
+        slug: str,
+        task: str,
+        mode: str = "dry-run",
+        version: Optional[str] = None,
+        confirm_live_test: bool = False,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"task": task, "mode": mode}
+        if version is not None:
+            body["version"] = version
+        if mode == "live-test":
+            body["confirmLiveTest"] = bool(confirm_live_test)
+        payload = self._request(
+            "POST",
+            "{}/agents/{}/playground-runs".format(self._org_path(org_id), _quote(slug)),
+            json_body=body,
+            idempotency_key=True,
+        )
+        return payload or {}
+
+    def list_playground_runs(self, org_id: str, slug: str) -> Dict[str, Any]:
+        payload = self._request(
+            "GET", "{}/agents/{}/playground-runs".format(self._org_path(org_id), _quote(slug))
+        ) or {}
+        items = payload.get("items")
+        return {"items": items if isinstance(items, list) else []}
+
+    def get_playground_run(self, org_id: str, run_id: str) -> Dict[str, Any]:
+        payload = self._request(
+            "GET", "{}/playground-runs/{}".format(self._org_path(org_id), _quote(run_id))
+        )
+        return payload or {}
+
 
 def _quote(value: str) -> str:
     from urllib.parse import quote

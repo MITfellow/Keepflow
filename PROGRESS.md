@@ -2,6 +2,12 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — Python CLI full feature set (agentstore-sdk 0.2.0 built; PyPI upload pending owner token)
+
+- **Full portal CLI parity** in `packages/portal-client-py` (35/35 tests): `validate`, `pack`, `submit` (zip+envelope), `status`, `preview-link`, `test` (playground dry-run; live-test requires `--confirm-live-test`), `releases list|submit`, `agents list|get|package`, `evals list|run`, `playground list|get`, plus existing `local status/pair` + `doctor`. Client gained `list_agents/get_agent/package_agent/create_playground_run/list_playground_runs/get_playground_run` (grounded in OpenAPI D2/D4 routes). Signing stays caller-side via `--envelope` file (stdlib-only).
+- **0.2.0 artifacts built** (0.1.0 already immutable on PyPI): sdist+wheel in `dist/`, `twine check` PASSED, installed locally; live smoke: `--version` 0.2.0, `doctor` exit 0 (python/cloud/core ok), `local status` running, `releases list` dummy token → mapped `unauthorized` HTTP 401 exit 1.
+- **Upload pending:** previous token was chat-exposed (owner instructed to revoke); publish 0.2.0 needs a fresh token set by the owner in their own terminal (`twine upload dist/*`) — artifacts ready, commands given in chat. Agent-authoring emulator verbs remain TS-CLI-only by design (ADR-0012).
+
 ## 2026-12-11 — Python CLI (`agentstore`) built in agentstore-sdk; PyPI artifacts ready, upload pending owner token
 
 - **CLI:** `packages/portal-client-py/src/agentstore_sdk/cli.py` + `[project.scripts] agentstore` — `--version`, `releases list`, `evals list`, `local status/pair`, `doctor [--json] [--strict]`; stdlib-only, token from env only, exit codes mirror TS CLI (0/1/2/3). Tests 20/20 (`tests/test_cli.py` 13 new).

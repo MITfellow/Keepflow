@@ -4,8 +4,10 @@ import io
 import json
 import socket
 import sys
+import tempfile
 import threading
 import unittest
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -75,17 +77,61 @@ def closed_port_url():
 
 
 class StubClient:
+    last = None
+
     def __init__(self, base_url, token):
         self.base_url = base_url
         self.token = token
+        self.calls = []
+        StubClient.last = self
 
     def list_releases(self, org_id):
-        assert org_id == ORG
-        return {"items": [{"slug": "demo", "version": "1.0.0", "state": "submitted"}]}
+        self.calls.append(("list_releases", org_id))
+        return {"items": [{"id": "r1", "slug": "demo", "version": "1.0.0", "state": "submitted"}]}
 
     def list_eval_suites(self, org_id):
-        assert org_id == ORG
+        self.calls.append(("list_eval_suites", org_id))
         return {"items": [{"slug": "core-tasks-v1"}]}
+
+    def list_agents(self, org_id):
+        self.calls.append(("list_agents", org_id))
+        return {"items": [{"slug": "demo", "name": "Demo Agent"}]}
+
+    def get_agent(self, org_id, slug):
+        self.calls.append(("get_agent", org_id, slug))
+        return {"slug": slug, "name": "Demo Agent", "version": "1.0.0", "state": "draft"}
+
+    def package_agent(self, org_id, slug, envelope=None):
+        self.calls.append(("package_agent", org_id, slug, envelope))
+        return {"id": "rel-1", "status": "submitted"}
+
+    def submit_release_manifest(self, org_id, manifest, envelope):
+        self.calls.append(("submit_release_manifest", org_id, manifest, envelope))
+        return {"id": "rel-2", "status": "stored"}
+
+    def upload_and_complete(self, org_id, data, envelope, filename="agent.zip"):
+        self.calls.append(("upload_and_complete", org_id, data[:2], envelope, filename))
+        return {"id": "rel-3", "status": "stored"}
+
+    def create_preview_token(self, org_id, slug, version=None, ttl_minutes=None):
+        self.calls.append(("create_preview_token", org_id, slug, version, ttl_minutes))
+        return {"token": "prev-token-1"}
+
+    def run_eval_suite(self, org_id, slug, suite_id=None, suite_slug=None, version=None):
+        self.calls.append(("run_eval_suite", org_id, slug, suite_id, suite_slug, version))
+        return {"id": "ev-1", "status": "queued"}
+
+    def create_playground_run(self, org_id, slug, task, mode="dry-run", version=None, confirm_live_test=False):
+        self.calls.append(("create_playground_run", org_id, slug, task, mode, version, confirm_live_test))
+        return {"id": "pg-1", "state": "recorded"}
+
+    def list_playground_runs(self, org_id, slug):
+        self.calls.append(("list_playground_runs", org_id, slug))
+        return {"items": [{"id": "pg-1", "state": "recorded"}]}
+
+    def get_playground_run(self, org_id, run_id):
+        self.calls.append(("get_playground_run", org_id, run_id))
+        return {"id": run_id, "state": "recorded"}
 
 
 def run(argv, env, factory=None):
@@ -211,6 +257,145 @@ class TestDoctor(CliTestBase):
         self.assertIn("warn  local-core", out)
         code, _, _ = run(["doctor", "--strict"], env)
         self.assertEqual(code, 1)
+
+
+class TestFullVerbs(CliTestBase):
+    def _write_json(self, dirpath, name, obj):
+        path = Path(dirpath) / name
+        path.write_text(json.dumps(obj), encoding="utf-8")
+        return str(path)
+
+    def test_validate_ok_bad_and_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            good = self._write_json(td, "agent.json", {"slug": "demo", "name": "Demo", "version": "1.0.0"})
+            code, out, _ = run(["validate", good], self.env)
+            self.assertEqual(code, 0)
+            self.assertIn("local check only", out)
+            bad = Path(td) / "bad.json"
+            bad.write_text("{nope", encoding="utf-8")
+            code, _, err = run(["validate", str(bad)], self.env)
+            self.assertEqual(code, 1)
+            code, _, _ = run(["validate", str(Path(td) / "missing.json")], self.env)
+            self.assertEqual(code, 1)
+
+    def test_pack_dir_adds_agent_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "myagent"
+            root.mkdir()
+            (root / "manifest.json").write_text('{"slug":"demo"}', encoding="utf-8")
+            (root / "main.py").write_text("print('hi')\n", encoding="utf-8")
+            out_zip = str(Path(td) / "out.zip")
+            code, out, _ = run(["pack", str(root), "--out", out_zip], self.env)
+            self.assertEqual(code, 0)
+            self.assertIn("entries", out)
+            with zipfile.ZipFile(out_zip) as zf:
+                names = zf.namelist()
+            self.assertIn("agent.json", names)
+            self.assertIn("main.py", names)
+
+    def test_submit_zip_requires_envelope_and_uploads(self):
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "agent.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("agent.json", "{}")
+            env_path = self._write_json(td, "env.json", {"keyId": "k1", "alg": "ed25519", "sig": "AAAA"})
+            code, _, err = run(["submit", str(zpath), "--org", ORG], self.env)
+            self.assertEqual(code, 2)
+            code, out, _ = run(["submit", str(zpath), "--org", ORG, "--envelope", env_path], self.env)
+            self.assertEqual(code, 0)
+            self.assertIn("id=rel-3", out)
+            call = StubClient.last.calls[-1]
+            self.assertEqual(call[0], "upload_and_complete")
+            self.assertEqual(call[2], b"PK")
+            self.assertEqual(call[4], "agent.zip")
+
+    def test_status_filters_by_slug(self):
+        code, out, _ = run(["status", "demo", "--org", ORG], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("demo 1.0.0 submitted", out)
+        code, out, _ = run(["status", "other", "--org", ORG], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("No releases.", out)
+
+    def test_preview_link_prints_token_and_url(self):
+        code, out, _ = run(["preview-link", "demo", "--org", ORG, "--ttl", "10"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("prev-token-1", out)
+        self.assertIn("/dev/v1/preview/prev-token-1", out)
+        self.assertEqual(StubClient.last.calls[-1][4], 10)
+        code, _, _ = run(["preview-link", "demo", "--org", ORG, "--ttl", "abc"], self.env)
+        self.assertEqual(code, 2)
+
+    def test_test_verb_dry_run_and_live_gate(self):
+        code, out, _ = run(["test", "demo", "--org", ORG], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("id=pg-1", out)
+        self.assertEqual(StubClient.last.calls[-1][4], "dry-run")
+        code, _, err = run(["test", "demo", "--org", ORG, "--mode", "live-test"], self.env)
+        self.assertEqual(code, 2)
+        self.assertIn("--confirm-live-test", err)
+        # refused locally: no additional playground call was made
+        self.assertEqual([c[0] for c in StubClient.last.calls].count("create_playground_run"), 1)
+        code, _, _ = run(
+            ["test", "demo", "--org", ORG, "--mode", "live-test", "--confirm-live-test"], self.env
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(StubClient.last.calls[-1][4], "live-test")
+        self.assertTrue(StubClient.last.calls[-1][6])
+
+    def test_agents_list_get_package(self):
+        code, out, _ = run(["agents", "list", "--org", ORG], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("demo Demo Agent", out)
+        code, out, _ = run(["agents", "get", "--org", ORG, "--slug", "demo"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("slug: demo", out)
+        code, out, _ = run(["agents", "package", "--org", ORG, "--slug", "demo"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("id=rel-1", out)
+
+    def test_releases_submit_manifest_and_envelope(self):
+        with tempfile.TemporaryDirectory() as td:
+            mpath = self._write_json(td, "manifest.json", {"slug": "demo", "version": "1.0.0"})
+            epath = self._write_json(td, "env.json", {"keyId": "k1", "alg": "ed25519", "sig": "AAAA"})
+            code, out, _ = run(
+                ["releases", "submit", "--org", ORG, "--manifest", mpath, "--envelope", epath], self.env
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("id=rel-2", out)
+
+    def test_evals_run(self):
+        code, out, _ = run(["evals", "run", "--org", ORG, "--slug", "demo", "--suite-slug", "core-tasks-v1"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("id=ev-1", out)
+        self.assertEqual(StubClient.last.calls[-1][4], "core-tasks-v1")
+        code, _, _ = run(
+            ["evals", "run", "--org", ORG, "--slug", "demo", "--suite-id", "x", "--suite-slug", "y"], self.env
+        )
+        self.assertEqual(code, 2)
+
+    def test_playground_list_and_get(self):
+        code, out, _ = run(["playground", "list", "--org", ORG, "--slug", "demo"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("pg-1 recorded", out)
+        code, out, _ = run(["playground", "get", "--org", ORG, "--run-id", "pg-1"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("id=pg-1", out)
+
+    def test_api_url_and_token_env_overrides(self):
+        env = dict(self.env)
+        env["ALT_TOKEN"] = "alt-secret-token"
+        del env["AGENTSTORE_TOKEN"]
+        code, _, err = run(["releases", "list", "--org", ORG, "--api-url", "http://x.test/api"], env)
+        self.assertEqual(code, 2)
+        self.assertIn("AGENTSTORE_TOKEN", err)
+        code, _, _ = run(
+            ["releases", "list", "--org", ORG, "--api-url", "http://x.test/api", "--token-env", "ALT_TOKEN"],
+            env,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(StubClient.last.base_url, "http://x.test/api")
+        self.assertEqual(StubClient.last.token, "alt-secret-token")
 
 
 if __name__ == "__main__":

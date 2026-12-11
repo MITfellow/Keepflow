@@ -35,19 +35,40 @@ python -m unittest discover -s packages/portal-client-py/tests
 ## CLI (`agentstore` console script)
 
 Installing the package (`pip install agentstore-sdk`) provides an
-`agentstore` command mirroring the TypeScript CLI's portal/local verbs:
+`agentstore` command mirroring the TypeScript CLI's portal/local verbs
+(top-level `test` is the remote playground dry-run, per ADR-0012):
 
 ```sh
 agentstore --version
+agentstore validate <manifestPath> [--json]            # local check only
+agentstore pack <dir|zip> [--out FILE]                  # local ZIP (agent.json at root)
+agentstore submit <zip> --org ID --envelope FILE [--json]
+agentstore status [slug] --org ID [--json]
+agentstore preview-link <slug> --org ID [--version V] [--ttl N] [--json]
+agentstore test <slug> --org ID [--task TEXT] [--mode dry-run|live-test] [--json]
+agentstore releases list --org ID [--json]
+agentstore releases submit --org ID --manifest FILE --envelope FILE [--json]
+agentstore agents list --org ID [--json]
+agentstore agents get --org ID --slug SLUG [--json]
+agentstore agents package --org ID --slug SLUG [--envelope FILE] [--json]
+agentstore evals list --org ID [--json]
+agentstore evals run --org ID --slug SLUG [--suite-slug SLUG] [--json]
+agentstore playground list --org ID --slug SLUG [--json]
+agentstore playground get --org ID --run-id ID [--json]
 agentstore doctor [--json] [--strict]
-agentstore releases list --org <id> [--json]
-agentstore evals list --org <id> [--json]
 agentstore local status [--json]
 agentstore local pair --token-env AGENTSTORE_TOKEN [--cloud-url <url>] [--json]
 ```
 
-Environment: `AGENTSTORE_API_URL` (default `http://127.0.0.1:8080`),
-`AGENTSTORE_TOKEN` (portal bearer token — read from env, never printed),
-`LOCAL_CORE_URL` (default `http://127.0.0.1:4317`). PowerShell 5.1:
-`$env:AGENTSTORE_TOKEN = "..."` in the same terminal first. Exit codes:
-0 ok, 1 failure, 2 usage/missing env, 3 Local Core not running (`local`).
+Signing stays with the caller: `submit`/`releases submit`/
+`agents package --envelope` take a JSON envelope file
+(`{"keyId": ..., "alg": "ed25519", "sig": ...}`) — stdlib-only builds do
+not sign locally. Agent-authoring verbs (`dev`, emulator) remain in the
+TypeScript CLI; this package is the portal client (ADR-0012).
+
+Environment: `AGENTSTORE_API_URL` (default `http://127.0.0.1:8080`, or
+`--api-url`), `AGENTSTORE_TOKEN` (portal bearer token — read from env or
+`--token-env`, never printed), `LOCAL_CORE_URL` (default
+`http://127.0.0.1:4317`). PowerShell 5.1: `$env:AGENTSTORE_TOKEN = "..."`
+in the same terminal first. Exit codes: 0 ok, 1 failure, 2
+usage/missing env, 3 Local Core not running (`local`).
