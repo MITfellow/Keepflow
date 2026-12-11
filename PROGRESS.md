@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — Phase 2 Checkpoint 1 passed (A0); D13 follow-ups committed; B/C/A launched
+
+- **D13 follow-ups committed (`34656af`, pushed):** outbox at-least-once consume-before-stamp (consumer dedupe makes replay safe; failure stops drain, retries next tick); reports mutations now require WebAuthn assertion + 7d `due_at` + reporter-workspace receipts (migration 0032); a11y contrast tokens (input borders ≥3:1, placeholder 4.54:1, warning darkened) across web/developer/review. Targeted suites 25/25; root `pnpm verify` **exit 0**; `pnpm audit --prod` clean.
+- **Phase 2 commissioned:** A Excellence Audit (docs-only), B Desktop + Local Core, C Agent CLI. Companion docs under `docs/inputs/` absent (verified) — ADR-0017 records scope + measured constraints (disk free 7.6 GB, no Rust, Go portable toolchain lost on restart) and freezes the Local Core contract v1. Evidence: `docs/evidence/phase2-cp1.md`. **CP1 verdict: proceed** — B = `services/local-core` loopback daemon + served shell (zero new deps; native wrapper + local execution are recorded follow-up ADRs, not v1), C = additive verbs in existing `packages/cli`, A = read-only audit.
+- **Servers recovered after session restart:** WSL Postgres 18 restarted (keepalive + `service postgresql start`); wedged web dev killed by tree + `.next` cleared + restarted; API/developer/review/marketing/docs verified or restarting. Known docs defect assigned to A: `TRACEABILITY.md` head row still says pre-M0 `planned` while M0–M14/D0–D13/SDK are done.
+- Next: A findings, B local-core v1, C CLI verbs (parallel, disjoint ownership) → coordinator wiring (workspace + root verify) → Phase 2 exit gate (full verify + live pair/proxy/shell + CLI smoke).
+
 ## 2026-12-10 — Portal D13 complete: hardening + release candidate (portal track done, D0–D13)
 
 - **Rate limits:** org-keyed portal buckets (upload 20/min, publish 10/min, eval 6/min) + per-IP token-spray bucket (30/min) on the DB-backed store; abuse suite (spraying, upload bomb, eval bomb, forged/replayed reviewer assertions) green.
