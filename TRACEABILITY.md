@@ -1,5 +1,15 @@
 # TRACEABILITY — requirement → code → test → evidence
 
+> **Status banner (2026-12-11, audit finding A-02):** the rows and coverage
+> counts below are the **pre-M0 plan snapshot** and are superseded as the
+> status record. The system they describe is built and verified —
+> M0–M14, SDK M0–M7, Portal D0–D13, Phase 2 A/B/C — with per-milestone
+> evidence in `docs/evidence/` and the milestone ledger in `PROGRESS.md`.
+> Expanding all 214 R-rows (plus 217 P-rows) from those evidence files is
+> tracked as follow-up **A-02** in `docs/excellence-audit.md`; until that
+> expansion lands, this file must not be read as "0 verified". The
+> original plan content is preserved below the banner, unedited.
+
 Source requirements: `docs/01-requirements.md` (R-001…R-214). This file is updated in the **same commit** as the code and test that close a requirement. A requirement with no row here is not done.
 
 ## How to use

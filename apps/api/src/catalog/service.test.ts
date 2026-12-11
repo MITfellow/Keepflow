@@ -17,6 +17,7 @@ import {
   transitionVersion,
   updateDraftManifest,
 } from "./service.js";
+import { searchAgents } from "../search/service.js";
 
 /**
  * Import pipeline against the real database (M2): signature checks,
@@ -155,5 +156,26 @@ describeDb("catalog import + lifecycle (live DB)", () => {
     expect((await getAgentDetail(db, SLUG))?.slug).toBe(SLUG);
 
     expect(ImportError).toBeDefined();
+  });
+
+  it("A-01: second published version does not duplicate the agent in catalog or search", async () => {
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    const v2 = { ...makeManifest(SLUG, "2.0.0"), tagline: "Second version zxqwvtagline" };
+    await importPackage(db, v2, { requireSignature: false, actor: ACTOR });
+    await transitionVersion(db, SLUG, "2.0.0", "published", ACTOR);
+
+    const page = await listCatalog(db, { q: SLUG, limit: 10 });
+    expect(page.total).toBe(1);
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]?.version).toBe("2.0.0");
+    expect(page.items[0]?.tagline).toBe("Second version zxqwvtagline");
+
+    // Search by a unique tagline token (slugs are not searchable text;
+    // the token exists only on the v2 manifest, so a duplicate v1 row
+    // would also surface as total=2 if dedupe regressed).
+    const found = await searchAgents(db, { q: "zxqwvtagline", limit: 10 });
+    expect(found.total).toBe(1);
+    expect(found.items[0]?.version).toBe("2.0.0");
   });
 });

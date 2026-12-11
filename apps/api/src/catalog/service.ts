@@ -279,11 +279,25 @@ type PublishedRow = {
   version: string;
   versionId: string;
   publishedAt: Date | null;
+  createdAt: Date;
   manifest: unknown;
   publisherSlug: string | null;
   publisherName: string | null;
   publisherVerified: boolean | null;
 };
+
+/** A-01 ordering: greatest publishedAt wins (rollback re-stamps it, so a
+ * rolled-back version correctly becomes current again), then createdAt,
+ * then version string. Null publishedAt sorts last. */
+function isNewerPublished(a: PublishedRow, b: PublishedRow): boolean {
+  const at = a.publishedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
+  const bt = b.publishedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
+  if (at !== bt) return at > bt;
+  const ac = a.createdAt.getTime();
+  const bc = b.createdAt.getTime();
+  if (ac !== bc) return ac > bc;
+  return a.version > b.version;
+}
 
 async function publishedRows(db: Db): Promise<Array<{ row: PublishedRow; manifest: AgentDetail }>> {
   const rows = await db
@@ -295,6 +309,7 @@ async function publishedRows(db: Db): Promise<Array<{ row: PublishedRow; manifes
       versionId: agentVersions.id,
       version: agentVersions.version,
       publishedAt: agentVersions.publishedAt,
+      createdAt: agentVersions.createdAt,
       manifest: agentVersions.manifest,
       publisherSlug: publishers.slug,
       publisherName: publishers.name,
@@ -305,8 +320,18 @@ async function publishedRows(db: Db): Promise<Array<{ row: PublishedRow; manifes
     .leftJoin(publishers, eq(publishers.id, agents.publisherId))
     .where(and(eq(agentVersions.state, "published"), eq(agents.suspended, false)));
 
-  const out: Array<{ row: PublishedRow; manifest: AgentDetail }> = [];
+  // A-01: approve/scheduled-publish/rollback leave prior versions in state
+  // `published`, so one agent can have several published rows. Public reads
+  // must show ONE row per agent — the latest published. Read-side filter
+  // only: version history and rollback semantics are unchanged.
+  const latestByAgent = new Map<string, PublishedRow>();
   for (const r of rows) {
+    const cur = latestByAgent.get(r.agentId);
+    if (!cur || isNewerPublished(r, cur)) latestByAgent.set(r.agentId, r);
+  }
+
+  const out: Array<{ row: PublishedRow; manifest: AgentDetail }> = [];
+  for (const r of latestByAgent.values()) {
     const parsed = AgentDetailSchema.safeParse(r.manifest);
     if (parsed.success) out.push({ row: r, manifest: parsed.data });
   }

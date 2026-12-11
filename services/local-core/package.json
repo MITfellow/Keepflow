@@ -1,0 +1,24 @@
+{
+  "name": "@agentstore/local-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Core companion daemon (Phase 2 Program B v1, ADR-0017): loopback-only token custody, cloud catalog proxy, and local agent project discovery. Zero runtime dependencies; agent execution stays in the cloud sandbox.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

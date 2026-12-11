@@ -2,6 +2,16 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — Phase 2 complete (A audit + B local core + C CLI) + A-01/A-08 fixes; full verify exit 0
+
+- **B Local Core v1** (`services/local-core`, 21/21 tests): loopback daemon on 127.0.0.1:4317 — token custody (never returned/logged), cloud catalog proxy (timeout/caps, no redirect follow), local-agent discovery, served desktop shell (strict CSP + Host allowlist + core-header guard). Live pair→proxy smoke vs real API passed. Root `verify` wired.
+- **C Agent CLI** (`packages/cli`, 81/81 tests): `local status/pair` (token from env only, honest not-running exit 3), extended `doctor [--json] [--strict]` (legacy `agent doctor` preserved). B×C live smoke: pair/status/`doctor --strict` all exit 0, token never shown.
+- **A Excellence Audit** (`docs/excellence-audit.md`, evidence `phase2-audit.md`): 0 critical / 2 high / 7 medium / 9 low; overall B− (Security B+, Reliability B−, Performance C, Accessibility C+, Docs D+, Dependencies A−, Determinism B+).
+- **Fixes applied (reproduce-first):** A-01 duplicate listings after v2 publish — reproduced (`total expected 2 to be 1`), fixed read-side latest-per-agent in catalog `publishedRows` + `searchAgents`/`autocomplete`, regression test added (targeted 12/12). A-08/A-11 tokens measured & aligned in `packages/ui`+`apps/web` (light text-3 `#6e6e73` 5.07/4.66, dark `#9a9aa0` 6.08/4.98, warning `#9a4e00`, line-strong synced). A-02 partial: TRACEABILITY superseded banner (full row expansion remains follow-up).
+- **Verified:** root `pnpm verify` **exit 0** with B included; servers 200 (web dev restarted after verify-build `.next` corruption — known gotcha). Evidence: `docs/evidence/phase2-exit.md`.
+- **Deferred honestly:** A-03/A-04/A-05/A-06/A-07/A-09 + lows, A-02 expansion; local agent execution + native wrapper = follow-up ADRs (disk/toolchain); owner Render/provider actions unchanged.
+- Next: owner launch actions (`docs/LAUNCH.md`) or A-03/A-04 reliability slice on request.
+
 ## 2026-12-11 — Phase 2 Checkpoint 1 passed (A0); D13 follow-ups committed; B/C/A launched
 
 - **D13 follow-ups committed (`34656af`, pushed):** outbox at-least-once consume-before-stamp (consumer dedupe makes replay safe; failure stops drain, retries next tick); reports mutations now require WebAuthn assertion + 7d `due_at` + reporter-workspace receipts (migration 0032); a11y contrast tokens (input borders ≥3:1, placeholder 4.54:1, warning darkened) across web/developer/review. Targeted suites 25/25; root `pnpm verify` **exit 0**; `pnpm audit --prod` clean.

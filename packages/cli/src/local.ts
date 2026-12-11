@@ -1,0 +1,241 @@
+/**
+ * Local Core companion client (ADR-0017, Local Core contract v1):
+ * `agentstore local status|pair` probes/pairs the loopback daemon at
+ * `LOCAL_CORE_URL` (default http://127.0.0.1:4317). The portal token is
+ * read from a caller-named environment variable, sent only to the core
+ * `/v1/pair` body, and never printed, logged, or included in errors.
+ */
+export const DEFAULT_LOCAL_CORE_URL = "http://127.0.0.1:4317";
+export const DEFAULT_CLOUD_API_URL = "http://127.0.0.1:8080";
+export const LOCAL_CORE_START_COMMAND = "pnpm --filter @agentstore/local-core build && pnpm --filter @agentstore/local-core start";
+export const LOCAL_CORE_NOT_RUNNING_LINE = `Local Core: not running — start it with: ${LOCAL_CORE_START_COMMAND}`;
+
+export type LocalFetchFn = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface LocalCoreHealth {
+  status?: string;
+  service?: string;
+  version?: string;
+  uptimeMs?: number;
+  [key: string]: unknown;
+}
+
+export interface LocalCoreStatus {
+  paired?: boolean;
+  cloudBaseUrl?: string | null;
+  cloudReachable?: boolean;
+  localAgents?: number | unknown[] | { count?: number; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
+function nonEmptyTrimmed(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+}
+
+function stripTrailingSlashes(value: string): string {
+  return value.replace(/\/+$/, "");
+}
+
+/** `LOCAL_CORE_URL` ?? default, trailing slashes removed. */
+export function resolveLocalCoreUrl(env: Record<string, string | undefined>): string {
+  return stripTrailingSlashes(nonEmptyTrimmed(env["LOCAL_CORE_URL"]) ?? DEFAULT_LOCAL_CORE_URL);
+}
+
+/** `AGENTSTORE_API_URL` ?? default cloud API URL, trailing slashes removed. */
+export function resolveCloudApiUrl(env: Record<string, string | undefined>): string {
+  return stripTrailingSlashes(nonEmptyTrimmed(env["AGENTSTORE_API_URL"]) ?? DEFAULT_CLOUD_API_URL);
+}
+
+const defaultFetch: LocalFetchFn = (url, init) => fetch(url, init);
+
+function redactToken(text: string, token: string): string {
+  return token.length > 0 ? text.split(token).join("[REDACTED]") : text;
+}
+
+/** Parse a response body as JSON without throwing (null when not JSON). */
+export async function parseJsonBody(response: Response): Promise<unknown> {
+  const text = await response.text().catch(() => "");
+  if (text.length === 0) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/** Best-effort `{code, message}` extraction from a core/API error body. */
+export function extractErrorDetail(payload: unknown, httpStatus: number, token?: string): { code: string; message: string } {
+  const record = asRecord(payload);
+  const nested = asRecord(record["error"]);
+  const codeRaw = typeof record["code"] === "string" ? record["code"]
+    : typeof nested["code"] === "string" ? nested["code"]
+    : `http_${httpStatus}`;
+  const messageRaw = typeof record["message"] === "string" ? record["message"]
+    : typeof nested["message"] === "string" ? nested["message"]
+    : typeof record["detail"] === "string" ? record["detail"]
+    : typeof nested["detail"] === "string" ? nested["detail"]
+    : typeof record["error"] === "string" ? record["error"]
+    : `request failed with HTTP ${httpStatus}`;
+  return {
+    code: codeRaw,
+    message: token !== undefined ? redactToken(messageRaw, token) : messageRaw,
+  };
+}
+
+export type LocalCoreHealthProbe =
+  | { running: true; health: LocalCoreHealth }
+  | { running: false };
+
+/** GET /v1/health with a 2 s timeout; any transport failure means not running. */
+export async function probeLocalCoreHealth(
+  env: Record<string, string | undefined>,
+  fetchFn?: LocalFetchFn,
+): Promise<LocalCoreHealthProbe> {
+  const base = resolveLocalCoreUrl(env);
+  const doFetch = fetchFn ?? defaultFetch;
+  let response: Response;
+  try {
+    response = await doFetch(`${base}/v1/health`, {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch {
+    return { running: false };
+  }
+  if (!response.ok) {
+    // Something answered, but it is not a healthy Local Core.
+    await parseJsonBody(response);
+    return { running: false };
+  }
+  const payload = await parseJsonBody(response);
+  return { running: true, health: asRecord(payload) as LocalCoreHealth };
+}
+
+export type LocalCoreProbe =
+  | { kind: "running"; health: LocalCoreHealth; status: LocalCoreStatus }
+  | { kind: "not_running" }
+  | { kind: "error"; message: string };
+
+/** GET /v1/health then GET /v1/status (2 s each), per ADR-0017. */
+export async function probeLocalCore(
+  env: Record<string, string | undefined>,
+  fetchFn?: LocalFetchFn,
+): Promise<LocalCoreProbe> {
+  const healthProbe = await probeLocalCoreHealth(env, fetchFn);
+  if (!healthProbe.running) return { kind: "not_running" };
+  const base = resolveLocalCoreUrl(env);
+  const doFetch = fetchFn ?? defaultFetch;
+  let response: Response;
+  try {
+    response = await doFetch(`${base}/v1/status`, {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch (err) {
+    return {
+      kind: "error",
+      message: `Local Core at ${base} answered /v1/health but /v1/status failed (${err instanceof Error ? err.message : String(err)})`,
+    };
+  }
+  const payload = await parseJsonBody(response);
+  if (!response.ok) {
+    const detail = extractErrorDetail(payload, response.status);
+    return { kind: "error", message: `${detail.code}: ${detail.message} (HTTP ${response.status})` };
+  }
+  return { kind: "running", health: healthProbe.health, status: asRecord(payload) as LocalCoreStatus };
+}
+
+/** Local-agent count from a status payload (number, array, or `{count}`). */
+export function localAgentsCount(status: LocalCoreStatus): number {
+  const value = status.localAgents;
+  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.floor(value));
+  if (Array.isArray(value)) return value.length;
+  if (value !== null && typeof value === "object") {
+    const count = (value as { count?: unknown }).count;
+    if (typeof count === "number" && Number.isFinite(count)) return Math.max(0, Math.floor(count));
+  }
+  return 0;
+}
+
+function versionLabel(health: LocalCoreHealth): string {
+  const raw = typeof health.version === "string" && health.version.length > 0 ? health.version : "unknown";
+  return raw.replace(/^v(?=\d)/, "");
+}
+
+function uptimeSeconds(health: LocalCoreHealth): number {
+  if (typeof health.uptimeMs === "number" && Number.isFinite(health.uptimeMs)) {
+    return Math.max(0, Math.floor(health.uptimeMs / 1000));
+  }
+  const seconds = (health as Record<string, unknown>)["uptimeSeconds"];
+  if (typeof seconds === "number" && Number.isFinite(seconds)) return Math.max(0, Math.floor(seconds));
+  return 0;
+}
+
+/** The four human `local status` lines (ADR-0017 wording). */
+export function formatLocalStatusHuman(health: LocalCoreHealth, status: LocalCoreStatus): string[] {
+  const cloudBaseUrl = typeof status.cloudBaseUrl === "string" && status.cloudBaseUrl.length > 0
+    ? status.cloudBaseUrl
+    : "not configured";
+  return [
+    `Local Core: running (v${versionLabel(health)} uptime ${uptimeSeconds(health)}s)`,
+    `Paired: ${status.paired === true ? "yes" : "no"}`,
+    `Cloud: ${cloudBaseUrl} (${status.cloudReachable === true ? "reachable" : "unreachable"})`,
+    `Local agents: ${localAgentsCount(status)}`,
+  ];
+}
+
+export type LocalPairResult =
+  | { kind: "paired"; cloudBaseUrl: string }
+  | { kind: "not_running" }
+  | { kind: "http_error"; status: number; code: string; message: string };
+
+/**
+ * POST /v1/pair `{token, cloudBaseUrl?}` with the `x-agentstore-core: 1`
+ * guard header and a 5 s timeout. The token goes only in the request body.
+ */
+export async function pairLocalCore(options: {
+  env: Record<string, string | undefined>;
+  token: string;
+  cloudBaseUrl?: string;
+  fetchFn?: LocalFetchFn;
+}): Promise<LocalPairResult> {
+  const base = resolveLocalCoreUrl(options.env);
+  const doFetch = options.fetchFn ?? defaultFetch;
+  const body: Record<string, string> = { token: options.token };
+  const cloudBaseUrl = nonEmptyTrimmed(options.cloudBaseUrl);
+  if (cloudBaseUrl !== undefined) body["cloudBaseUrl"] = cloudBaseUrl;
+  let response: Response;
+  try {
+    response = await doFetch(`${base}/v1/pair`, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        "x-agentstore-core": "1",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    return { kind: "not_running" };
+  }
+  const payload = await parseJsonBody(response);
+  if (!response.ok) {
+    const detail = extractErrorDetail(payload, response.status, options.token);
+    return { kind: "http_error", status: response.status, code: detail.code, message: detail.message };
+  }
+  const record = asRecord(payload);
+  const resolved = typeof record["cloudBaseUrl"] === "string" && record["cloudBaseUrl"].length > 0
+    ? (record["cloudBaseUrl"] as string)
+    : (cloudBaseUrl ?? "");
+  return { kind: "paired", cloudBaseUrl: resolved };
+}

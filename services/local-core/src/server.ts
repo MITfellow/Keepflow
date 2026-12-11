@@ -1,0 +1,461 @@
+/**
+ * Local Core HTTP server (ADR-0017 contract v1, frozen at CP1).
+ *
+ * Loopback only (`127.0.0.1`), JSON APIs plus the served desktop shell.
+ * Guards on ALL routes, in order:
+ *   1. Host allowlist — `127.0.0.1:<port>` or `localhost:<port>` only,
+ *      else 403 `forbidden_host` (DNS-rebinding guard).
+ *   2. Mutations (POST) — require `x-agentstore-core: 1` AND
+ *      `Content-Type: application/json`, else 403 `core_header_required`.
+ *   3. JSON body cap 64 KiB on POST, else 413 `payload_too_large`.
+ * No CORS headers are ever emitted. Errors are flat `{code, message}`
+ * JSON with no stack traces. The paired token is used only as the
+ * upstream `Authorization: Bearer …` header; it is never returned by any
+ * route and never logged.
+ */
+import { lstat, readdir } from "node:fs/promises";
+import http from "node:http";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+
+import type { LocalCoreConfig } from "./config.js";
+import { normalizeCloudBaseUrl } from "./config.js";
+import type { LocalConfigStore } from "./store.js";
+import { APP_CSS, APP_JS, SHELL_HTML } from "./ui.js";
+
+export const LOCAL_CORE_VERSION = "0.1.0";
+export const SHELL_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'";
+
+const JSON_BODY_CAP_BYTES = 64 * 1024;
+const JSON_BODY_DISCARD_CAP_BYTES = JSON_BODY_CAP_BYTES + 4 * 1024 * 1024;
+const UPSTREAM_BODY_CAP_BYTES = 1024 * 1024;
+const QUERY_STRING_CAP_LENGTH = 2048;
+const CLOUD_PROBE_TIMEOUT_MS = 2000;
+const PROXY_TIMEOUT_MS = 5000;
+const MAX_TOKEN_LENGTH = 512;
+const MAX_LOCAL_PROJECTS = 200;
+const MAX_SCAN_DEPTH = 2;
+const SKIP_DIR_NAMES: ReadonlySet<string> = new Set(["node_modules", ".next", "dist"]);
+
+export interface LocalAgentProject {
+  name: string;
+  path: string;
+  /** True when the project contains a `manifest.json` file (an `agentstore.toml`-only project reports false). */
+  hasManifest: boolean;
+}
+
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super("request body too large");
+  }
+}
+
+/* ------------------------------ local scan ------------------------------ */
+
+async function isRegularFile(filePath: string): Promise<boolean> {
+  try {
+    const stat = await lstat(filePath);
+    return stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function visitProjectDir(
+  dir: string,
+  depth: number,
+  out: LocalAgentProject[],
+): Promise<void> {
+  if (out.length >= MAX_LOCAL_PROJECTS) return;
+  const hasManifest = await isRegularFile(path.join(dir, "manifest.json"));
+  const hasToml = hasManifest ? false : await isRegularFile(path.join(dir, "agentstore.toml"));
+  if (hasManifest || hasToml) {
+    const name = path.basename(dir) || dir;
+    out.push({ name, path: dir, hasManifest });
+    if (out.length >= MAX_LOCAL_PROJECTS) return;
+  }
+  if (depth >= MAX_SCAN_DEPTH) return;
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch {
+    return;
+  }
+  entries.sort();
+  for (const entry of entries) {
+    if (out.length >= MAX_LOCAL_PROJECTS) return;
+    if (entry.startsWith(".") || SKIP_DIR_NAMES.has(entry)) continue;
+    const full = path.join(dir, entry);
+    let stat: Awaited<ReturnType<typeof lstat>>;
+    try {
+      stat = await lstat(full);
+    } catch {
+      continue;
+    }
+    // Symlinks are never followed (lstat, not stat), so a linked tree
+    // cannot pull the scan outside the configured roots.
+    if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+    await visitProjectDir(full, depth + 1, out);
+  }
+}
+
+/**
+ * Scan each configured agents directory for local agent projects.
+ * Depth is relative to each configured root: the root itself is depth 0,
+ * its child directories depth 1, grandchildren depth 2. A project is a
+ * directory containing `manifest.json` or `agentstore.toml`. Hidden
+ * directories and node_modules/.next/dist are skipped, symlinks are
+ * never followed, missing/unreadable roots are skipped silently, and at
+ * most 200 projects are returned, sorted by name (path breaks ties).
+ */
+export async function scanLocalAgents(agentsDirs: readonly string[]): Promise<LocalAgentProject[]> {
+  const out: LocalAgentProject[] = [];
+  for (const root of agentsDirs) {
+    if (out.length >= MAX_LOCAL_PROJECTS) break;
+    let stat: Awaited<ReturnType<typeof lstat>>;
+    try {
+      stat = await lstat(root);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+    await visitProjectDir(root, 0, out);
+  }
+  out.sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+  );
+  return out;
+}
+
+/* ------------------------------ HTTP helpers ------------------------------ */
+
+function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  if (res.headersSent) return;
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end(body);
+}
+
+function sendError(res: http.ServerResponse, status: number, code: string, message: string): void {
+  sendJson(res, status, { code, message });
+}
+
+function sendShell(
+  res: http.ServerResponse,
+  body: string,
+  contentType: string,
+): void {
+  if (res.headersSent) return;
+  res.writeHead(200, {
+    "content-type": contentType,
+    "content-security-policy": SHELL_CSP,
+    "x-content-type-options": "nosniff",
+  });
+  res.end(body);
+}
+
+async function readRequestBody(req: http.IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let tooLarge = false;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total <= JSON_BODY_CAP_BYTES) {
+      chunks.push(buf);
+    } else {
+      tooLarge = true;
+      if (total > JSON_BODY_DISCARD_CAP_BYTES) {
+        req.destroy();
+        throw new PayloadTooLargeError();
+      }
+    }
+  }
+  if (tooLarge) throw new PayloadTooLargeError();
+  return Buffer.concat(chunks);
+}
+
+function effectiveCloudBaseUrl(config: LocalCoreConfig, store: LocalConfigStore): string {
+  return store.getStoredCloudBaseUrl() ?? config.cloudBaseUrl;
+}
+
+/**
+ * Reachability probe: any HTTP response from `GET {cloud}/readyz` within
+ * 2 s counts as reachable (a 503 "degraded" API is still reachable over
+ * the network; readiness is the cloud's own signal, not this daemon's).
+ */
+async function probeCloudReachable(cloudBaseUrl: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${cloudBaseUrl}/readyz`, {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(CLOUD_PROBE_TIMEOUT_MS),
+      redirect: "manual",
+    });
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Body already consumed/closed; reachability was proven by the response.
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readUpstreamBodyCapped(response: Response): Promise<Buffer | null> {
+  if (response.body === null) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value !== undefined) {
+      total += value.byteLength;
+      if (total > UPSTREAM_BODY_CAP_BYTES) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Stream already torn down; the 502 below is the result.
+        }
+        return null;
+      }
+      chunks.push(Buffer.from(value));
+    }
+  }
+  return Buffer.concat(chunks);
+}
+
+/* ------------------------------ server ------------------------------ */
+
+export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfigStore): http.Server {
+  const startedAt = Date.now();
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch(() => {
+      // Generic 500 only: error detail may embed URLs or upstream text,
+      // and must never risk echoing the paired token. Nothing is logged
+      // with request data in this path (see module header).
+      if (!res.headersSent) {
+        sendError(res, 500, "server_error", "Something went wrong. Please try again.");
+      } else if (!res.writableEnded) {
+        res.destroy();
+      }
+    });
+  });
+
+  function effectivePort(): number {
+    const address: string | AddressInfo | null = server.address();
+    return address !== null && typeof address === "object" ? address.port : config.port;
+  }
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const port = effectivePort();
+
+    // Guard 1: Host allowlist on ALL routes.
+    const hostHeader = (req.headers.host ?? "").trim().toLowerCase();
+    if (hostHeader !== `127.0.0.1:${port}` && hostHeader !== `localhost:${port}`) {
+      sendError(res, 403, "forbidden_host", "This service only answers its loopback address.");
+      return;
+    }
+
+    // Guard 2: mutations require the core header + JSON content type.
+    if (req.method === "POST") {
+      const coreHeader = req.headers["x-agentstore-core"];
+      const contentType = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+      if (coreHeader !== "1" || contentType !== "application/json") {
+        sendError(
+          res,
+          403,
+          "core_header_required",
+          "Mutating requests must send header x-agentstore-core: 1 with Content-Type application/json.",
+        );
+        return;
+      }
+    }
+
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch {
+      sendError(res, 400, "validation_error", "The request URL could not be understood.");
+      return;
+    }
+    const pathname = url.pathname;
+    const method = req.method ?? "GET";
+
+    if (method === "GET" && pathname === "/v1/health") {
+      sendJson(res, 200, {
+        status: "ok",
+        service: "local-core",
+        version: LOCAL_CORE_VERSION,
+        uptimeMs: Math.max(0, Date.now() - startedAt),
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/status") {
+      const cloudBaseUrl = effectiveCloudBaseUrl(config, store);
+      const [cloudReachable, projects] = await Promise.all([
+        probeCloudReachable(cloudBaseUrl),
+        scanLocalAgents(config.agentsDirs),
+      ]);
+      sendJson(res, 200, {
+        paired: store.isPaired(),
+        cloudBaseUrl,
+        cloudReachable,
+        localAgents: projects.length,
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/pair") {
+      await handlePair(req, res);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/agents") {
+      await handleAgentsProxy(req, res);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/local-agents") {
+      sendJson(res, 200, await scanLocalAgents(config.agentsDirs));
+      return;
+    }
+
+    if (method === "GET" && pathname === "/") {
+      sendShell(res, SHELL_HTML, "text/html; charset=utf-8");
+      return;
+    }
+    if (method === "GET" && pathname === "/app.js") {
+      sendShell(res, APP_JS, "text/javascript; charset=utf-8");
+      return;
+    }
+    if (method === "GET" && pathname === "/app.css") {
+      sendShell(res, APP_CSS, "text/css; charset=utf-8");
+      return;
+    }
+
+    sendError(res, 404, "not_found", "Not found.");
+  }
+
+  async function handlePair(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    let body: Buffer;
+    try {
+      body = await readRequestBody(req);
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        sendError(res, 413, "payload_too_large", "Request body is too large.");
+        return;
+      }
+      throw err;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body.toString("utf8")) as unknown;
+    } catch {
+      sendError(res, 400, "validation_error", "Request body must be a JSON object.");
+      return;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      sendError(res, 400, "validation_error", "Request body must be a JSON object.");
+      return;
+    }
+    const record = parsed as Record<string, unknown>;
+
+    const tokenRaw = record["token"];
+    if (typeof tokenRaw !== "string" || tokenRaw.length > MAX_TOKEN_LENGTH || tokenRaw.trim().length === 0) {
+      sendError(
+        res,
+        400,
+        "validation_error",
+        `token must be a non-empty string of at most ${MAX_TOKEN_LENGTH} characters.`,
+      );
+      return;
+    }
+
+    let normalizedCloud: string | undefined;
+    const cloudRaw = record["cloudBaseUrl"];
+    if (cloudRaw !== undefined) {
+      if (typeof cloudRaw !== "string" || cloudRaw.trim().length === 0) {
+        sendError(res, 400, "validation_error", "cloudBaseUrl must be a valid http(s) URL without credentials.");
+        return;
+      }
+      try {
+        normalizedCloud = normalizeCloudBaseUrl(cloudRaw.trim());
+      } catch {
+        sendError(res, 400, "validation_error", "cloudBaseUrl must be a valid http(s) URL without credentials.");
+        return;
+      }
+    }
+
+    try {
+      await store.pair(tokenRaw.trim(), normalizedCloud);
+    } catch {
+      sendError(res, 500, "server_error", "Pairing could not be saved on this machine.");
+      return;
+    }
+    sendJson(res, 200, { paired: true, cloudBaseUrl: effectiveCloudBaseUrl(config, store) });
+  }
+
+  async function handleAgentsProxy(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const token = store.getToken();
+    if (token === undefined) {
+      sendError(res, 409, "not_paired", "Local Core is not paired. Pair it with a portal token first.");
+      return;
+    }
+
+    // Passthrough query string exactly as received (no re-encoding),
+    // capped so an unbounded URL cannot ride through the proxy.
+    const rawUrl = req.url ?? "";
+    const queryIndex = rawUrl.indexOf("?");
+    const queryString = queryIndex >= 0 ? rawUrl.slice(queryIndex) : "";
+    if (queryString.length > QUERY_STRING_CAP_LENGTH) {
+      sendError(res, 400, "validation_error", "Query string is too long.");
+      return;
+    }
+
+    const cloudBaseUrl = effectiveCloudBaseUrl(config, store);
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${cloudBaseUrl}/v1/agents${queryString}`, {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
+        // Redirects are not followed: a redirect target must never
+        // receive the paired token, and 3xx is passed through as-is.
+        redirect: "manual",
+      });
+    } catch {
+      sendError(res, 502, "cloud_unreachable", "Could not reach the cloud API.");
+      return;
+    }
+
+    const upstreamBody = await readUpstreamBodyCapped(upstream).catch(() => null);
+    if (upstreamBody === null) {
+      // Either over the 1 MiB cap or the stream failed mid-body.
+      sendError(res, 502, "cloud_response_too_large", "The cloud response was too large or incomplete.");
+      return;
+    }
+    if (res.headersSent || res.writableEnded) return;
+    res.writeHead(upstream.status, {
+      "content-type": upstream.headers.get("content-type") ?? "application/json",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    res.end(upstreamBody);
+  }
+
+  return server;
+}

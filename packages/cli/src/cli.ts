@@ -18,12 +18,14 @@ import path from "node:path";
 import { runAgentTests, tryLoadDefInProcess } from "./agent-test.js";
 import {
   AGENT_COMMANDS,
+  HELP_LOCAL,
   HELP_ROOT,
   PORTAL_VERBS,
   VERSION,
   flagBool,
   flagValue,
   helpFor,
+  helpForLocal,
   parseArgs,
   parseJsonFlag,
   parsePort,
@@ -34,7 +36,19 @@ import {
   generateManifestFile,
   manifestFromOpenApiJson,
 } from "./codegen.js";
-import { formatDoctorReport, runDoctor, type ProbeFn } from "./doctor.js";
+import {
+  doctorChecks,
+  formatDoctorChecklist,
+  formatDoctorReport,
+  runDoctor,
+  type ProbeFn,
+} from "./doctor.js";
+import {
+  LOCAL_CORE_NOT_RUNNING_LINE,
+  formatLocalStatusHuman,
+  pairLocalCore,
+  probeLocalCore,
+} from "./local.js";
 import { Emulator, type RunHandle } from "./emulator.js";
 import { CliError } from "./errors.js";
 import { parseEvalSuiteFile, runEvalSuite } from "./eval.js";
@@ -427,10 +441,96 @@ async function cmdInit(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<nu
   return 0;
 }
 
-async function cmdDoctor(io: CliIO, deps: CliDeps): Promise<number> {
-  const report = await runDoctor({ probe: deps.probe, env: deps.env, cwd: deps.cwd ?? process.cwd() });
-  io.stdout(formatDoctorReport(report));
+async function cmdDoctor(
+  parsed: ParsedArgs,
+  io: CliIO,
+  deps: CliDeps,
+  options: { extended: boolean },
+): Promise<number> {
+  const json = flagBool(parsed, "json");
+  const strict = flagBool(parsed, "strict");
+  const extended = options.extended || json || strict;
+  const report = await runDoctor({
+    probe: deps.probe,
+    env: deps.env,
+    cwd: deps.cwd ?? process.cwd(),
+    ...(extended ? { extendedChecks: true, strict } : {}),
+    ...(deps.fetchFn !== undefined ? { fetchFn: deps.fetchFn } : {}),
+  });
+  if (json) {
+    io.stdout(JSON.stringify({ checks: doctorChecks(report), ok: report.ok }, null, 2));
+  } else if (extended) {
+    io.stdout(formatDoctorChecklist(report));
+  } else {
+    io.stdout(formatDoctorReport(report));
+  }
   return report.ok ? 0 : 1;
+}
+
+/* ------------------------- Local Core verbs (ADR-0017) ------------------------- */
+
+function envFor(deps: CliDeps): Record<string, string | undefined> {
+  return deps.env ?? process.env;
+}
+
+async function cmdLocalStatus(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const json = flagBool(parsed, "json");
+  const result = await probeLocalCore(envFor(deps), deps.fetchFn);
+  if (result.kind === "not_running") {
+    if (json) {
+      io.stdout(JSON.stringify({ core: "not_running" }, null, 2));
+    } else {
+      io.stdout(LOCAL_CORE_NOT_RUNNING_LINE);
+    }
+    return 3;
+  }
+  if (result.kind === "error") {
+    io.stderr(`error[local_core_error]: ${result.message}`);
+    return 1;
+  }
+  if (json) {
+    io.stdout(JSON.stringify({ core: "running", health: result.health, status: result.status }, null, 2));
+  } else {
+    for (const line of formatLocalStatusHuman(result.health, result.status)) io.stdout(line);
+  }
+  return 0;
+}
+
+async function cmdLocalPair(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const json = flagBool(parsed, "json");
+  const tokenEnvName = flagValue(parsed, "token-env");
+  if (tokenEnvName === undefined || tokenEnvName.trim().length === 0) {
+    io.stderr("usage: agentstore local pair --token-env <VAR> [--cloud-url <url>] [--json]");
+    return 2;
+  }
+  const env = envFor(deps);
+  const token = env[tokenEnvName];
+  if (token === undefined || token.trim().length === 0) {
+    io.stderr(`Environment variable ${tokenEnvName} is not set or empty.`);
+    return 2;
+  }
+  const cloudUrl = flagValue(parsed, "cloud-url");
+  const result = await pairLocalCore({
+    env,
+    token,
+    ...(cloudUrl !== undefined && cloudUrl.trim().length > 0 ? { cloudBaseUrl: cloudUrl.trim() } : {}),
+    ...(deps.fetchFn !== undefined ? { fetchFn: deps.fetchFn } : {}),
+  });
+  if (result.kind === "not_running") {
+    io.stderr(LOCAL_CORE_NOT_RUNNING_LINE);
+    if (json) io.stdout(JSON.stringify({ core: "not_running" }, null, 2));
+    return 3;
+  }
+  if (result.kind === "http_error") {
+    io.stderr(`error[${result.code}]: ${result.message} (HTTP ${result.status})`);
+    return 1;
+  }
+  if (json) {
+    io.stdout(JSON.stringify({ paired: true, cloudBaseUrl: result.cloudBaseUrl }, null, 2));
+  } else {
+    io.stdout(`Paired with ${result.cloudBaseUrl}. Token stored locally by Local Core (not shown).`);
+  }
+  return 0;
 }
 
 async function cmdRun(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
@@ -626,7 +726,7 @@ const COMMANDS: Record<string, (parsed: ParsedArgs, io: CliIO, deps: CliDeps) =>
   signal: cmdSignal,
   codegen: cmdCodegen,
   init: cmdInit,
-  doctor: (_parsed, io, deps) => cmdDoctor(io, deps),
+  doctor: (parsed, io, deps) => cmdDoctor(parsed, io, deps, { extended: false }),
   run: cmdRun,
   upgrade: async (parsed, io, deps) => {
     const targetDir = parsed.positionals[2] ?? deps.cwd ?? process.cwd();
@@ -684,6 +784,28 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
       if (portalHandler !== undefined) return await portalHandler(parsed, io, deps);
       io.stderr(`error[unknown_command]: unknown portal command "${top}".`);
       return 1;
+    }
+    if (top === "local") {
+      const localSub = parsed.positionals[1];
+      if (localSub === undefined || localSub === "help") {
+        io.stdout(HELP_LOCAL);
+        return 0;
+      }
+      if (flagBool(parsed, "help") || flagBool(parsed, "h")) {
+        io.stdout(helpForLocal(localSub));
+        return 0;
+      }
+      if (localSub === "status") return await cmdLocalStatus(parsed, io, deps);
+      if (localSub === "pair") return await cmdLocalPair(parsed, io, deps);
+      io.stderr(`error[unknown_command]: unknown local command "${localSub}". Known: status, pair.`);
+      return 1;
+    }
+    if (top === "doctor") {
+      if (flagBool(parsed, "help") || flagBool(parsed, "h")) {
+        io.stdout(helpFor("doctor"));
+        return 0;
+      }
+      return await cmdDoctor(parsed, io, deps, { extended: true });
     }
     if (top !== "agent") {
       io.stderr(`error[unknown_command]: unknown command "${top}". Authoring commands live under \`agentstore agent ...\` (try --help).`);

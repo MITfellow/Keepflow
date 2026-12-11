@@ -13,6 +13,13 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import { repoPath } from "./load-agent.js";
+import {
+  LOCAL_CORE_START_COMMAND,
+  probeLocalCoreHealth,
+  resolveCloudApiUrl,
+  resolveLocalCoreUrl,
+  type LocalFetchFn,
+} from "./local.js";
 
 export interface ProbeResult {
   code: number;
@@ -22,7 +29,7 @@ export interface ProbeResult {
 
 export type ProbeFn = (cmd: string, args: readonly string[]) => Promise<ProbeResult>;
 
-export type DoctorStatus = "ok" | "warn" | "missing" | "error" | "skipped";
+export type DoctorStatus = "ok" | "warn" | "missing" | "error" | "skipped" | "fail";
 
 export interface DoctorRow {
   name: string;
@@ -118,6 +125,17 @@ export interface DoctorDeps {
   env?: Record<string, string | undefined>;
   cwd?: string;
   nodeVersion?: string;
+  /**
+   * Extended checks (top-level `agentstore doctor`, or `agent doctor`
+   * with --json/--strict): cloud `/readyz` (required), Local Core health
+   * (required only with `strict`), AGENTSTORE_TOKEN presence. Off by
+   * default so the legacy `agent doctor` report is unchanged.
+   */
+  extendedChecks?: boolean;
+  strict?: boolean;
+  fetchFn?: LocalFetchFn;
+  apiUrl?: string;
+  localCoreUrl?: string;
 }
 
 export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorReport> {
@@ -192,6 +210,69 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorReport> {
     required: false,
   });
 
+  if (deps.extendedChecks === true) {
+    const doFetch: LocalFetchFn = deps.fetchFn ?? ((url, init) => fetch(url, init));
+    const apiBase = (deps.apiUrl !== undefined && deps.apiUrl.trim().length > 0
+      ? deps.apiUrl.trim().replace(/\/+$/, "")
+      : resolveCloudApiUrl(env));
+    try {
+      const response = await doFetch(`${apiBase}/readyz`, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(2000),
+      });
+      await response.text().catch(() => "");
+      rows.push({
+        name: "cloud-api",
+        status: response.ok ? "ok" : "fail",
+        detail: response.ok
+          ? `${apiBase}/readyz ok (HTTP ${response.status})`
+          : `${apiBase}/readyz returned HTTP ${response.status}`,
+        required: true,
+      });
+    } catch (err) {
+      rows.push({
+        name: "cloud-api",
+        status: "fail",
+        detail: `${apiBase}/readyz unreachable: ${err instanceof Error ? err.message : String(err)}`,
+        required: true,
+      });
+    }
+
+    const strict = deps.strict === true;
+    const coreEnv = deps.localCoreUrl !== undefined && deps.localCoreUrl.trim().length > 0
+      ? { ...env, LOCAL_CORE_URL: deps.localCoreUrl.trim() }
+      : env;
+    const coreBase = resolveLocalCoreUrl(coreEnv);
+    const core = await probeLocalCoreHealth(coreEnv, doFetch);
+    if (core.running) {
+      const version = typeof core.health.version === "string" && core.health.version.length > 0
+        ? ` (v${core.health.version.replace(/^v(?=\d)/, "")})`
+        : "";
+      rows.push({
+        name: "local-core",
+        status: "ok",
+        detail: `running${version} at ${coreBase}`,
+        required: strict,
+      });
+    } else {
+      rows.push({
+        name: "local-core",
+        status: strict ? "fail" : "warn",
+        detail: `not running at ${coreBase} — start it with: ${LOCAL_CORE_START_COMMAND}`,
+        required: strict,
+      });
+    }
+
+    const tokenPresent = env["AGENTSTORE_TOKEN"] !== undefined && env["AGENTSTORE_TOKEN"].trim().length > 0;
+    rows.push({
+      name: "agentstore-token",
+      status: tokenPresent ? "ok" : "warn",
+      detail: tokenPresent ? "AGENTSTORE_TOKEN present" : "AGENTSTORE_TOKEN not set",
+      required: false,
+    });
+  }
+
   const ok = rows.filter((r) => r.required).every((r) => r.status === "ok");
   return { rows, ok };
 }
@@ -209,4 +290,33 @@ export function formatDoctorReport(report: DoctorReport): string {
     report.ok ? "doctor: required checks pass" : "doctor: REQUIRED CHECKS FAILED (see node row)",
   ];
   return lines.join("\n");
+}
+
+/** Checklist status for the top-level `doctor` output: ok / warn / fail. */
+export function doctorChecklistStatus(status: DoctorStatus): "ok" | "warn" | "fail" {
+  if (status === "ok") return "ok";
+  if (status === "error" || status === "fail") return "fail";
+  return "warn";
+}
+
+export interface DoctorCheck {
+  name: string;
+  status: "ok" | "warn" | "fail";
+  detail: string;
+}
+
+/** Rows projected to the `--json` checks shape for the extended doctor. */
+export function doctorChecks(report: DoctorReport): DoctorCheck[] {
+  return report.rows.map((r) => ({
+    name: r.name,
+    status: doctorChecklistStatus(r.status),
+    detail: r.detail,
+  }));
+}
+
+/** Human checklist: `<ok|warn|fail>  <name> — <detail>` per row. */
+export function formatDoctorChecklist(report: DoctorReport): string {
+  return report.rows
+    .map((r) => `${doctorChecklistStatus(r.status)}  ${r.name} — ${r.detail}`)
+    .join("\n");
 }

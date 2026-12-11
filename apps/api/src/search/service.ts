@@ -29,6 +29,8 @@ interface SearchRow {
   publisher_name: string | null;
   publisher_verified: boolean | null;
   manifest: unknown;
+  published_at: string | Date | null;
+  row_version: string;
   score: number;
 }
 
@@ -164,6 +166,8 @@ export async function searchAgents(
       p.name AS publisher_name,
       p.verified AS publisher_verified,
       av.manifest AS manifest,
+      av.published_at AS published_at,
+      av.version AS row_version,
       ${score} AS score
     FROM agents a
     JOIN agent_versions av ON av.agent_id = a.id
@@ -172,7 +176,27 @@ export async function searchAgents(
     ORDER BY ${orderBy}
   `);
 
-  const summaries = result.rows
+  // A-01: one row per agent — latest published version wins (mirrors
+  // catalog publishedRows; rollback re-stamps published_at so it becomes
+  // current again). SQL result order is preserved by first appearance.
+  const publishedMs = (v: string | Date | null): number =>
+    v == null ? Number.NEGATIVE_INFINITY : v instanceof Date ? v.getTime() : Date.parse(v) || Number.NEGATIVE_INFINITY;
+  const winners = new Map<string, SearchRow>();
+  const order: string[] = [];
+  for (const row of result.rows) {
+    const cur = winners.get(row.agent_id);
+    if (!cur) {
+      winners.set(row.agent_id, row);
+      order.push(row.agent_id);
+    } else if (
+      publishedMs(row.published_at) > publishedMs(cur.published_at) ||
+      (publishedMs(row.published_at) === publishedMs(cur.published_at) && row.row_version > cur.row_version)
+    ) {
+      winners.set(row.agent_id, row);
+    }
+  }
+  const summaries = order
+    .map((id) => winners.get(id) as SearchRow)
     .map(toSummary)
     .filter((s): s is AgentSummary => s !== null);
   return { items: summaries.slice(offset, offset + limit), total: summaries.length };
@@ -234,8 +258,16 @@ export async function autocomplete(db: Db, qRaw: string): Promise<AutocompleteRe
       AND (av.manifest->>'name' ILIKE '%' || ${q} || '%'
            OR word_similarity(${q}, av.manifest->>'name') >= 0.3)
     ORDER BY word_similarity(${q}, av.manifest->>'name') DESC
-    LIMIT 5
+    LIMIT 15
   `);
+  // A-01: same agent can match once per published version — keep the
+  // highest-similarity row per slug (rows arrive similarity-ordered).
+  const seenSlugs = new Set<string>();
+  const dedupedAgents = agentRows.rows.filter((r) => {
+    if (seenSlugs.has(r.slug)) return false;
+    seenSlugs.add(r.slug);
+    return true;
+  }).slice(0, 5);
   const pubRows = await db.execute<{ slug: string; name: string }>(sql`
     SELECT slug, name FROM publishers
     WHERE name ILIKE '%' || ${q} || '%' OR slug ILIKE '%' || ${q} || '%'
@@ -252,7 +284,7 @@ export async function autocomplete(db: Db, qRaw: string): Promise<AutocompleteRe
     LIMIT 5
   `);
   return {
-    agents: agentRows.rows,
+    agents: dedupedAgents,
     teams: [],
     tools: [],
     publishers: pubRows.rows,

@@ -12,7 +12,7 @@ export interface ParsedArgs {
 }
 
 /** Flags that never consume the following token as a value. */
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["help", "h", "version", "v", "force", "json", "dry-run"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["help", "h", "version", "v", "force", "json", "dry-run", "strict"]);
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const positionals: string[] = [];
@@ -81,6 +81,8 @@ playground dry-run, never the local emulator.
 Usage:
   agentstore agent <command> [options]
   agentstore <validate|pack|submit|status|preview-link|test> [options]
+  agentstore local <status|pair> [options]
+  agentstore doctor [--json] [--strict]
   agentstore --help | --version
 
 Portal commands (remote /dev/v1; --api-url/--token or
@@ -91,6 +93,13 @@ $AGENTSTORE_API_URL/$AGENTSTORE_TOKEN):
   status [slug] --org ID                  list org releases (filtered)
   preview-link <slug> --org ID [--version V]
   test <slug> --org ID [--task TEXT]      remote playground dry-run
+
+Local Core commands (loopback daemon, $LOCAL_CORE_URL or
+http://127.0.0.1:4317; ADR-0017):
+  local status [--json]                   probe Local Core health/status
+  local pair --token-env VAR [--cloud-url URL] [--json]
+                                          pair via a token read from env VAR
+  doctor [--json] [--strict]              node/cloud/Local Core/token checks
 
 Agent commands:
   dev [entry] [--port N] [--input JSON]   local emulator + Dev Console
@@ -112,6 +121,46 @@ Agent commands:
 Run "agentstore agent <command> --help" for command detail.`;
 
 export const HELP_AGENT = HELP_ROOT;
+
+export const HELP_LOCAL = `agentstore local <status|pair> [options]
+
+Local Core companion commands (ADR-0017). The core URL comes from
+$LOCAL_CORE_URL (default http://127.0.0.1:4317).
+
+  status [--json]                         GET /v1/health then /v1/status.
+                                          Not running exits 3 and prints the
+                                          start command (never fake-paired).
+  pair --token-env VAR [--cloud-url URL] [--json]
+                                          Token is read from environment
+                                          variable VAR (never argv, never
+                                          printed) and POSTed to /v1/pair.
+                                          Missing env var exits 2; a down
+                                          core exits 3.`;
+
+export function helpForLocal(subcommand: string | undefined): string {
+  switch (subcommand) {
+    case "status":
+      return `agentstore local status [--json]
+
+Probes the Local Core at $LOCAL_CORE_URL (default http://127.0.0.1:4317):
+GET /v1/health then GET /v1/status (2 s timeouts). Human output shows
+version/uptime, paired yes/no, cloud reachability, and the local-agent
+count. --json prints {core:"running", health, status}. When the core is
+not running it prints the start command and exits 3 (--json:
+{core:"not_running"}).`;
+    case "pair":
+      return `agentstore local pair --token-env <VAR> [--cloud-url <url>] [--json]
+
+Reads the portal token from environment variable <VAR> (missing or
+empty exits 2; the value is never printed) and POSTs {token,
+cloudBaseUrl?} to the Local Core /v1/pair with header
+x-agentstore-core: 1 (5 s timeout). A down core exits 3 with the start
+command; a 4xx from the core prints its code and message and exits 1.
+--json prints {paired:true, cloudBaseUrl}.`;
+    default:
+      return HELP_LOCAL;
+  }
+}
 
 export function helpFor(command: string): string {
   switch (command) {
@@ -185,12 +234,19 @@ Scaffolds an agent project (agent entry + manifest + test stub +
 README). Refuses to overwrite existing files unless --force. Does not
 install dependencies. --lang defaults to ts.`;
     case "doctor":
-      return `agentstore agent doctor
+      return `agentstore doctor [--json] [--strict]
+agentstore agent doctor [--json] [--strict]
 
-Checks: node >= 22 (required), python3.11 presence, go presence,
+Base checks: node >= 22 (required), python3.11 presence, go presence,
 DATABASE_URL reachability (bounded TCP probe, skipped when unset),
-arp-spec goldens presence, MODEL_API_KEY presence. Exits 0 only when
-the required (node) check passes.`;
+arp-spec goldens presence, MODEL_API_KEY presence.
+Extended checks (top-level doctor, or agent doctor with --json/--strict):
+cloud API GET {AGENTSTORE_API_URL|http://127.0.0.1:8080}/readyz
+(required), Local Core health at $LOCAL_CORE_URL (required only with
+--strict; absent is a warning otherwise), AGENTSTORE_TOKEN presence
+(value never shown). Human extended output is an ok/warn/fail
+checklist; --json prints {checks:[{name,status,detail}], ok}. Exits 1
+when a required check fails.`;
     case "run":
       return `agentstore agent run <entry> --input JSON
 
