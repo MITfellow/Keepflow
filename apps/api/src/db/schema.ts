@@ -1566,3 +1566,39 @@ export const editorialPicks = pgTable(
     index("editorial_picks_placement_idx").on(table.placement),
   ],
 );
+
+/**
+ * Cloud session threads (CP2, ADR-0019, migration 0033): workspace-scoped
+ * like installations/runs (workspace_id only — no user/owner column, so
+ * membership of the workspace is the access boundary and cross-workspace
+ * ids resolve to not-found). Messages cascade with their thread.
+ */
+export const threads = pgTable(
+  "threads",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id),
+    title: text("title").notNull().default(""),
+    agentSlug: text("agent_slug"),
+    status: text("status").notNull().default("active"), // active | archived
+    ...timestamps,
+  },
+  (table) => [index("threads_workspace_updated_idx").on(table.workspaceId, table.updatedAt.desc())],
+);
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    role: text("role").notNull(), // user | assistant | system
+    body: text("body").notNull(),
+    runId: text("run_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("messages_thread_created_idx").on(table.threadId, table.createdAt)],
+);

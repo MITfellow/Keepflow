@@ -36,6 +36,14 @@ import { existsSync, readdirSync } from "node:fs";
 import { Emulator, type RunHandle, type RunResult } from "./emulator.js";
 import { CliError } from "./errors.js";
 import type { StoredHistoryEvent } from "./host-types.js";
+import {
+  appendMessage as appendSessionMessage,
+  createSession as createPersistedSession,
+  getSession as getPersistedSession,
+  resolveSessionHome,
+  resolveSessionId,
+  type SessionMeta,
+} from "./session-store.js";
 
 export type HarnessMode = "plan" | "ask" | "edit" | "auto" | "restricted";
 
@@ -75,6 +83,49 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
+/**
+ * Persisted assistant body (ADR-0019 decision 5): sanitized run output,
+ * stringified when not already text, capped at 4000 chars with a
+ * truncation note. The full run record stays in the engine history.
+ */
+export function sessionAssistantBody(output: unknown): string {
+  let text: string;
+  if (typeof output === "string") {
+    text = output;
+  } else if (output === undefined) {
+    text = "";
+  } else {
+    try {
+      text = JSON.stringify(output) ?? "";
+    } catch {
+      text = String(output);
+    }
+  }
+  const clean = sanitizeTerminal(text);
+  return clean.length > 4000 ? `${clean.slice(0, 4000)}…[truncated]` : clean;
+}
+
+function capSystemBody(clean: string): string {
+  return clean.length > 500 ? `${clean.slice(0, 499)}…` : clean;
+}
+
+/** Persisted system body for a failed run: sanitized code/message, capped 500. */
+export function sessionSystemBody(
+  error: { code?: string; message: string } | undefined,
+  fallback: string,
+): string {
+  const raw =
+    error !== undefined
+      ? `${error.code !== undefined && error.code !== "" ? `${error.code}: ` : ""}${error.message}`
+      : fallback;
+  return capSystemBody(sanitizeTerminal(raw));
+}
+
+/** Persisted system body recording approval denials for a run. */
+export function sessionDenialBody(deniedApprovalIds: readonly string[]): string {
+  return capSystemBody(sanitizeTerminal(`approval denied: ${deniedApprovalIds.join(", ")}`));
 }
 
 export interface ApprovalRequestView {
@@ -768,25 +819,92 @@ export interface HeadlessOptions {
   sessionFactory?: SessionFactory;
   env?: Record<string, string | undefined>;
   io: HeadlessIO;
+  /**
+   * Session persistence (ADR-0019): on by default. `persist:false` (the
+   * CLI maps --no-persist / AGENTSTORE_NO_PERSIST=1 here) skips every
+   * store call and reports sessionId null. `sessionHome` defaults to
+   * $AGENTSTORE_HOME or ~/.agentstore (resolveSessionHome over `env`).
+   */
+  persist?: boolean;
+  sessionHome?: string;
+  /** Resume the persisted session with this unique id prefix (exit 2 if none). */
+  resume?: string;
 }
 
 /**
  * One-shot headless task. Exit codes: 0 completed, 1 run failed,
+ * 2 usage / persisted session not found for --resume (no run started),
  * 3 approval-required-blocked, 4 step budget exceeded (run stopped).
- * (Usage errors are the caller's job and exit 2 there.)
+ *
+ * Persistence (ADR-0019): by default the task is appended to a JSONL
+ * session under the session home before the run, and the sanitized
+ * outcome after it; --output json gains `sessionId` (null when
+ * persistence is off). Store failures warn on stderr and never block
+ * the run itself.
  */
 export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   const outputMode = opts.output ?? "text";
   const mode = opts.mode ?? "ask";
+  const env = opts.env ?? process.env;
+  const persistEnabled =
+    opts.persist !== undefined ? opts.persist : env["AGENTSTORE_NO_PERSIST"] !== "1";
+  const sessionHome = opts.sessionHome ?? resolveSessionHome(env);
+  let persistedMeta: SessionMeta | null = null;
+  if (persistEnabled) {
+    try {
+      if (opts.resume !== undefined && opts.resume !== "") {
+        const resolved = await resolveSessionId(sessionHome, opts.resume);
+        const loaded = resolved !== null ? await getPersistedSession(sessionHome, resolved) : null;
+        if (loaded === null) {
+          const message = `session "${opts.resume}" not found (no unique match)`;
+          if (outputMode === "json") {
+            opts.io.stdout(
+              JSON.stringify({ status: "error", steps: 0, sessionId: null, error: { code: "session_not_found", message } }),
+            );
+          } else {
+            opts.io.stderr(`error[session_not_found]: ${message}`);
+          }
+          return 2;
+        }
+        persistedMeta = loaded.meta;
+      } else {
+        persistedMeta = await createPersistedSession(sessionHome, {
+          agentEntry: opts.entry,
+          projectPath: opts.cwd,
+          mode,
+        });
+      }
+    } catch (err) {
+      opts.io.stderr(
+        `warning: session persistence unavailable: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      persistedMeta = null;
+    }
+  }
+  const sessionId = persistedMeta?.id ?? null;
+  const persistAppend = async (msg: {
+    role: "user" | "assistant" | "system";
+    body: string;
+    runId?: string;
+  }): Promise<void> => {
+    if (persistedMeta === null) return;
+    try {
+      await appendSessionMessage(sessionHome, persistedMeta.id, msg);
+    } catch (err) {
+      opts.io.stderr(
+        `warning: could not save session message: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
   let session: HarnessSession;
   try {
     session = opts.sessionFactory !== undefined
-      ? await opts.sessionFactory({ entry: opts.entry, cwd: opts.cwd, ...(opts.env !== undefined ? { env: opts.env } : {}), mode })
-      : await createHarnessSession({ entry: opts.entry, cwd: opts.cwd, ...(opts.env !== undefined ? { env: opts.env } : {}), mode });
+      ? await opts.sessionFactory({ entry: opts.entry, cwd: opts.cwd, env, mode })
+      : await createHarnessSession({ entry: opts.entry, cwd: opts.cwd, env, mode });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (outputMode === "json") {
-      opts.io.stdout(JSON.stringify({ status: "error", steps: 0, error: { message } }));
+      opts.io.stdout(JSON.stringify({ status: "error", steps: 0, sessionId, error: { message } }));
     } else {
       opts.io.stderr(`error: could not start session: ${message}`);
     }
@@ -819,24 +937,53 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
         }
       },
     };
-    const result = await session.sendTask(opts.task, handlers).catch((err: unknown) => {
-      throw err instanceof Error ? err : new Error(String(err));
-    }).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
+    await persistAppend({ role: "user", body: opts.task });
+    let result: HarnessRunResult | null = null;
+    let runErrorMessage: string | undefined;
+    try {
+      result = await session.sendTask(opts.task, handlers);
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      runErrorMessage = error.message;
       if (outputMode === "json") {
-        opts.io.stdout(JSON.stringify({ status: "error", steps: 0, error: { message } }));
+        opts.io.stdout(JSON.stringify({ status: "error", steps: 0, sessionId, error: { message: error.message } }));
       } else {
-        opts.io.stderr(`error: ${message}`);
+        opts.io.stderr(`error: ${error.message}`);
       }
-      return null;
-    });
-    if (result === null) return 1;
+    }
+    if (result === null) {
+      if (runErrorMessage !== undefined) {
+        await persistAppend({
+          role: "system",
+          body: sessionSystemBody({ message: runErrorMessage }, "run failed"),
+        });
+      }
+      return 1;
+    }
+    if (result.status === "completed") {
+      await persistAppend({
+        role: "assistant",
+        body: sessionAssistantBody(result.output),
+        runId: result.runId,
+      });
+    } else {
+      await persistAppend({
+        role: "system",
+        body: sessionSystemBody(result.error, result.status),
+        runId: result.runId,
+      });
+    }
+    const deniedIds = result.approvals.filter((a) => a.decision === "denied").map((a) => a.approvalId);
+    if (deniedIds.length > 0) {
+      await persistAppend({ role: "system", body: sessionDenialBody(deniedIds), runId: result.runId });
+    }
 
     if (outputMode === "json") {
       const body: Record<string, unknown> = {
         status: result.status,
         steps: result.steps,
         runId: result.runId,
+        sessionId,
       };
       if (result.costMinor !== undefined) body["costMinor"] = result.costMinor;
       if (result.output !== undefined) body["output"] = result.output;

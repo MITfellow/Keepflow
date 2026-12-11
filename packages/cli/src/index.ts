@@ -8,6 +8,7 @@ export * from "./errors.js";
 export * from "./load-agent.js";
 export * from "./host-types.js";
 export * from "./jsonl-history.js";
+export * from "./session-store.js";
 export * from "./emulator.js";
 export * from "./console.js";
 export * from "./doctor.js";

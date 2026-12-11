@@ -196,3 +196,9 @@ Harness v1 landed after this audit (`packages/cli/src/harness.ts`, `repl.ts`; 11
 | 4.5a modes | missing | partial | client-side policy plan/ask/edit/auto/restricted (`decideApprovalPolicy`); shared rules engine still L2 |
 
 New gap found by coordinator live check (not in original 105): **packaging** — built `dist/cli.js` cannot load TS-source workspace modules (`loadRuntimeHost` dynamic-imports `services/runtime-host/src/index.ts`); harness/emulator run via tsx in-repo (`pnpm --filter @agentstore/cli exec tsx src/cli.ts …`), same pre-existing limit as `agent dev`. Fix = compile-or-bundle slice (runtime-host/sdk dist + loader preference, or esbuild bundle); tracked here until then. Original counts above remain the pre-harness baseline; post-harness CLI counts shift by the 7 cells above (missing −7, partial +7 → CLI: 1 done / 41 partial / 61 missing / 2 absent).
+
+## Addendum 2 — 2026-12-11 CP2 threads/store (coordinator-verified)
+
+- **C-1 threads API: CLI n/a, Web partial (API done, no client UI yet), Desktop partial (local store done, desktop UI pending).** Cloud: migration 0033 + `/v1/threads` CRUD (10/10 flow tests, cross-workspace 404, cascade delete verified; live smoke signup→create→append→auto-title→list). Local: JSONL `SessionStore` + harness REPL resume/`/threads`/`/new`/`/rename`, headless `--resume`/`--no-persist` (133/133 CLI tests; live tsx smoke: 3 runs, one session, 6 messages read back).
+- Still missing within 4.1: fork, pin, search, export (cloud+local), thread→run linkage column, sync C-6. Journal completed (idx32 0032 backfilled + idx33) — fresh-migrate gap closed.
+- Next build order unchanged: ADR-0020 kill-switch propagation (C-7) → C-4 taxonomy enforcement (L2 kernel) → File Journal (H-6) → C-3/C-11/C-13 → desktop shell spike → sync/MDM.

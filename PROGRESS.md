@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — CP2 complete: cloud threads (0033) + harness session persistence; full verify exit 0
+
+- **Cloud threads (C-1 core):** migration 0033 (`threads`/`messages`, cascade, indexes) + journal backfilled (idx32 for 0032 — fresh-migrate gap closed — and idx33); `/v1/threads` CRUD workspace-scoped (auto-title, messageCount, cross-workspace 404). Flow 10/10 + installations regression 7/7; coordinator live smoke: signup→create→append (auto-title fired)→list total 1.
+- **Local session store:** JSONL `SessionStore` (`~/.agentstore/sessions/`, fold meta-updates, 0600, capped scans) + REPL boot resume/`/threads`/`/resume`/`/new`/`/rename` + headless `--resume`/`--no-persist`/`sessionId`. CLI suite **133/133** (110 preserved + 23 new); live tsx smoke: 3 headless runs resumed into one session, 6 messages read back.
+- **Verified:** root `pnpm verify` **exit 0**; ADR-0020 (revocation propagation) + ADR-0021 (local taxonomy) written proposed. Evidence: matrix Addendum 2.
+- Next (launched): ADR-0020 build — `GET /v1/devices/policy` + Local Core TTL fail-closed enforcement + CLI policy display. Then C-4/File Journal per matrix order.
+
 ## 2026-12-11 — Feature-complete clients program started: CP1 audit + CLI harness v1 building (owner go)
 
 - **Briefs received in chat** (Feature-Complete CLI/Desktop prompt + Phase 2 Master Prompt); `docs/inputs/` verified absent — recorded in ADR-0018 with precedence (F=features, P2=security/distribution), environment limits (Windows-only test host, no Rust/signing certs, disk 10.4 GB), and constants. Owner priority: CLI harness first, Desktop reuses same engine.

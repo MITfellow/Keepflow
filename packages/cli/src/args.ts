@@ -12,7 +12,7 @@ export interface ParsedArgs {
 }
 
 /** Flags that never consume the following token as a value. */
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["help", "h", "version", "v", "force", "json", "dry-run", "strict"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["help", "h", "version", "v", "force", "json", "dry-run", "strict", "no-persist"]);
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const positionals: string[] = [];
@@ -97,8 +97,8 @@ Usage:
   agentstore <validate|pack|submit|status|preview-link|test> [options]
   agentstore local <status|pair> [options]
   agentstore doctor [--json] [--strict]
-  agentstore [--agent ENTRY] [--mode plan|ask|edit|auto|restricted]
-  agentstore -p "<task>" [--agent ENTRY] [--mode M] [--output text|json|stream-json] [--max-steps N]
+  agentstore [--agent ENTRY] [--mode plan|ask|edit|auto|restricted] [--no-persist]
+  agentstore -p "<task>" [--agent ENTRY] [--mode M] [--output text|json|stream-json] [--max-steps N] [--resume IDPREFIX] [--no-persist]
   agentstore --help | --version
 
 Interactive harness (local in-process emulator, harness v1):
@@ -108,6 +108,12 @@ Interactive harness (local in-process emulator, harness v1):
                                               unless --mode auto (low-risk only);
                                               exit 0 ok, 1 failed, 2 usage,
                                               3 approval-blocked, 4 step budget exceeded
+  Sessions (ADR-0019): tasks are saved to JSONL sessions under
+  $AGENTSTORE_HOME/sessions (default ~/.agentstore/sessions); the REPL
+  resumes the latest session for the folder (/threads, /resume, /new,
+  /rename). -p creates a session or resumes one with --resume
+  <id-prefix> (JSON output reports sessionId). --no-persist (or
+  AGENTSTORE_NO_PERSIST=1) saves nothing.
 
 Portal commands (remote /dev/v1; --api-url/--token or
 $AGENTSTORE_API_URL/$AGENTSTORE_TOKEN):

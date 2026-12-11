@@ -7,6 +7,7 @@ import { getDb, pingDb } from "./db/client.js";
 import { registerRateLimit } from "./rateLimit.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCatalogRoutes } from "./routes/catalog.js";
+import { registerThreadRoutes } from "./routes/threads.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerKernelRoutes } from "./routes/kernel.js";
 import { registerGatewayRoutes } from "./routes/gateway.js";
@@ -169,6 +170,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerAuthRoutes(instance, config.databaseUrl);
     registerWorkspaceRoutes(instance, config.databaseUrl);
     registerCatalogRoutes(instance, config.databaseUrl);
+    registerThreadRoutes(instance, config.databaseUrl);
     registerSearchRoutes(instance, config.databaseUrl);
     registerKernelRoutes(instance, config.databaseUrl);
     registerGatewayRoutes(instance, config.databaseUrl);

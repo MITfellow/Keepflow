@@ -59,7 +59,7 @@ import {
   type HarnessMode,
   type SessionFactory,
 } from "./harness.js";
-import { readTrust, runRepl } from "./repl.js";
+import { readTrust, resolveAgentstoreHome, runRepl } from "./repl.js";
 import { parseEvalSuiteFile, runEvalSuite } from "./eval.js";
 import { initAgentProject } from "./init.js";
 import {
@@ -98,6 +98,8 @@ export interface CliDeps {
   stdoutStream?: NodeJS.WritableStream;
   sessionFactory?: SessionFactory;
   replHomeDir?: string;
+  /** Explicit session-store home (tests); falls back to replHomeDir/env. */
+  sessionHomeDir?: string;
   interruptEmitter?: { on(event: "SIGINT", listener: () => void): unknown };
 }
 
@@ -791,6 +793,13 @@ async function enterRepl(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<
     io.stderr(`error[invalid_argument]: --mode must be one of ${HARNESS_MODES.join("|")}, got ${modeRaw}`);
     return 2;
   }
+  if (parsed.flags.get("resume") === true) {
+    io.stderr("error[invalid_argument]: --resume needs a session id prefix");
+    return 2;
+  }
+  const resumeFlag = flagValue(parsed, "resume");
+  const noPersist =
+    flagBool(parsed, "no-persist") || (deps.env ?? process.env)["AGENTSTORE_NO_PERSIST"] === "1";
   const agentFlag = flagValue(parsed, "agent");
   return runRepl({
     stdin: deps.stdin ?? process.stdin,
@@ -802,6 +811,9 @@ async function enterRepl(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<
     ...(deps.sessionFactory !== undefined ? { sessionFactory: deps.sessionFactory } : {}),
     ...(deps.env !== undefined ? { env: deps.env } : {}),
     ...(deps.replHomeDir !== undefined ? { homeDir: deps.replHomeDir } : {}),
+    ...(deps.sessionHomeDir !== undefined ? { sessionHome: deps.sessionHomeDir } : {}),
+    persist: !noPersist,
+    ...(resumeFlag !== undefined ? { resume: resumeFlag } : {}),
     ...(deps.interruptEmitter !== undefined ? { interruptEmitter: deps.interruptEmitter } : {}),
   });
 }
@@ -810,7 +822,11 @@ async function cmdPrint(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<n
   const cwd = deps.cwd ?? process.cwd();
   const task = flagValue(parsed, "print");
   if (task === undefined || task.trim() === "") {
-    io.stderr("usage: agentstore -p \"<task>\" [--agent ENTRY] [--mode plan|ask|edit|auto|restricted] [--output text|json|stream-json] [--max-steps N]");
+    io.stderr("usage: agentstore -p \"<task>\" [--agent ENTRY] [--mode plan|ask|edit|auto|restricted] [--output text|json|stream-json] [--max-steps N] [--resume IDPREFIX] [--no-persist]");
+    return 2;
+  }
+  if (parsed.flags.get("resume") === true) {
+    io.stderr("error[invalid_argument]: --resume needs a session id prefix");
     return 2;
   }
   const modeRaw = flagValue(parsed, "mode");
@@ -849,6 +865,10 @@ async function cmdPrint(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<n
     mode = "restricted";
     io.stderr("notice: project not trusted (.agentstore/trust.json) — restricted mode; approvals denied. Run interactively to trust.");
   }
+  const env = deps.env ?? process.env;
+  const resumeFlag = flagValue(parsed, "resume");
+  const noPersist = flagBool(parsed, "no-persist") || env["AGENTSTORE_NO_PERSIST"] === "1";
+  const sessionHome = deps.sessionHomeDir ?? deps.replHomeDir ?? resolveAgentstoreHome(env);
   return runHeadless({
     task,
     entry: resolution.chosen,
@@ -857,7 +877,10 @@ async function cmdPrint(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<n
     output: outputRaw,
     ...(maxSteps !== undefined ? { maxSteps } : {}),
     ...(deps.sessionFactory !== undefined ? { sessionFactory: deps.sessionFactory } : {}),
-    ...(deps.env !== undefined ? { env: deps.env } : {}),
+    env,
+    sessionHome,
+    persist: !noPersist,
+    ...(resumeFlag !== undefined ? { resume: resumeFlag } : {}),
     io: { stdout: (t) => io.stdout(t), stderr: (t) => io.stderr(t) },
   });
 }
@@ -880,7 +903,13 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
         return 0;
       }
       if (parsed.flags.has("print")) return cmdPrint(parsed, io, deps);
-      if (flagValue(parsed, "agent") !== undefined || flagValue(parsed, "mode") !== undefined) {
+      if (
+        flagValue(parsed, "agent") !== undefined ||
+        flagValue(parsed, "mode") !== undefined ||
+        flagValue(parsed, "resume") !== undefined ||
+        parsed.flags.has("resume") ||
+        parsed.flags.has("no-persist")
+      ) {
         return enterRepl(parsed, io, deps);
       }
       io.stdout(HELP_ROOT);

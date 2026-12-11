@@ -24,6 +24,7 @@ import {
   type SessionTotals,
 } from "../src/harness.js";
 import { runRepl, writeTrust } from "../src/repl.js";
+import { getSession, listSessions } from "../src/session-store.js";
 
 const ESC = String.fromCharCode(27);
 
@@ -201,6 +202,9 @@ function startRepl(opts: {
   homeDir: string;
   sessions: FakeSession[];
   behaviour: FakeBehaviour;
+  persist?: boolean;
+  env?: Record<string, string | undefined>;
+  resume?: string;
 }): Rig {
   const input = new PassThrough();
   const output = new PassThrough();
@@ -216,7 +220,9 @@ function startRepl(opts: {
     cwd: opts.cwd,
     entry: opts.entry,
     homeDir: opts.homeDir,
-    env: {},
+    env: opts.env ?? {},
+    ...(opts.persist !== undefined ? { persist: opts.persist } : {}),
+    ...(opts.resume !== undefined ? { resume: opts.resume } : {}),
     nowIso: () => "2026-12-11T00:00:00.000Z",
     sessionFactory: fakeFactory(opts.sessions, opts.behaviour),
     interruptEmitter: interrupt as unknown as Parameters<typeof runRepl>[0]["interruptEmitter"],
@@ -317,10 +323,10 @@ describe("REPL scripted session", () => {
     const { cwd, entry, homeDir } = trustedProject();
     const sessions: FakeSession[] = [];
     const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: {} });
-    rig.input.write("/bogus\n/resume\n/quit\n");
+    rig.input.write("/bogus\n/undo\n/quit\n");
     expect(await rig.promise).toBe(0);
     expect(rig.text()).toContain("unknown command /bogus");
-    expect(rig.text()).toContain("/resume is not in harness v1");
+    expect(rig.text()).toContain("/undo is not in harness v1");
   }, 20_000);
 });
 
@@ -352,13 +358,13 @@ function captureIO(): { io: CliIO; out: string[]; err: string[] } {
 
 describe("headless -p via main()", () => {
   it("text mode exits 0 on completion", async () => {
-    const { cwd, entry } = trustedProject();
+    const { cwd, entry, homeDir } = trustedProject();
     const sessions: FakeSession[] = [];
     const { io, out } = captureIO();
     const code = await main(
       ["-p", "do it", "--agent", entry, "--output", "text"],
       io,
-      { cwd, env: {}, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
     );
     expect(code).toBe(0);
     expect(out.join("\n")).toContain("greet now");
@@ -366,25 +372,25 @@ describe("headless -p via main()", () => {
   }, 20_000);
 
   it("approval-blocked exits 3", async () => {
-    const { cwd, entry } = trustedProject();
+    const { cwd, entry, homeDir } = trustedProject();
     const sessions: FakeSession[] = [];
     const { io } = captureIO();
     const code = await main(
       ["-p", "do it", "--agent", entry],
       io,
-      { cwd, env: {}, isTTY: false, sessionFactory: fakeFactory(sessions, { approval: true, failOnDeny: true }) },
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, { approval: true, failOnDeny: true }) },
     );
     expect(code).toBe(3);
   }, 20_000);
 
   it("--output json prints only the final result JSON with available fields", async () => {
-    const { cwd, entry } = trustedProject();
+    const { cwd, entry, homeDir } = trustedProject();
     const sessions: FakeSession[] = [];
     const { io, out } = captureIO();
     const code = await main(
       ["-p", "do it", "--agent", entry, "--output", "json"],
       io,
-      { cwd, env: {}, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
     );
     expect(code).toBe(0);
     const body = JSON.parse(out.join("\n")) as Record<string, unknown>;
@@ -435,15 +441,190 @@ describe("headless -p via main()", () => {
   }, 20_000);
 
   it("sanitizeTerminal is applied to streamed titles (fake ANSI stripped)", async () => {
-    const { cwd, entry } = trustedProject();
+    const { cwd, entry, homeDir } = trustedProject();
     const sessions: FakeSession[] = [];
     const { io, out } = captureIO();
     await main(
       ["-p", "do it", "--agent", entry],
       io,
-      { cwd, env: {}, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
     );
     expect(out.join("\n")).not.toContain(ESC);
     expect(out.join("\n")).toContain("greet now");
+  }, 20_000);
+});
+
+describe("REPL session persistence (ADR-0019)", () => {
+  it("boot creates a session file; a task persists user + assistant messages (read back)", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: {} });
+    rig.input.write("persisted task\n/quit\n");
+    expect(await rig.promise).toBe(0);
+    expect(existsSync(path.join(homeDir, "sessions"))).toBe(true);
+    const metas = await listSessions(homeDir, { projectPath: cwd });
+    expect(metas).toHaveLength(1);
+    const meta = metas[0] as { id: string; title: string };
+    expect(rig.text()).toContain(`New session ${meta.id.slice(0, 8)}`);
+    const loaded = await getSession(homeDir, meta.id);
+    expect(loaded?.meta.title).toBe("persisted task");
+    expect(loaded?.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(loaded?.messages[0]?.body).toBe("persisted task");
+    expect(loaded?.messages[1]?.body).toContain("Hello world");
+    expect(loaded?.messages[1]?.runId).toBe("fake-run");
+  }, 20_000);
+
+  it("/new rotates to a fresh saved session; /threads and /rename work on it", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: {} });
+    rig.input.write("alpha task\n/threads\n/rename renamed title\n/new\nsecond task\n/quit\n");
+    expect(await rig.promise).toBe(0);
+    expect(rig.text()).toContain("sessions (newest first");
+    expect(rig.text()).toContain("alpha task");
+    expect(rig.text()).toContain('renamed to "renamed title"');
+    const metas = await listSessions(homeDir, { projectPath: cwd });
+    expect(metas).toHaveLength(2);
+    const byTitle = new Map(metas.map((m) => [m.title, m.id]));
+    expect(byTitle.has("renamed title")).toBe(true);
+    const second = await getSession(homeDir, byTitle.get("second task") as string);
+    expect(second?.messages.map((m) => m.body)).toEqual(["second task", expect.stringContaining("Hello world")]);
+    const first = await getSession(homeDir, byTitle.get("renamed title") as string);
+    expect(first?.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+  }, 20_000);
+
+  it("/resume <prefix> switches; the next task lands in the resumed session", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: {} });
+    rig.input.write("task one\n");
+    await waitForOutput(rig.text, "Hello world");
+    const bootMatch = /New session ([0-9a-f]{8})/.exec(rig.text());
+    expect(bootMatch).not.toBeNull();
+    const firstPrefix = (bootMatch as RegExpExecArray)[1] as string;
+    rig.input.write("/new\n");
+    await waitForOutput(rig.text, "fresh run context");
+    rig.input.write(`task two\n/resume ${firstPrefix}\ntask three\n/quit\n`);
+    expect(await rig.promise).toBe(0);
+    expect(rig.text()).toContain("— resumed");
+    const metas = await listSessions(homeDir, { projectPath: cwd });
+    expect(metas).toHaveLength(2);
+    const resumed = metas.find((m) => m.id.startsWith(firstPrefix));
+    expect(resumed).toBeDefined();
+    const resumedSession = await getSession(homeDir, (resumed as { id: string }).id);
+    const userBodies = (resumedSession?.messages ?? []).filter((m) => m.role === "user").map((m) => m.body);
+    expect(userBodies).toEqual(["task one", "task three"]);
+    const other = metas.find((m) => !m.id.startsWith(firstPrefix)) as { id: string };
+    const otherSession = await getSession(homeDir, other.id);
+    expect((otherSession?.messages ?? []).filter((m) => m.role === "user").map((m) => m.body)).toEqual(["task two"]);
+  }, 20_000);
+
+  it("--no-persist prints the boot notice once and creates no sessions dir", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: {}, persist: false });
+    rig.input.write("hello task\n/threads\n/quit\n");
+    expect(await rig.promise).toBe(0);
+    const notice = "Persistence off (--no-persist): this session will not be saved.";
+    expect(rig.text()).toContain(notice);
+    expect(rig.text().split(notice)).toHaveLength(2); // exactly once
+    expect(rig.text()).toContain("persistence off (--no-persist)");
+    expect(existsSync(path.join(homeDir, "sessions"))).toBe(false);
+    expect(sessions[0]?.tasks).toEqual(["hello task"]); // run still happened
+  }, 20_000);
+
+  it("approval denial persists a system message", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: { approval: true, failOnDeny: true } });
+    rig.input.write("do thing\n");
+    await waitForOutput(rig.text, "approval required");
+    rig.input.write("n\n");
+    await waitForOutput(rig.text, "run failed");
+    rig.input.write("/quit\n");
+    expect(await rig.promise).toBe(0);
+    const metas = await listSessions(homeDir, { projectPath: cwd });
+    expect(metas).toHaveLength(1);
+    const loaded = await getSession(homeDir, (metas[0] as { id: string }).id);
+    const systemBodies = (loaded?.messages ?? []).filter((m) => m.role === "system").map((m) => m.body);
+    expect(systemBodies.length).toBeGreaterThan(0);
+    expect(systemBodies.join("\n")).toContain("approval denied");
+  }, 20_000);
+});
+
+describe("headless session persistence via main() (ADR-0019)", () => {
+  it("json output gains sessionId; user + assistant persisted", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const { io, out } = captureIO();
+    const code = await main(
+      ["-p", "do it", "--agent", entry, "--output", "json"],
+      io,
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
+    );
+    expect(code).toBe(0);
+    const body = JSON.parse(out.join("\n")) as Record<string, unknown>;
+    expect(typeof body["sessionId"]).toBe("string");
+    const loaded = await getSession(homeDir, body["sessionId"] as string);
+    expect(loaded?.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(loaded?.messages[0]?.body).toBe("do it");
+    expect(loaded?.messages[1]?.runId).toBe("fake-run");
+  }, 20_000);
+
+  it("--no-persist → sessionId null and no sessions dir created", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const { io, out } = captureIO();
+    const code = await main(
+      ["-p", "do it", "--agent", entry, "--output", "json", "--no-persist"],
+      io,
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
+    );
+    expect(code).toBe(0);
+    const body = JSON.parse(out.join("\n")) as Record<string, unknown>;
+    expect(body["sessionId"]).toBeNull();
+    expect(existsSync(path.join(homeDir, "sessions"))).toBe(false);
+  }, 20_000);
+
+  it("--resume <prefix> appends to the same session", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const first = captureIO();
+    await main(
+      ["-p", "first task", "--agent", entry, "--output", "json"],
+      first.io,
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
+    );
+    const firstBody = JSON.parse(first.out.join("\n")) as Record<string, unknown>;
+    const sessionId = firstBody["sessionId"] as string;
+    const second = captureIO();
+    const code = await main(
+      ["-p", "second task", "--agent", entry, "--output", "json", "--resume", sessionId.slice(0, 8)],
+      second.io,
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
+    );
+    expect(code).toBe(0);
+    const secondBody = JSON.parse(second.out.join("\n")) as Record<string, unknown>;
+    expect(secondBody["sessionId"]).toBe(sessionId);
+    const loaded = await getSession(homeDir, sessionId);
+    expect(loaded?.messages.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
+    expect((loaded?.messages ?? []).filter((m) => m.role === "user").map((m) => m.body)).toEqual([
+      "first task",
+      "second task",
+    ]);
+  }, 20_000);
+
+  it("--resume with an unknown prefix exits 2 and starts no run", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const { io, err } = captureIO();
+    const code = await main(
+      ["-p", "do it", "--agent", entry, "--resume", "deadbeef"],
+      io,
+      { cwd, env: { AGENTSTORE_HOME: homeDir }, isTTY: false, sessionFactory: fakeFactory(sessions, {}) },
+    );
+    expect(code).toBe(2);
+    expect(err.join("\n")).toContain("not found");
+    expect(sessions).toHaveLength(0);
   }, 20_000);
 });

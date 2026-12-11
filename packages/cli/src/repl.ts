@@ -28,6 +28,9 @@ import {
   isHarnessMode,
   resolveHarnessEntry,
   sanitizeTerminal,
+  sessionAssistantBody,
+  sessionDenialBody,
+  sessionSystemBody,
   type ApprovalOutcome,
   type ApprovalRequestView,
   type HarnessMode,
@@ -35,6 +38,18 @@ import {
   type SendTaskHandlers,
   type SessionFactory,
 } from "./harness.js";
+import {
+  appendMessage as appendSessionMessage,
+  createSession as createPersistedSession,
+  findSessionIdMatches,
+  getSession as getPersistedSession,
+  listSessions,
+  renameSession,
+  resolveSessionId,
+  resumeLatest,
+  updateSessionMeta,
+  type SessionMeta,
+} from "./session-store.js";
 
 const ESC_CHAR = String.fromCharCode(27);
 
@@ -110,6 +125,16 @@ export interface ReplDeps {
   env?: Record<string, string | undefined>;
   /** Explicit data dir; else $AGENTSTORE_HOME or ~/.agentstore. */
   homeDir?: string;
+  /**
+   * Session persistence (ADR-0019): on by default. `persist:false` (the
+   * CLI maps --no-persist / AGENTSTORE_NO_PERSIST=1 here) prints the
+   * boot notice once and skips every store call. `sessionHome`
+   * overrides the store dir (defaults to `homeDir` resolution above).
+   */
+  persist?: boolean;
+  sessionHome?: string;
+  /** Boot by resuming the persisted session with this unique id prefix. */
+  resume?: string;
   /** Extra Ctrl-C source (tests); production passes process. */
   interruptEmitter?: InterruptSource;
   /** /doctor text; default runs the existing doctor checks. */
@@ -119,7 +144,7 @@ export interface ReplDeps {
 }
 
 const NOT_IN_V1 = new Set([
-  "resume", "undo", "diff", "compact", "rewind", "fork", "export",
+  "undo", "diff", "compact", "rewind", "fork", "export",
   "model", "config", "mcp", "memory", "review", "share", "login",
   "logout", "plugin", "plugins", "commit", "branch", "init",
 ]);
@@ -128,10 +153,14 @@ const REPL_HELP = [
   "harness v1 commands:",
   "  <task text>            run a task (end a line with \\ to continue)",
   "  /help                  this help",
-  "  /new                   fresh session (new run context)",
+  "  /new                   fresh session (new run context; new saved session)",
+  "  /threads               list saved sessions (newest first; * = current)",
+  "  /resume <id-prefix>    continue a saved session (see /threads)",
+  "  /rename <title>        rename the current saved session",
   "  /clear                 clear the screen (TTY only)",
   "  /agent                 list flagship agent candidates",
-  "  /agent <entry>         use <entry> for the next task",
+  "  /agent <entry>         use <entry> for the next task (keeps the same",
+  "                         saved session; its agent entry is updated)",
   "  /mode [plan|ask|edit|auto|restricted]   show or set approval mode (CLI policy v1)",
   "  /cost                  session totals from run records",
   "  /doctor                environment checks",
@@ -315,6 +344,46 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
     // history stays best-effort
   }
 
+  // --- Session persistence (ADR-0019): JSONL store, on by default ---
+  const persistRequested =
+    deps.persist !== undefined ? deps.persist : env["AGENTSTORE_NO_PERSIST"] !== "1";
+  let persistEnabled = persistRequested;
+  const sessionHome = deps.sessionHome ?? homeDir;
+  let persistedMeta: SessionMeta | null = null;
+  let persistWarned = false;
+  const quotedTitle = (m: SessionMeta): string => (m.title === "" ? '"(untitled)"' : `"${m.title}"`);
+  const persistAppend = async (msg: {
+    role: "user" | "assistant" | "system";
+    body: string;
+    runId?: string;
+  }): Promise<void> => {
+    if (!persistEnabled || persistedMeta === null) return;
+    try {
+      await appendSessionMessage(sessionHome, persistedMeta.id, msg);
+    } catch (err) {
+      // Fail soft like history: warn once, then stop saving (never crash a task).
+      persistEnabled = false;
+      if (!persistWarned) {
+        persistWarned = true;
+        print(
+          `warning: session persistence failed (${err instanceof Error ? err.message : String(err)}); continuing without saving messages`,
+        );
+      }
+    }
+  };
+  const persistMetaUpdate = async (patch: {
+    title?: string;
+    mode?: string;
+    agentEntry?: string;
+  }): Promise<void> => {
+    if (!persistEnabled || persistedMeta === null) return;
+    try {
+      persistedMeta = await updateSessionMeta(sessionHome, persistedMeta.id, patch);
+    } catch {
+      // best-effort bookkeeping; the run itself is unaffected
+    }
+  };
+
   const factory: SessionFactory = deps.sessionFactory ?? createHarnessSession;
   const openSession = async (entry: string): Promise<HarnessSession> => {
     const created = await factory({
@@ -341,6 +410,47 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
 
   print(`agentstore harness v1 — agent: ${currentEntry}`);
   print(`mode: ${mode} (CLI-side policy v1; /mode to change, /help for commands)`);
+
+  // Boot persistence: resume the latest session for this project (or the
+  // --resume target), else create a fresh one. Printed exactly once.
+  if (!persistRequested) {
+    print("Persistence off (--no-persist): this session will not be saved.");
+  } else {
+    try {
+      if (deps.resume !== undefined && deps.resume !== "") {
+        const resolved = await resolveSessionId(sessionHome, deps.resume);
+        const loaded = resolved !== null ? await getPersistedSession(sessionHome, resolved) : null;
+        if (loaded !== null) {
+          persistedMeta = loaded.meta;
+        } else {
+          print(`error: session "${deps.resume}" not found — starting a new session (see /threads)`);
+        }
+      } else {
+        persistedMeta = await resumeLatest(sessionHome, cwd);
+      }
+      if (persistedMeta === null) {
+        persistedMeta = await createPersistedSession(sessionHome, {
+          agentEntry: currentEntry,
+          projectPath: cwd,
+          mode,
+        });
+        print(`New session ${persistedMeta.id.slice(0, 8)} — type a task, /help for commands`);
+      } else {
+        if (persistedMeta.agentEntry !== currentEntry) {
+          await persistMetaUpdate({ agentEntry: currentEntry });
+        }
+        print(
+          `Session ${persistedMeta.id.slice(0, 8)} ${quotedTitle(persistedMeta)} — /threads to list, /new for a fresh session`,
+        );
+      }
+    } catch (err) {
+      persistEnabled = false;
+      persistedMeta = null;
+      print(
+        `warning: session persistence unavailable (${err instanceof Error ? err.message : String(err)}); continuing without saving`,
+      );
+    }
+  }
 
   const approvalHandler = async (approval: ApprovalRequestView): Promise<ApprovalOutcome | "denied"> => {
     reader.discardQueued();
@@ -401,12 +511,15 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
         session = await openSession(nextEntry);
         currentEntry = nextEntry;
         print(`agent switched to ${nextEntry} (new session)`);
+        // Same saved session continues; only its agent entry changes.
+        await persistMetaUpdate({ agentEntry: nextEntry });
       } catch (err) {
         print(`error: could not start session for ${nextEntry}: ${err instanceof Error ? err.message : String(err)}`);
         return;
       }
     }
     appendHistoryBestEffort(homeDir, taskText);
+    await persistAppend({ role: "user", body: taskText });
     phase = "run";
     const handlers: SendTaskHandlers = {
       onEvent: (event) => {
@@ -423,6 +536,27 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
       const result = viaSteer
         ? await session.steer(taskText, handlers)
         : await session.sendTask(taskText, handlers);
+      if (result.status === "completed") {
+        await persistAppend({
+          role: "assistant",
+          body: sessionAssistantBody(result.output),
+          runId: result.runId,
+        });
+      } else {
+        await persistAppend({
+          role: "system",
+          body: sessionSystemBody(result.error, result.status),
+          runId: result.runId,
+        });
+      }
+      const deniedIds = result.approvals.filter((a) => a.decision === "denied").map((a) => a.approvalId);
+      if (deniedIds.length > 0) {
+        await persistAppend({
+          role: "system",
+          body: sessionDenialBody(deniedIds),
+          runId: result.runId,
+        });
+      }
       if (result.status === "completed" && result.output !== undefined) {
         const text = typeof result.output === "string" ? result.output : JSON.stringify(result.output, null, 2);
         print(text);
@@ -432,7 +566,9 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
         print(`run ${result.status}`);
       }
     } catch (err) {
-      print(`error: run failed to start/complete: ${err instanceof Error ? err.message : String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      await persistAppend({ role: "system", body: sessionSystemBody({ message }, "run failed") });
+      print(`error: run failed to start/complete: ${message}`);
     } finally {
       phase = "idle";
     }
@@ -476,6 +612,22 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
         try {
           session = await openSession(currentEntry);
           print("new session (fresh run context; project approvals kept)");
+          if (persistRequested) {
+            try {
+              persistedMeta = await createPersistedSession(sessionHome, {
+                agentEntry: currentEntry,
+                projectPath: cwd,
+                mode,
+              });
+              persistEnabled = true;
+              print(`New session ${persistedMeta.id.slice(0, 8)} — type a task, /help for commands`);
+            } catch (err) {
+              persistedMeta = null;
+              print(
+                `warning: could not create a saved session (${err instanceof Error ? err.message : String(err)}); continuing without saving`,
+              );
+            }
+          }
         } catch (err) {
           print(`error: could not start a fresh session: ${err instanceof Error ? err.message : String(err)}`);
           session = null;
@@ -517,6 +669,7 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
         }
         mode = rest;
         session?.setMode(mode);
+        await persistMetaUpdate({ mode });
         print(`mode: ${mode} (CLI-side policy v1, switchable)`);
         continue;
       }
@@ -554,6 +707,82 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
         }
         print("steer = stop current run + start new task (harness v1; no in-place steering)");
         await runTask(rest, true);
+        continue;
+      }
+      if (cmd === "threads") {
+        if (!persistRequested) {
+          print("sessions: persistence off (--no-persist); no sessions are being saved");
+          continue;
+        }
+        try {
+          const metas = await listSessions(sessionHome, { limit: 50 });
+          if (metas.length === 0) {
+            print("sessions: (none)");
+          } else {
+            print("sessions (newest first; * current):");
+            for (const m of metas) {
+              const marker = persistedMeta !== null && m.id === persistedMeta.id ? " *" : "";
+              const arch = m.status === "archived" ? " [archived]" : "";
+              const title = m.title === "" ? "(untitled)" : m.title;
+              print(`  ${m.id.slice(0, 8)}  ${title}  ${m.updatedAt}${arch}${marker}`);
+            }
+          }
+        } catch (err) {
+          print(`error: could not list sessions: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        continue;
+      }
+      if (cmd === "resume") {
+        if (!persistRequested) {
+          print("sessions: persistence off (--no-persist); /resume unavailable");
+          continue;
+        }
+        if (rest === "") {
+          print("usage: /resume <id-prefix>  (see /threads)");
+          continue;
+        }
+        const resolved = await resolveSessionId(sessionHome, rest).catch(() => null);
+        if (resolved === null) {
+          const matches = await findSessionIdMatches(sessionHome, rest).catch(() => [] as string[]);
+          if (matches.length > 1) {
+            print(`error: session prefix "${rest}" is ambiguous (${matches.length} matches) — be more specific (see /threads)`);
+          } else {
+            print(`error: no session matches "${rest}" — see /threads`);
+          }
+          continue;
+        }
+        const loaded = await getPersistedSession(sessionHome, resolved).catch(() => null);
+        if (loaded === null) {
+          print(`error: session "${rest}" could not be loaded`);
+          continue;
+        }
+        persistedMeta = loaded.meta;
+        persistEnabled = true;
+        if (persistedMeta.agentEntry !== currentEntry) {
+          await persistMetaUpdate({ agentEntry: currentEntry });
+        }
+        print(`Session ${persistedMeta.id.slice(0, 8)} ${quotedTitle(persistedMeta)} — resumed`);
+        continue;
+      }
+      if (cmd === "rename") {
+        if (!persistRequested) {
+          print("sessions: persistence off (--no-persist); nothing is being saved");
+          continue;
+        }
+        if (rest === "") {
+          print("usage: /rename <title>  (sets the current session's title)");
+          continue;
+        }
+        if (persistedMeta === null) {
+          print("error: no active saved session to rename");
+          continue;
+        }
+        try {
+          persistedMeta = await renameSession(sessionHome, persistedMeta.id, rest);
+          print(`session ${persistedMeta.id.slice(0, 8)} renamed to "${rest}"`);
+        } catch (err) {
+          print(`error: could not rename session: ${err instanceof Error ? err.message : String(err)}`);
+        }
         continue;
       }
       if (NOT_IN_V1.has(cmd)) {
