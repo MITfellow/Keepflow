@@ -14,6 +14,12 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { loadConfig, type LocalCoreConfig } from "../src/config.js";
 import { createLocalCoreServer } from "../src/server.js";
+import {
+  countLocalSessionFiles,
+  getLocalSession,
+  listLocalSessions,
+  resolveSessionsDir,
+} from "../src/sessions.js";
 import { LocalConfigStore } from "../src/store.js";
 
 /* ------------------------------ test harness ------------------------------ */
@@ -43,23 +49,28 @@ interface CoreHandle {
   rootDir: string;
   dataDir: string;
   agentsDir: string;
+  agentstoreHome: string;
+  sessionsDir: string;
   config: LocalCoreConfig;
   store: LocalConfigStore;
   port: number;
 }
 
 async function startCore(
-  overrides: { cloudBaseUrl?: string; agentsDirs?: string[] } = {},
+  overrides: { cloudBaseUrl?: string; agentsDirs?: string[]; sessionsDir?: string } = {},
 ): Promise<CoreHandle> {
   const rootDir = await mkdtemp(path.join(tmpdir(), "as-local-core-"));
   const dataDir = path.join(rootDir, "data");
   const agentsDir = path.join(rootDir, "agents");
   await mkdir(agentsDir, { recursive: true });
+  const agentstoreHome = path.join(rootDir, "agentstore-home");
+  const sessionsDir = overrides.sessionsDir ?? path.join(agentstoreHome, "sessions");
   const config: LocalCoreConfig = {
     port: 0,
     cloudBaseUrl: overrides.cloudBaseUrl ?? `http://127.0.0.1:${await closedPort()}`,
     dataDir,
     agentsDirs: overrides.agentsDirs ?? [agentsDir],
+    sessionsDir,
   };
   const store = new LocalConfigStore(dataDir);
   await store.load();
@@ -71,7 +82,7 @@ async function startCore(
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(rootDir, { recursive: true, force: true });
   });
-  return { rootDir, dataDir, agentsDir, config, store, port };
+  return { rootDir, dataDir, agentsDir, agentstoreHome, sessionsDir, config, store, port };
 }
 
 interface RecordedCloudRequest {
@@ -233,6 +244,56 @@ async function pairOk(
     headers: { "x-agentstore-core": "1", "content-type": "application/json" },
     body: JSON.stringify(cloudBaseUrl !== undefined ? { token, cloudBaseUrl } : { token }),
   });
+}
+
+/* ------------------------------ session fixtures ------------------------------ */
+
+const SESSION_ID_A = "11111111-1111-4111-8111-111111111111";
+const SESSION_ID_B = "22222222-2222-4222-8222-222222222222";
+const SESSION_ID_CORRUPT = "44444444-4444-4444-8444-444444444444";
+const SESSION_ID_UNKNOWN = "99999999-9999-4999-8999-999999999999";
+
+function sessionMetaLine(
+  id: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    kind: "meta",
+    id,
+    title: "",
+    agentEntry: "agent.ts",
+    projectPath: "/work/project-a",
+    mode: "ask",
+    status: "active",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function sessionMessageLine(
+  n: number,
+  role: string,
+  body: string,
+): Record<string, unknown> {
+  return {
+    kind: "message",
+    id: `msg-${n}`,
+    role,
+    body,
+    runId: null,
+    ts: "2026-01-01T00:00:01.000Z",
+  };
+}
+
+async function writeSessionFile(
+  core: CoreHandle,
+  id: string,
+  lines: unknown[],
+): Promise<void> {
+  await mkdir(core.sessionsDir, { recursive: true });
+  const text = `${lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n")}\n`;
+  await writeFile(path.join(core.sessionsDir, `${id}.jsonl`), text, "utf8");
 }
 
 /* ------------------------------ config ------------------------------ */
@@ -706,5 +767,197 @@ describe("Local Core HTTP contract", () => {
     expect(Number.isNaN(fetchedAt)).toBe(false);
     expect(Number.isNaN(expiresAt)).toBe(false);
     expect(expiresAt).toBeGreaterThan(fetchedAt);
+  });
+});
+
+/* ------------------------------ local sessions (threads view) ------------------------------ */
+
+describe("local sessions (threads view)", () => {
+  it("GET /v1/sessions folds meta-updates, sorts by updatedAt desc, counts messages, honors limit", async () => {
+    const core = await startCore();
+    await writeSessionFile(core, SESSION_ID_A, [
+      sessionMetaLine(SESSION_ID_A, { title: "Original title" }),
+      sessionMessageLine(1, "user", "first"),
+      sessionMessageLine(2, "assistant", "second"),
+      { kind: "meta-update", title: "Renamed thread", ts: "2026-01-02T00:00:00.000Z" },
+    ]);
+    await writeSessionFile(core, SESSION_ID_B, [
+      sessionMetaLine(SESSION_ID_B, {
+        title: "Newer thread",
+        projectPath: "/work/project-b",
+        createdAt: "2026-01-03T00:00:00.000Z",
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      }),
+      sessionMessageLine(3, "user", "only"),
+    ]);
+
+    const res = await rawRequest(core.port, { path: "/v1/sessions" });
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    const body = jsonRecord(res.json);
+    expect(body["total"]).toBe(2);
+    expect(body["skipped"]).toBe(0);
+    const sessions = body["sessions"] as Array<Record<string, unknown>>;
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).toMatchObject({
+      id: SESSION_ID_B,
+      title: "Newer thread",
+      projectPath: "/work/project-b",
+      status: "active",
+      updatedAt: "2026-01-03T00:00:00.000Z",
+      messageCount: 1,
+    });
+    expect(sessions[1]).toMatchObject({
+      id: SESSION_ID_A,
+      title: "Renamed thread",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      messageCount: 2,
+    });
+
+    const limited = await rawRequest(core.port, { path: "/v1/sessions?limit=1" });
+    expect(limited.status).toBe(200);
+    const limitedBody = jsonRecord(limited.json);
+    expect(limitedBody["total"]).toBe(2);
+    const limitedSessions = limitedBody["sessions"] as Array<Record<string, unknown>>;
+    expect(limitedSessions).toHaveLength(1);
+    expect(limitedSessions[0]?.["id"]).toBe(SESSION_ID_B);
+  });
+
+  it("listLocalSessions skips corrupt files and returns empty for a missing dir", async () => {
+    const core = await startCore();
+    expect(await listLocalSessions(core.sessionsDir)).toEqual({
+      sessions: [],
+      total: 0,
+      skipped: 0,
+    });
+
+    await writeSessionFile(core, SESSION_ID_CORRUPT, ["{not json", "also not json"]);
+    expect(await listLocalSessions(core.sessionsDir)).toEqual({
+      sessions: [],
+      total: 0,
+      skipped: 1,
+    });
+    // The corrupt file is still a file for the cheap status count.
+    expect(await countLocalSessionFiles(core.sessionsDir)).toBe(1);
+  });
+
+  it("GET /v1/sessions/:id returns folded messages with long bodies cut at 4000 chars", async () => {
+    const core = await startCore();
+    await writeSessionFile(core, SESSION_ID_A, [
+      sessionMetaLine(SESSION_ID_A, { title: "Detail thread" }),
+      sessionMessageLine(1, "user", "short"),
+      sessionMessageLine(2, "assistant", "x".repeat(5000)),
+      sessionMessageLine(3, "system", "a note"),
+      { kind: "meta-update", status: "archived", ts: "2026-01-04T00:00:00.000Z" },
+    ]);
+
+    const res = await rawRequest(core.port, { path: `/v1/sessions/${SESSION_ID_A}` });
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    const body = jsonRecord(res.json);
+    expect(body).toMatchObject({
+      id: SESSION_ID_A,
+      title: "Detail thread",
+      status: "archived",
+      updatedAt: "2026-01-04T00:00:00.000Z",
+      truncated: true,
+    });
+    const messages = body["messages"] as Array<Record<string, unknown>>;
+    expect(messages).toHaveLength(3);
+    expect(messages.map((m) => m["role"])).toEqual(["user", "assistant", "system"]);
+    expect(messages[0]?.["body"]).toBe("short");
+    expect(messages[0]?.["truncated"]).toBe(false);
+    expect(messages[1]?.["body"]).toBe("x".repeat(4000));
+    expect((messages[1]?.["body"] as string).length).toBe(4000);
+    expect(messages[1]?.["truncated"]).toBe(true);
+    expect(messages[2]?.["body"]).toBe("a note");
+  });
+
+  it("GET /v1/sessions/:id caps messages at 200 and flags truncation beyond the cap", async () => {
+    const core = await startCore();
+    const lines: unknown[] = [sessionMetaLine(SESSION_ID_A, { title: "Long thread" })];
+    for (let i = 0; i < 205; i += 1) {
+      lines.push(sessionMessageLine(i, "user", `message ${i}`));
+    }
+    await writeSessionFile(core, SESSION_ID_A, lines);
+
+    const res = await rawRequest(core.port, { path: `/v1/sessions/${SESSION_ID_A}` });
+    expect(res.status).toBe(200);
+    const body = jsonRecord(res.json);
+    expect(body["truncated"]).toBe(true);
+    const messages = body["messages"] as Array<Record<string, unknown>>;
+    expect(messages).toHaveLength(200);
+    expect(messages[0]?.["body"]).toBe("message 0");
+    expect(messages[199]?.["body"]).toBe("message 199");
+  });
+
+  it("GET /v1/sessions/:id is 404 session_not_found for bad and unknown ids", async () => {
+    const core = await startCore();
+    await writeSessionFile(core, SESSION_ID_A, [sessionMetaLine(SESSION_ID_A)]);
+
+    const badId = await rawRequest(core.port, { path: "/v1/sessions/not-a-uuid" });
+    expect(badId.status).toBe(404);
+    expect(errorCode(badId.json)).toBe("session_not_found");
+
+    const traversal = await rawRequest(core.port, { path: "/v1/sessions/%2e%2e%2fetc" });
+    expect(traversal.status).toBe(404);
+    expect(errorCode(traversal.json)).toBe("session_not_found");
+
+    // A literal ../ segment is normalized away by URL parsing before
+    // routing; either way the response is 404 and nothing is read.
+    const literalTraversal = await rawRequest(core.port, { path: "/v1/sessions/../etc" });
+    expect(literalTraversal.status).toBe(404);
+
+    const unknown = await rawRequest(core.port, { path: `/v1/sessions/${SESSION_ID_UNKNOWN}` });
+    expect(unknown.status).toBe(404);
+    expect(errorCode(unknown.json)).toBe("session_not_found");
+  });
+
+  it("GET /v1/status sessions.count counts .jsonl files without needing valid bodies", async () => {
+    const core = await startCore();
+    const before = await rawRequest(core.port, { path: "/v1/status" });
+    expect(before.status).toBe(200);
+    expect(jsonRecord(before.json)["sessions"]).toEqual({ count: 0 });
+
+    await writeSessionFile(core, SESSION_ID_A, [sessionMetaLine(SESSION_ID_A)]);
+    await writeSessionFile(core, SESSION_ID_CORRUPT, ["{corrupt"]);
+    await writeSessionFile(core, SESSION_ID_B, [sessionMetaLine(SESSION_ID_B)]);
+
+    const after = await rawRequest(core.port, { path: "/v1/status" });
+    expect(after.status).toBe(200);
+    expect(jsonRecord(after.json)["sessions"]).toEqual({ count: 3 });
+  });
+
+  it("resolveSessionsDir honors AGENTSTORE_HOME and defaults to ~/.agentstore/sessions", async () => {
+    const core = await startCore();
+    const envHome = path.join(core.rootDir, "custom-home");
+    expect(resolveSessionsDir({ AGENTSTORE_HOME: envHome })).toBe(
+      path.join(path.resolve(envHome), "sessions"),
+    );
+    expect(resolveSessionsDir({})).toBe(path.join(homedir(), ".agentstore", "sessions"));
+    expect(loadConfig({ AGENTSTORE_HOME: envHome }).sessionsDir).toBe(
+      path.join(path.resolve(envHome), "sessions"),
+    );
+
+    // Direct reader guards: traversal-shaped and missing ids are null.
+    expect(await getLocalSession(core.sessionsDir, "../etc")).toBeNull();
+    expect(await getLocalSession(core.sessionsDir, SESSION_ID_UNKNOWN)).toBeNull();
+  });
+
+  it("shell contains the Threads section and app.js loads sessions and transcripts", async () => {
+    const core = await startCore();
+    const shell = await rawRequest(core.port, { path: "/" });
+    expect(shell.status).toBe(200);
+    expect(shell.text).toContain("Threads on this device");
+    expect(shell.text).toContain('id="sessions-list"');
+    expect(shell.text).toContain('id="session-transcript"');
+
+    const js = await rawRequest(core.port, { path: "/app.js" });
+    expect(js.status).toBe(200);
+    expect(js.text).toContain("/v1/sessions");
+    expect(js.text).toContain("/v1/sessions/");
+    expect(js.text).toContain(
+      "No saved sessions yet. Run `agentstore` in a project folder and your threads will appear here.",
+    );
   });
 });

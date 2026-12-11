@@ -20,6 +20,11 @@ import type { AddressInfo } from "node:net";
 
 import type { LocalCoreConfig } from "./config.js";
 import { normalizeCloudBaseUrl } from "./config.js";
+import {
+  countLocalSessionFiles,
+  getLocalSession,
+  listLocalSessions,
+} from "./sessions.js";
 import type { LocalConfigStore } from "./store.js";
 import { APP_CSS, APP_JS, SHELL_HTML } from "./ui.js";
 
@@ -418,9 +423,11 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
 
     if (method === "GET" && pathname === "/v1/status") {
       const cloudBaseUrl = effectiveCloudBaseUrl(config, store);
-      const [cloudReachable, projects] = await Promise.all([
+      const [cloudReachable, projects, sessionCount] = await Promise.all([
         probeCloudReachable(cloudBaseUrl),
         scanLocalAgents(config.agentsDirs),
+        // Directory entries only (no file reads) so status stays cheap.
+        countLocalSessionFiles(config.sessionsDir),
       ]);
       sendJson(res, 200, {
         paired: store.isPaired(),
@@ -428,6 +435,7 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
         cloudReachable,
         localAgents: projects.length,
         policy: devicePolicyStatus(store),
+        sessions: { count: sessionCount },
       });
       return;
     }
@@ -444,6 +452,35 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
 
     if (method === "GET" && pathname === "/v1/local-agents") {
       sendJson(res, 200, await scanLocalAgents(config.agentsDirs));
+      return;
+    }
+
+    // Read-only threads view over the CLI session store (ADR-0019).
+    // GETs like /v1/local-agents: Host allowlist above applies, no
+    // core header needed, and nothing here ever writes to the store.
+    if (method === "GET" && pathname === "/v1/sessions") {
+      const rawLimit = url.searchParams.get("limit");
+      const limit = rawLimit === null ? undefined : Number(rawLimit);
+      sendJson(res, 200, await listLocalSessions(config.sessionsDir, { limit }));
+      return;
+    }
+
+    const sessionMatch =
+      method === "GET" ? pathname.match(/^\/v1\/sessions\/([^/]+)$/) : null;
+    if (sessionMatch !== null) {
+      let sessionId = "";
+      try {
+        sessionId = decodeURIComponent(sessionMatch[1] ?? "");
+      } catch {
+        sendError(res, 404, "session_not_found", "No saved session with that id on this device.");
+        return;
+      }
+      const session = await getLocalSession(config.sessionsDir, sessionId);
+      if (session === null) {
+        sendError(res, 404, "session_not_found", "No saved session with that id on this device.");
+        return;
+      }
+      sendJson(res, 200, session);
       return;
     }
 

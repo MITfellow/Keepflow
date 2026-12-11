@@ -63,6 +63,18 @@ export const SHELL_HTML = `<!doctype html>
     </section>
   </div>
 
+  <section class="panel" aria-labelledby="sessions-heading">
+    <h2 id="sessions-heading">Threads on this device</h2>
+    <p id="sessions-state" role="status" aria-live="polite">Loading threads…</p>
+    <ul id="sessions-list" class="agent-list"></ul>
+    <div id="session-transcript" hidden>
+      <h3 id="session-transcript-title" class="transcript-title">Transcript</h3>
+      <p id="session-transcript-note" role="status" aria-live="polite" hidden>Part of this transcript was shortened to keep this page responsive.</p>
+      <p id="session-transcript-state" role="status" aria-live="polite"></p>
+      <div id="session-messages"></div>
+    </div>
+  </section>
+
   <p class="fine-print">Your paired token stays on this machine. This page never displays it, and the Local Core never logs it. Removing the token is a pairing change in the terminal; nothing here runs agents locally.</p>
 </main>
 <script src="/app.js" defer></script>
@@ -130,6 +142,26 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 .agent-list li { padding: 0.625rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .agent-list li:first-child { border-top: 0; padding-top: 0; }
 .agent-path { color: var(--muted); font-size: 0.875rem; display: block; overflow-wrap: anywhere; }
+
+.session-open {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.375rem 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.session-open:hover { text-decoration: underline; }
+.transcript-title { font-size: 1rem; margin: 1rem 0 0.5rem; }
+.session-message { padding: 0.625rem 0; border-top: 1px solid var(--border); }
+.session-role { font-weight: 600; display: block; }
+.session-body { margin: 0.25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-truncated { color: var(--muted); font-size: 0.875rem; }
 
 .button {
   min-height: 44px;
@@ -290,6 +322,121 @@ async function loadLocalAgents() {
   }
 }
 
+function sessionTitle(item) {
+  return item && typeof item.title === "string" && item.title.length > 0 ? item.title : "(untitled)";
+}
+
+function projectBasename(value) {
+  if (typeof value !== "string" || value.length === 0) return "Unknown project";
+  var backslash = String.fromCharCode(92);
+  var parts = value.split(backslash).join("/").split("/").filter(function (part) {
+    return part.length > 0;
+  });
+  return parts.length > 0 ? parts[parts.length - 1] : value;
+}
+
+function sessionDate(value) {
+  if (typeof value !== "string" || value.length === 0) return "Unknown date";
+  var parsed = new Date(value);
+  return isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+}
+
+function roleLabel(role) {
+  if (role === "user") return "User";
+  if (role === "assistant") return "Assistant";
+  if (role === "system") return "System";
+  return typeof role === "string" && role.length > 0 ? role : "Message";
+}
+
+async function loadSessionTranscript(item) {
+  var panel = byId("session-transcript");
+  var messagesEl = byId("session-messages");
+  panel.hidden = false;
+  messagesEl.textContent = "";
+  byId("session-transcript-note").hidden = true;
+  setText("session-transcript-title", sessionTitle(item));
+  setText("session-transcript-state", "Loading transcript…");
+  var id = item && typeof item.id === "string" ? item.id : "";
+  if (id.length === 0) {
+    setText("session-transcript-state", "This thread cannot be opened because it has no id. Choose “Check again” to retry.");
+    return;
+  }
+  try {
+    var payload = await fetchJson("/v1/sessions/" + encodeURIComponent(id));
+    if (!payload || typeof payload !== "object" || !Array.isArray(payload.messages)) {
+      setText("session-transcript-state", "This transcript was not understood. Choose “Check again” to retry.");
+      return;
+    }
+    setText("session-transcript-title", sessionTitle(payload));
+    setText("session-transcript-state", payload.messages.length === 0 ? "This thread has no messages yet." : "");
+    byId("session-transcript-note").hidden = !payload.truncated;
+    payload.messages.forEach(function (message) {
+      var wrap = document.createElement("div");
+      wrap.className = "session-message";
+      var role = document.createElement("span");
+      role.className = "session-role";
+      role.textContent = roleLabel(message && message.role);
+      var body = document.createElement("p");
+      body.className = "session-body";
+      body.textContent = message && typeof message.body === "string" ? message.body : "";
+      wrap.appendChild(role);
+      wrap.appendChild(body);
+      if (message && message.truncated) {
+        var shortened = document.createElement("span");
+        shortened.className = "session-truncated";
+        shortened.textContent = "(shortened)";
+        wrap.appendChild(shortened);
+      }
+      messagesEl.appendChild(wrap);
+    });
+  } catch (err) {
+    setText("session-transcript-state", "Could not load this transcript: " + err.message);
+  }
+}
+
+async function loadSessions() {
+  setText("sessions-state", "Loading threads…");
+  renderList("sessions-list", [], function () {});
+  try {
+    var payload = await fetchJson("/v1/sessions");
+    if (!payload || typeof payload !== "object" || !Array.isArray(payload.sessions)) {
+      setText("sessions-state", "The saved threads list was not understood. Choose “Check again” to retry.");
+      return;
+    }
+    if (payload.sessions.length === 0) {
+      setText("sessions-state", "No saved sessions yet. Run \`agentstore\` in a project folder and your threads will appear here.");
+      return;
+    }
+    setText(
+      "sessions-state",
+      payload.sessions.length === 1 ? "1 thread saved on this device:" : payload.sessions.length + " threads saved on this device:"
+    );
+    renderList("sessions-list", payload.sessions, function (li, item) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "session-open";
+      button.textContent = sessionTitle(item);
+      var count = item && typeof item.messageCount === "number" ? item.messageCount : 0;
+      var parts = [
+        projectBasename(item && item.projectPath),
+        sessionDate(item && item.updatedAt),
+        count === 1 ? "1 message" : count + " messages",
+      ];
+      if (item && item.status === "archived") parts.push("[archived]");
+      var meta = document.createElement("span");
+      meta.className = "agent-path";
+      meta.textContent = parts.join(" · ");
+      button.appendChild(meta);
+      button.addEventListener("click", function () {
+        loadSessionTranscript(item);
+      });
+      li.appendChild(button);
+    });
+  } catch (err) {
+    setText("sessions-state", "Could not load threads on this device: " + err.message);
+  }
+}
+
 function renderStatus(status) {
   var paired = Boolean(status && status.paired);
   setText("status-paired", paired ? "Paired" : "Not paired");
@@ -326,6 +473,8 @@ async function loadStatus() {
     setText("status-paired", "Unknown");
     setText("status-cloud", "Unknown");
   }
+  // Threads are device-local (no pairing needed), so always refresh them.
+  loadSessions();
 }
 
 byId("retry-button").addEventListener("click", function () {

@@ -5,6 +5,9 @@
  * boundary; nothing is read from hidden globals elsewhere in the package.
  * Defaults: port 4317, cloud API http://127.0.0.1:8080, data dir under
  * %LOCALAPPDATA% (Windows) or ~/.local/share (POSIX), agents dir ./agents.
+ * The local session store home is $AGENTSTORE_HOME or ~/.agentstore —
+ * the same home the CLI uses (ADR-0019), so CLI threads and the Threads
+ * view below share one `<home>/sessions` directory.
  */
 import { homedir } from "node:os";
 import path from "node:path";
@@ -17,6 +20,8 @@ export interface LocalCoreConfig {
   cloudBaseUrl: string;
   dataDir: string;
   agentsDirs: string[];
+  /** CLI session store dir (`<AGENTSTORE_HOME>/sessions`); read-only here. */
+  sessionsDir: string;
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -47,6 +52,19 @@ export function normalizeCloudBaseUrl(value: string): string {
   url.search = "";
   url.hash = "";
   return url.toString().replace(/\/+$/, "");
+}
+
+/**
+ * Sessions directory for the CLI's local JSONL store (ADR-0019):
+ * `$AGENTSTORE_HOME/sessions` when AGENTSTORE_HOME is set, else
+ * `~/.agentstore/sessions` — mirroring the CLI's `resolveSessionHome`
+ * semantics so both sides read the same files by default.
+ */
+export function resolveSessionsDir(env: NodeJS.ProcessEnv = process.env): string {
+  const home = nonEmpty(env["AGENTSTORE_HOME"]);
+  return home !== undefined
+    ? path.join(path.resolve(home), "sessions")
+    : path.join(homedir(), ".agentstore", "sessions");
 }
 
 function defaultDataDir(env: NodeJS.ProcessEnv): string {
@@ -92,5 +110,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LocalCoreConfi
     cloudBaseUrl: normalizeCloudBaseUrl(cloudRaw),
     dataDir: path.resolve(nonEmpty(env["LOCAL_CORE_DATA_DIR"]) ?? defaultDataDir(env)),
     agentsDirs: parseAgentsDirs(env["LOCAL_CORE_AGENTS_DIRS"]),
+    sessionsDir: resolveSessionsDir(env),
   };
 }

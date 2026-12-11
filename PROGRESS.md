@@ -2,6 +2,12 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — Desktop threads view (Local Core serves local sessions); full verify exit 0
+
+- **Local Core sessions API:** read-only `GET /v1/sessions` + `GET /v1/sessions/:id` over the CLI's JSONL store (`$AGENTSTORE_HOME/sessions`, fold parity proven cross-implementation), caps (200 files, 5MB/file, 200 msgs, 4000-char bodies), traversal-proof ids; `/v1/status` gains `sessions:{count}` (entry-count only). Shell gains **Threads on this device** section (list + click-through transcript, textContent-only rendering, honest empty state).
+- **Verified:** local-core 35/35 (27 preserved + 8 new); live smoke: real harness headless wrote a session into a temp home → rebuilt core on :4319 listed it with folded auto-title and served the transcript; **root verify exit 0**. Your :4317 core restarted on the new build (sessions count 0 until first real harness run — expected).
+- Next (launched): C-2 Devices v1 — cloud device registry (migration 0034, register/list/revoke), Local Core per-install Ed25519 identity + registration on pair/startup, policy `deviceStatus` gating, CLI display.
+
 ## 2026-12-11 — File Journal v1 (H-6): snapshot/diff/hash-guarded undo in harness; full verify exit 0
 
 - **Journal** (`packages/cli/src/journal.ts`): per-task pre-run snapshot (content-addressed blobs in `<home>/journal/<runId>/`, budgets 10MB/file·200MB·5000 files with pre-write abort), post-run diff (added/modified/deleted), protected paths (`.env*`, keys, `.ssh/`, `.aws/`, credentials) never read/copied — name+size+mtime only, symlinks never followed. `/changes` lists, `/undo` restores byte-identical with per-file hash guard (your later edits → conflicts refused, untouched), second undo no-op. Failed runs journal too; capture abort proceeds unjournaled with honest notice. Suites: journal 9/9 + REPL integration (real session write→changes→undo) → CLI **150/150**; live headless smoke changed=3 then undo restored all three files.
