@@ -6,7 +6,9 @@ import { requireAuth } from "../auth.js";
 import { extractBearerToken, type DevTokenPrincipal } from "../auth/devTokenAuth.js";
 import { verifyToken } from "../orgs/tokens.js";
 import { getWorkspacePolicyState } from "../kernel/policy.js";
+import { getDeviceStatus, touchDeviceLastSeen } from "../devices/service.js";
 import { errorResponses } from "../openapi.js";
+import { z } from "zod";
 
 /**
  * Device revocation policy (ADR-0020 v1): `GET /v1/devices/policy`
@@ -48,6 +50,11 @@ const DevicePolicyOut = {
     killSwitchEnabled: { type: "boolean" },
     fetchedAt: { type: "string" },
     ttlSeconds: { type: "integer" },
+    // C-2 (ADR-0020 follow-on): present only when the caller sent
+    // `x-agentstore-device-id` — "active" | "revoked" for a device in
+    // this workspace, "unknown" for any other id (old core / register
+    // race). Omitted entirely for callers without the header.
+    deviceStatus: { type: "string" },
   },
 } as const;
 
@@ -132,11 +139,42 @@ export function registerDevicePolicyRoutes(app: FastifyInstance, databaseUrl: st
       if (!ctx) return;
       const state = await getWorkspacePolicyState(ctx.db, ctx.workspaceId);
       if (!state) return err(reply, 404, "not_found", "No workspace found.");
+      // C-2 device status (ADR-0020 follow-on): optional
+      // `x-agentstore-device-id` header. Known device in this
+      // workspace → touch last_seen (awaited so the stamp is durable
+      // before we answer, but ANY touch failure is swallowed — a
+      // stale stamp must never fail a policy read) and report its
+      // status. Unknown/malformed id → "unknown", never an error
+      // (old cores and the self-register race must not break).
+      // Absent header → no deviceStatus field (back-compat).
+      const deviceHeader = req.headers["x-agentstore-device-id"];
+      let deviceStatus: "active" | "revoked" | "unknown" | undefined;
+      if (typeof deviceHeader === "string" && deviceHeader.trim().length > 0) {
+        const deviceId = deviceHeader.trim();
+        if (z.string().uuid().safeParse(deviceId).success) {
+          const known = await getDeviceStatus(ctx.db, {
+            workspaceId: ctx.workspaceId,
+            deviceId,
+          }).catch(() => null);
+          if (known) {
+            deviceStatus = known.status;
+            await touchDeviceLastSeen(ctx.db, {
+              workspaceId: ctx.workspaceId,
+              deviceId,
+            }).catch(() => false);
+          } else {
+            deviceStatus = "unknown";
+          }
+        } else {
+          deviceStatus = "unknown";
+        }
+      }
       return reply.send({
         workspaceId: state.workspaceId,
         killSwitchEnabled: state.killSwitchEnabled,
         fetchedAt: new Date().toISOString(),
         ttlSeconds: DEVICE_POLICY_TTL_SECONDS,
+        ...(deviceStatus !== undefined ? { deviceStatus } : {}),
       });
     },
   );

@@ -1602,3 +1602,32 @@ export const messages = pgTable(
   },
   (table) => [index("messages_thread_created_idx").on(table.threadId, table.createdAt)],
 );
+
+/**
+ * Paired device installs (C-2 v1, ADR-0020 follow-on, migration 0034):
+ * one row per (workspace, public-key fingerprint) — re-registering the
+ * same Local Core install upserts the same row. `status` is
+ * active | revoked; a revoked row stays revoked on re-register.
+ * Only the public-key fingerprint is stored, never any private key.
+ */
+export const devices = pgTable(
+  "devices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id),
+    name: text("name").notNull(),
+    os: text("os").notNull(),
+    arch: text("arch").notNull(),
+    coreVersion: text("core_version"),
+    publicKeyFingerprint: text("public_key_fingerprint").notNull(),
+    status: text("status").notNull().default("active"), // active | revoked
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    unique("devices_workspace_fingerprint_unique").on(table.workspaceId, table.publicKeyFingerprint),
+    index("devices_workspace_created_idx").on(table.workspaceId, table.createdAt.desc()),
+  ],
+);

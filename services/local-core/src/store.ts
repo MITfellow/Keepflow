@@ -17,6 +17,8 @@ import { normalizeCloudBaseUrl } from "./config.js";
 export interface StoredLocalCoreConfig {
   token?: string;
   cloudBaseUrl?: string;
+  /** Cloud device id for this install (C-2 v1); absent until registration succeeds. */
+  deviceId?: string;
 }
 
 /**
@@ -29,6 +31,8 @@ export interface DevicePolicyCache {
   fetchedAtMs: number;
   expiresAtMs: number;
   killSwitchEnabled: boolean;
+  /** Cloud device status pass-through (C-2 v1): "active" | "revoked" | "unknown". */
+  deviceStatus?: string;
   raw: unknown;
 }
 
@@ -56,6 +60,10 @@ function parseStoredConfig(raw: string): StoredLocalCoreConfig {
       // A corrupt stored URL is ignored (falls back to the env default)
       // rather than bricking the daemon on an otherwise readable file.
     }
+  }
+  const deviceId = record["deviceId"];
+  if (typeof deviceId === "string" && deviceId.length > 0 && deviceId.length <= 128) {
+    out.deviceId = deviceId;
   }
   return out;
 }
@@ -121,7 +129,24 @@ export class LocalConfigStore {
     const next: StoredLocalCoreConfig = { token };
     const priorCloud = cloudBaseUrl ?? this.cache.cloudBaseUrl;
     if (priorCloud !== undefined) next.cloudBaseUrl = priorCloud;
+    // Re-pairing the same install keeps its device id (registration
+    // after this pair refreshes it); the fingerprint is unchanged.
+    if (this.cache.deviceId !== undefined) next.deviceId = this.cache.deviceId;
     return this.enqueueWrite(next);
+  }
+
+  /** Cloud-assigned device id for this install (C-2 v1), if registered. */
+  getDeviceId(): string | undefined {
+    return this.cache.deviceId;
+  }
+
+  /**
+   * Persist the cloud-assigned device id alongside the token. The
+   * in-memory cache updates only after the write lands (enqueueWrite),
+   * so a failed write leaves the previous pairing untouched.
+   */
+  setDeviceId(deviceId: string): Promise<void> {
+    return this.enqueueWrite({ ...this.cache, deviceId });
   }
 
   private enqueueWrite(next: StoredLocalCoreConfig): Promise<void> {

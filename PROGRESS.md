@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — C-2 Devices v1: registry + per-install identity + revocation gating; full verify exit 0
+
+- **Cloud:** migration 0034 `devices` (unique workspace+fingerprint, journal idx34) + `POST /v1/devices/register` (upsert-touch), `GET /v1/devices`, `POST /v1/devices/:id/revoke` (404 no-leak, idempotent); policy endpoint gains optional `deviceStatus` via `x-agentstore-device-id` (known→active/revoked + lastSeen touch; unknown→"unknown"; absent→omitted, back-compat). Flow 13/13.
+- **Local Core:** Ed25519 identity (`device-key.pem` 0600, never logged/sent; corrupt key = typed error, no silent regeneration), fingerprint = SHA-256(SPKI) — registers on pair + startup-if-paired (failure never blocks pairing; status `device:{state,deviceId}`), revoked device gates pair/agents with distinct `403 device_revoked` (precedence over kill switch). Local-core 41/41.
+- **CLI:** `local status` Device line (back-compat). CLI suite 153/153. **Root verify exit 0.** Live: new core on :4317 shows `device: unregistered` (pairing will register it); unauth devices route 401 on :8080.
+- Next (launched): TS CLI dist packaging fix (loader prefers built dist; runtime-host/sdk-ts build scripts) so `node packages/cli/dist/cli.js -p …` runs without tsx.
+
 ## 2026-12-11 — Desktop threads view (Local Core serves local sessions); full verify exit 0
 
 - **Local Core sessions API:** read-only `GET /v1/sessions` + `GET /v1/sessions/:id` over the CLI's JSONL store (`$AGENTSTORE_HOME/sessions`, fold parity proven cross-implementation), caps (200 files, 5MB/file, 200 msgs, 4000-char bodies), traversal-proof ids; `/v1/status` gains `sessions:{count}` (entry-count only). Shell gains **Threads on this device** section (list + click-through transcript, textContent-only rendering, honest empty state).

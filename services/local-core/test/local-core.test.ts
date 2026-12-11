@@ -13,6 +13,11 @@ import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { loadConfig, type LocalCoreConfig } from "../src/config.js";
+import {
+  DeviceIdentityError,
+  ensureDeviceIdentity,
+  persistDeviceId,
+} from "../src/identity.js";
 import { createLocalCoreServer } from "../src/server.js";
 import {
   countLocalSessionFiles,
@@ -89,7 +94,12 @@ interface RecordedCloudRequest {
   method: string;
   url: string;
   authorization: string | undefined;
+  body?: string;
+  deviceIdHeader?: string;
 }
+
+/** Fixed device id the stub cloud hands back on every register (upsert echo). */
+const STUB_DEVICE_ID = "12345678-1234-4234-8234-123456789abc";
 
 interface StubCloud {
   baseUrl: string;
@@ -97,6 +107,8 @@ interface StubCloud {
   requests: RecordedCloudRequest[];
   setAgentsResponse(status: number, body: unknown): void;
   setPolicyResponse(status: number, body: unknown): void;
+  setRegisterResponse(status: number, body: unknown): void;
+  registerRequests(): RecordedCloudRequest[];
 }
 
 async function startStubCloud(): Promise<StubCloud> {
@@ -112,30 +124,54 @@ async function startStubCloud(): Promise<StubCloud> {
     fetchedAt: new Date().toISOString(),
     ttlSeconds: 300,
   });
+  // C-2 v1 device registration: permissive default (fixed id echo,
+  // mirroring the cloud upsert); tests flip it via setRegisterResponse.
+  let registerStatus = 201;
+  let registerBody = JSON.stringify({
+    deviceId: STUB_DEVICE_ID,
+    status: "active",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    lastSeenAt: new Date().toISOString(),
+  });
   const server = http.createServer((req, res) => {
-    requests.push({
-      method: req.method ?? "",
-      url: req.url ?? "",
-      authorization: req.headers.authorization,
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const bodyText = Buffer.concat(chunks).toString("utf8");
+      requests.push({
+        method: req.method ?? "",
+        url: req.url ?? "",
+        authorization: req.headers.authorization,
+        ...(bodyText.length > 0 ? { body: bodyText } : {}),
+        ...(typeof req.headers["x-agentstore-device-id"] === "string"
+          ? { deviceIdHeader: req.headers["x-agentstore-device-id"] }
+          : {}),
+      });
+      const pathname = (req.url ?? "").split("?")[0];
+      if (pathname === "/readyz") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: "ok", service: "api", version: "stub" }));
+        return;
+      }
+      if (pathname === "/v1/agents") {
+        res.writeHead(agentsStatus, { "content-type": "application/json" });
+        res.end(agentsBody);
+        return;
+      }
+      if (pathname === "/v1/devices/policy") {
+        res.writeHead(policyStatus, { "content-type": "application/json" });
+        res.end(policyBody);
+        return;
+      }
+      if (pathname === "/v1/devices/register") {
+        res.writeHead(registerStatus, { "content-type": "application/json" });
+        res.end(registerBody);
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { code: "not_found", message: "Not found." } }));
     });
-    const pathname = (req.url ?? "").split("?")[0];
-    if (pathname === "/readyz") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ status: "ok", service: "api", version: "stub" }));
-      return;
-    }
-    if (pathname === "/v1/agents") {
-      res.writeHead(agentsStatus, { "content-type": "application/json" });
-      res.end(agentsBody);
-      return;
-    }
-    if (pathname === "/v1/devices/policy") {
-      res.writeHead(policyStatus, { "content-type": "application/json" });
-      res.end(policyBody);
-      return;
-    }
-    res.writeHead(404, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: { code: "not_found", message: "Not found." } }));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
@@ -154,6 +190,13 @@ async function startStubCloud(): Promise<StubCloud> {
     setPolicyResponse(status: number, body: unknown): void {
       policyStatus = status;
       policyBody = JSON.stringify(body);
+    },
+    setRegisterResponse(status: number, body: unknown): void {
+      registerStatus = status;
+      registerBody = JSON.stringify(body);
+    },
+    registerRequests(): RecordedCloudRequest[] {
+      return requests.filter((r) => r.url.split("?")[0] === "/v1/devices/register");
     },
   };
 }
@@ -959,5 +1002,168 @@ describe("local sessions (threads view)", () => {
     expect(js.text).toContain(
       "No saved sessions yet. Run `agentstore` in a project folder and your threads will appear here.",
     );
+  });
+});
+
+/* ------------------------------ device identity + registration (C-2 v1) ------------------------------ */
+
+async function statusDevice(core: CoreHandle): Promise<Record<string, unknown>> {
+  const res = await rawRequest(core.port, { path: "/v1/status" });
+  expect(res.status).toBe(200);
+  const device = jsonRecord(res.json)["device"];
+  expect(device).not.toBeNull();
+  expect(typeof device).toBe("object");
+  return device as Record<string, unknown>;
+}
+
+describe("device identity (C-2 v1)", () => {
+  it("ensureDeviceIdentity generates once and reuses the same fingerprint across calls", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "as-device-identity-"));
+    trackCleanup(async () => {
+      await rm(rootDir, { recursive: true, force: true });
+    });
+    const dataDir = path.join(rootDir, "data");
+
+    const first = await ensureDeviceIdentity(dataDir);
+    expect(first.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(first.deviceId).toBeUndefined();
+
+    const keyPem = await readFile(path.join(dataDir, "device-key.pem"), "utf8");
+    expect(keyPem).toContain("BEGIN PRIVATE KEY");
+    const identityOnDisk = JSON.parse(
+      await readFile(path.join(dataDir, "device.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(identityOnDisk["fingerprint"]).toBe(first.fingerprint);
+
+    // Second boot on the same dir: key file reused, fingerprint stable.
+    const second = await ensureDeviceIdentity(dataDir);
+    expect(second.fingerprint).toBe(first.fingerprint);
+    expect(await readFile(path.join(dataDir, "device-key.pem"), "utf8")).toBe(keyPem);
+
+    // persistDeviceId records the cloud id without changing identity.
+    const persisted = await persistDeviceId(dataDir, STUB_DEVICE_ID);
+    expect(persisted).toEqual({ deviceId: STUB_DEVICE_ID, fingerprint: first.fingerprint });
+    const third = await ensureDeviceIdentity(dataDir);
+    expect(third).toEqual({ deviceId: STUB_DEVICE_ID, fingerprint: first.fingerprint });
+  });
+
+  it("a corrupt stored key is a typed DeviceIdentityError (no silent regeneration, no key material echoed)", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "as-device-corrupt-"));
+    trackCleanup(async () => {
+      await rm(rootDir, { recursive: true, force: true });
+    });
+    const dataDir = path.join(rootDir, "data");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(path.join(dataDir, "device-key.pem"), "not-a-real-key-sentinel", "utf8");
+
+    const err: unknown = await ensureDeviceIdentity(dataDir).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(DeviceIdentityError);
+    expect((err as DeviceIdentityError).code).toBe("device_identity_failed");
+    expect(String((err as Error).message)).not.toContain("not-a-real-key-sentinel");
+  });
+});
+
+describe("device registration + revocation gate (C-2 v1)", () => {
+  it("pair success triggers POST /v1/devices/register with the Bearer token; status shows registered device", async () => {
+    const stub = await startStubCloud();
+    const core = await startCore();
+    const token = "register-me-token";
+    const pairRes = await pairOk(core, token, stub.baseUrl);
+    expect(pairRes.status).toBe(200);
+
+    const registers = stub.registerRequests();
+    expect(registers).toHaveLength(1);
+    expect(registers[0]?.method).toBe("POST");
+    expect(registers[0]?.authorization).toBe(`Bearer ${token}`);
+    const body = JSON.parse(registers[0]?.body ?? "{}") as Record<string, unknown>;
+    expect(body["os"]).toBe(process.platform);
+    expect(body["arch"]).toBe(process.arch);
+    expect(body["coreVersion"]).toBe("0.1.0");
+    expect(typeof body["name"]).toBe("string");
+    expect((body["name"] as string).length).toBeGreaterThan(0);
+    expect((body["name"] as string).length).toBeLessThanOrEqual(120);
+    expect(body["publicKeyFingerprint"]).toMatch(/^[0-9a-f]{64}$/);
+
+    const device = await statusDevice(core);
+    expect(device["state"]).toBe("registered");
+    expect(device["deviceId"]).toBe(STUB_DEVICE_ID);
+    expect(device["fingerprint"]).toBe(body["publicKeyFingerprint"]);
+
+    // Persisted in both the credential store and device.json.
+    expect(core.store.getDeviceId()).toBe(STUB_DEVICE_ID);
+    const identityOnDisk = JSON.parse(
+      await readFile(path.join(core.dataDir, "device.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(identityOnDisk["deviceId"]).toBe(STUB_DEVICE_ID);
+    expect(identityOnDisk["fingerprint"]).toBe(body["publicKeyFingerprint"]);
+    // The token still never leaks into status.
+    const statusRes = await rawRequest(core.port, { path: "/v1/status" });
+    expect(statusRes.text).not.toContain(token);
+  });
+
+  it("register endpoint 500: pair still 200, status device.state is registration_failed", async () => {
+    const stub = await startStubCloud();
+    stub.setRegisterResponse(500, { error: { code: "server_error", message: "boom" } });
+    const core = await startCore();
+    const pairRes = await pairOk(core, "register-fails-token", stub.baseUrl);
+    expect(pairRes.status).toBe(200);
+    expect(stub.registerRequests()).toHaveLength(1);
+
+    const device = await statusDevice(core);
+    expect(device["state"]).toBe("registration_failed");
+    expect(device["deviceId"]).toBeUndefined();
+    expect(device["fingerprint"]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("policy deviceStatus revoked: GET /v1/agents is 403 device_revoked and status passes deviceStatus through", async () => {
+    const stub = await startStubCloud();
+    const core = await startCore();
+    expect((await pairOk(core, "revoked-device-token", stub.baseUrl)).status).toBe(200);
+
+    stub.setPolicyResponse(200, { ...policyBody(false), deviceStatus: "revoked" });
+    const res = await rawRequest(core.port, { path: "/v1/agents" });
+    expect(res.status).toBe(403);
+    expect(errorCode(res.json)).toBe("device_revoked");
+
+    // The agents-gate policy fetch (the LAST one; the pair-time fetch
+    // predates registration) carried the registered device id header.
+    const policyReqs = stub.requests.filter((r) => r.url.split("?")[0] === "/v1/devices/policy");
+    expect(policyReqs.at(-1)?.deviceIdHeader).toBe(STUB_DEVICE_ID);
+
+    const policy = await statusPolicy(core);
+    expect(policy["deviceStatus"]).toBe("revoked");
+  });
+
+  it("startup with a stored pairing registers again (second server, same data dir, same fingerprint)", async () => {
+    const stub = await startStubCloud();
+    const core = await startCore({ cloudBaseUrl: stub.baseUrl });
+    expect((await pairOk(core, "restart-register-token", stub.baseUrl)).status).toBe(200);
+    expect(stub.registerRequests()).toHaveLength(1);
+    const firstFingerprint = (
+      JSON.parse(stub.registerRequests()[0]?.body ?? "{}") as Record<string, unknown>
+    )["publicKeyFingerprint"];
+
+    // Restart: fresh store + server over the same data dir.
+    const store2 = new LocalConfigStore(core.dataDir);
+    await store2.load();
+    expect(store2.isPaired()).toBe(true);
+    const server2 = createLocalCoreServer(core.config, store2);
+    trackCleanup(async () => {
+      server2.closeAllConnections();
+      await new Promise<void>((resolve) => server2.close(() => resolve()));
+    });
+    await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", resolve));
+
+    // Startup registration is fire-and-forget: poll until it lands.
+    await expect
+      .poll(() => stub.registerRequests().length, { timeout: 5000 })
+      .toBe(2);
+    const second = stub.registerRequests()[1];
+    expect(second?.authorization).toBe("Bearer restart-register-token");
+    const secondBody = JSON.parse(second?.body ?? "{}") as Record<string, unknown>;
+    expect(secondBody["publicKeyFingerprint"]).toBe(firstFingerprint);
   });
 });

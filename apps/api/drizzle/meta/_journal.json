@@ -239,6 +239,13 @@
       "when": 1796816903620,
       "tag": "0033_threads",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796816963620,
+      "tag": "0034_devices",
+      "breakpoints": true
     }
   ]
 }

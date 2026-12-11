@@ -25,6 +25,16 @@ export interface LocalCorePolicyStatus {
   state?: string;
   fetchedAt?: string | null;
   expiresAt?: string | null;
+  /** C-2 v1 pass-through when the cloud sent one: active | revoked | unknown. */
+  deviceStatus?: string;
+  [key: string]: unknown;
+}
+
+/** C-2 v1 device registration block on `/v1/status` (absent on pre-C-2 cores). */
+export interface LocalCoreDeviceStatus {
+  state?: string;
+  deviceId?: string;
+  fingerprint?: string;
   [key: string]: unknown;
 }
 
@@ -34,6 +44,7 @@ export interface LocalCoreStatus {
   cloudReachable?: boolean;
   localAgents?: number | unknown[] | { count?: number; [key: string]: unknown };
   policy?: LocalCorePolicyStatus;
+  device?: LocalCoreDeviceStatus;
   [key: string]: unknown;
 }
 
@@ -192,8 +203,10 @@ function uptimeSeconds(health: LocalCoreHealth): number {
 /**
  * The human `local status` lines (ADR-0017 wording). ADR-0020 adds a
  * fifth `Policy: <state>` line ONLY when the core reports a policy
- * block (old cores omit it — back-compatible); `--json` output is the
- * raw status payload either way and needs no change here.
+ * block (old cores omit it — back-compatible); C-2 v1 adds a
+ * `Device: <deviceId8> (<state>)` line ONLY when the payload carries
+ * a device block. `--json` output is the raw status payload either
+ * way and needs no change here.
  */
 export function formatLocalStatusHuman(health: LocalCoreHealth, status: LocalCoreStatus): string[] {
   const cloudBaseUrl = typeof status.cloudBaseUrl === "string" && status.cloudBaseUrl.length > 0
@@ -214,6 +227,20 @@ export function formatLocalStatusHuman(health: LocalCoreHealth, status: LocalCor
     policy.state.length > 0
   ) {
     lines.push(`Policy: ${policy.state}`);
+  }
+  const device = status.device;
+  if (
+    device !== null &&
+    typeof device === "object" &&
+    !Array.isArray(device) &&
+    typeof device.state === "string" &&
+    device.state.length > 0
+  ) {
+    const deviceId8 =
+      typeof device.deviceId === "string" && device.deviceId.length > 0
+        ? device.deviceId.slice(0, 8)
+        : "unknown";
+    lines.push(`Device: ${deviceId8} (${device.state})`);
   }
   return lines;
 }

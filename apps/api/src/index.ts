@@ -9,6 +9,7 @@ import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerThreadRoutes } from "./routes/threads.js";
 import { registerDevicePolicyRoutes } from "./routes/devicePolicy.js";
+import { registerDeviceRoutes } from "./routes/devices.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerKernelRoutes } from "./routes/kernel.js";
 import { registerGatewayRoutes } from "./routes/gateway.js";
@@ -173,6 +174,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerCatalogRoutes(instance, config.databaseUrl);
     registerThreadRoutes(instance, config.databaseUrl);
     registerDevicePolicyRoutes(instance, config.databaseUrl);
+    registerDeviceRoutes(instance, config.databaseUrl);
     registerSearchRoutes(instance, config.databaseUrl);
     registerKernelRoutes(instance, config.databaseUrl);
     registerGatewayRoutes(instance, config.databaseUrl);

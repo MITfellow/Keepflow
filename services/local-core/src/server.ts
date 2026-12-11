@@ -15,8 +15,11 @@
  */
 import { lstat, readdir } from "node:fs/promises";
 import http from "node:http";
+import { hostname } from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+
+import { ensureDeviceIdentity, persistDeviceId, type DeviceIdentity } from "./identity.js";
 
 import type { LocalCoreConfig } from "./config.js";
 import { normalizeCloudBaseUrl } from "./config.js";
@@ -38,6 +41,7 @@ const UPSTREAM_BODY_CAP_BYTES = 1024 * 1024;
 const QUERY_STRING_CAP_LENGTH = 2048;
 const CLOUD_PROBE_TIMEOUT_MS = 2000;
 const POLICY_FETCH_TIMEOUT_MS = 2000;
+const DEVICE_REGISTER_TIMEOUT_MS = 2000;
 const DEFAULT_POLICY_TTL_SECONDS = 300;
 const PROXY_TIMEOUT_MS = 5000;
 const MAX_TOKEN_LENGTH = 512;
@@ -230,11 +234,15 @@ async function probeCloudReachable(cloudBaseUrl: string): Promise<boolean> {
  * fail-closed (`expired`). This is the "(when cloud reachable)"
  * qualifier in the ADR-0020 build spec.
  */
-type DevicePolicyGateState = "ok" | "kill_switch" | "expired" | "unreachable";
+type DevicePolicyGateState = "ok" | "kill_switch" | "device_revoked" | "expired" | "unreachable";
 
 function cachedGateState(store: LocalConfigStore, nowMs: number): DevicePolicyGateState | undefined {
   const cache = store.getPolicyCache();
   if (cache === undefined || nowMs >= cache.expiresAtMs) return undefined;
+  // C-2 v1: a revoked device is refused like the kill switch, with
+  // its own distinct code. Checked first: per-device revocation is
+  // the more specific signal when both are on.
+  if (cache.deviceStatus === "revoked") return "device_revoked";
   return cache.killSwitchEnabled ? "kill_switch" : "ok";
 }
 
@@ -250,6 +258,7 @@ async function fetchDevicePolicyState(
   store: LocalConfigStore,
   token: string,
   cloudBaseUrl: string,
+  deviceId?: string,
 ): Promise<DevicePolicyGateState> {
   let response: Response;
   try {
@@ -258,6 +267,9 @@ async function fetchDevicePolicyState(
       headers: {
         accept: "application/json",
         authorization: `Bearer ${token}`,
+        // C-2 v1: when this install has a registered device id, the
+        // cloud answers with its status (and touches last-seen).
+        ...(deviceId !== undefined ? { "x-agentstore-device-id": deviceId } : {}),
       },
       signal: AbortSignal.timeout(POLICY_FETCH_TIMEOUT_MS),
       redirect: "manual",
@@ -289,21 +301,33 @@ async function fetchDevicePolicyState(
     typeof ttlRaw === "number" && Number.isFinite(ttlRaw) && ttlRaw >= 0
       ? ttlRaw
       : DEFAULT_POLICY_TTL_SECONDS;
+  const deviceStatusRaw = record["deviceStatus"];
+  const deviceStatus =
+    deviceStatusRaw === "active" || deviceStatusRaw === "revoked" || deviceStatusRaw === "unknown"
+      ? deviceStatusRaw
+      : undefined;
   const fetchedAtMs = Date.now();
   store.setPolicyCache({
     fetchedAtMs,
     expiresAtMs: fetchedAtMs + ttlSeconds * 1000,
     killSwitchEnabled,
+    ...(deviceStatus !== undefined ? { deviceStatus } : {}),
     raw: parsed,
   });
+  if (deviceStatus === "revoked") return "device_revoked";
   return killSwitchEnabled ? "kill_switch" : "ok";
 }
 
-/** Additive `/v1/status` policy block (ADR-0020): honest unknown until a fetch succeeds. */
+/**
+ * Additive `/v1/status` policy block (ADR-0020): honest unknown until
+ * a fetch succeeds. C-2 v1 adds `deviceStatus` pass-through ONLY
+ * when the last successful fetch carried one (old servers omit it).
+ */
 function devicePolicyStatus(store: LocalConfigStore): {
   state: "ok" | "kill_switch" | "expired" | "unknown";
   fetchedAt: string | null;
   expiresAt: string | null;
+  deviceStatus?: string;
 } {
   if (!store.isPaired()) return { state: "unknown", fetchedAt: null, expiresAt: null };
   const cache = store.getPolicyCache();
@@ -314,6 +338,7 @@ function devicePolicyStatus(store: LocalConfigStore): {
     state,
     fetchedAt: new Date(cache.fetchedAtMs).toISOString(),
     expiresAt: new Date(cache.expiresAtMs).toISOString(),
+    ...(cache.deviceStatus !== undefined ? { deviceStatus: cache.deviceStatus } : {}),
   };
 }
 
@@ -343,18 +368,125 @@ async function readUpstreamBodyCapped(response: Response): Promise<Buffer | null
 
 /* ------------------------------ server ------------------------------ */
 
+/** Registration lifecycle shown on `/v1/status` as `device.state` (C-2 v1). */
+type DeviceRegistrationState = "registered" | "unregistered" | "registration_failed";
+
 export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfigStore): http.Server {
   const startedAt = Date.now();
+
+  // C-2 v1 device registration state (in-memory; the durable bits are
+  // the keypair + device.json on disk and deviceId in config.json).
+  let deviceIdentity: DeviceIdentity | null = null;
+  let deviceRegistrationState: DeviceRegistrationState = "unregistered";
+  let knownDeviceId: string | undefined = store.getDeviceId();
+
+  function currentDeviceId(): string | undefined {
+    return knownDeviceId ?? store.getDeviceId();
+  }
+
+  function deviceStatusBlock(): {
+    state: DeviceRegistrationState;
+    deviceId?: string;
+    fingerprint?: string;
+  } {
+    const id = currentDeviceId();
+    return {
+      state: deviceRegistrationState,
+      ...(id !== undefined ? { deviceId: id } : {}),
+      // The fingerprint is of the PUBLIC key — safe to show.
+      ...(deviceIdentity !== null ? { fingerprint: deviceIdentity.fingerprint } : {}),
+    };
+  }
+
+  /**
+   * Register this install with the cloud (C-2 v1):
+   * `POST {cloud}/v1/devices/register` with the paired bearer token.
+   * NEVER throws and never blocks callers semantically: any failure
+   * (identity load, network, non-2xx, malformed body, persist error)
+   * lands in `device.state = "registration_failed"` and is retried on
+   * the next pair/startup. The private key never leaves this machine;
+   * only its public fingerprint is sent. Pairing already succeeded
+   * by the time this runs on the pair path, so a registration failure
+   * cannot refuse a pairing the policy gate allowed.
+   */
+  async function registerDeviceWithCloud(token: string, cloudBaseUrl: string): Promise<void> {
+    try {
+      if (deviceIdentity === null) {
+        deviceIdentity = await ensureDeviceIdentity(config.dataDir);
+      }
+      const name =
+        hostname()
+          .replace(/[^\w.\- ]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 120) || "local-core";
+      let response: Response;
+      try {
+        response = await fetch(`${cloudBaseUrl}/v1/devices/register`, {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            name,
+            os: process.platform,
+            arch: process.arch,
+            coreVersion: LOCAL_CORE_VERSION,
+            publicKeyFingerprint: deviceIdentity.fingerprint,
+          }),
+          signal: AbortSignal.timeout(DEVICE_REGISTER_TIMEOUT_MS),
+          redirect: "manual",
+        });
+      } catch {
+        deviceRegistrationState = "registration_failed";
+        return;
+      }
+      const body = await readUpstreamBodyCapped(response).catch(() => null);
+      if ((response.status !== 200 && response.status !== 201) || body === null) {
+        deviceRegistrationState = "registration_failed";
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(body.toString("utf8")) as unknown;
+      } catch {
+        deviceRegistrationState = "registration_failed";
+        return;
+      }
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        deviceRegistrationState = "registration_failed";
+        return;
+      }
+      const newDeviceId = (parsed as Record<string, unknown>)["deviceId"];
+      if (typeof newDeviceId !== "string" || newDeviceId.length === 0) {
+        deviceRegistrationState = "registration_failed";
+        return;
+      }
+      deviceIdentity = await persistDeviceId(config.dataDir, newDeviceId);
+      await store.setDeviceId(newDeviceId);
+      knownDeviceId = newDeviceId;
+      deviceRegistrationState = "registered";
+    } catch {
+      deviceRegistrationState = "registration_failed";
+      return;
+    }
+  }
 
   // ADR-0020: when already paired, refresh the policy cache in the
   // background at startup. Fire-and-forget: no startup delay/failure,
   // and fetchDevicePolicyState never throws (belt-and-braces catch).
+  // C-2 v1: also re-register this install at startup (upsert — same
+  // device row, touches last-seen); similarly fire-and-forget.
   if (store.isPaired()) {
     const token = store.getToken();
     if (token !== undefined) {
-      void fetchDevicePolicyState(store, token, effectiveCloudBaseUrl(config, store)).catch(
+      const cloudBaseUrl = effectiveCloudBaseUrl(config, store);
+      void fetchDevicePolicyState(store, token, cloudBaseUrl, currentDeviceId()).catch(
         () => undefined,
       );
+      void registerDeviceWithCloud(token, cloudBaseUrl).catch(() => undefined);
     }
   }
 
@@ -435,6 +567,7 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
         cloudReachable,
         localAgents: projects.length,
         policy: devicePolicyStatus(store),
+        device: deviceStatusBlock(),
         sessions: { count: sessionCount },
       });
       return;
@@ -558,7 +691,21 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
     // network-level failure (cloud unreachable, no fresh cache) falls
     // through to the pre-ADR-0020 offline pairing behaviour.
     const candidateCloud = normalizedCloud ?? effectiveCloudBaseUrl(config, store);
-    const policyState = await fetchDevicePolicyState(store, tokenRaw.trim(), candidateCloud);
+    const policyState = await fetchDevicePolicyState(
+      store,
+      tokenRaw.trim(),
+      candidateCloud,
+      currentDeviceId(),
+    );
+    if (policyState === "device_revoked") {
+      sendError(
+        res,
+        403,
+        "device_revoked",
+        "This device was revoked by its owner. Pairing is refused for a revoked device.",
+      );
+      return;
+    }
     if (policyState === "kill_switch") {
       sendError(
         res,
@@ -589,6 +736,12 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
       sendError(res, 500, "server_error", "Pairing could not be saved on this machine.");
       return;
     }
+    // C-2 v1: register this install now that pairing succeeded. The
+    // policy gate above already refused revoked/killed/expired-
+    // policy pairings, so reaching here means registration is safe
+    // to attempt; its failure is recorded in device.state and never
+    // un-pairs (pairing stays 200 — see registerDeviceWithCloud).
+    await registerDeviceWithCloud(tokenRaw.trim(), effectiveCloudBaseUrl(config, store));
     sendJson(res, 200, { paired: true, cloudBaseUrl: effectiveCloudBaseUrl(config, store) });
   }
 
@@ -608,7 +761,17 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
       store,
       token,
       effectiveCloudBaseUrl(config, store),
+      currentDeviceId(),
     );
+    if (policyState === "device_revoked") {
+      sendError(
+        res,
+        403,
+        "device_revoked",
+        "This device was revoked by its owner. Agent lists are refused for a revoked device.",
+      );
+      return;
+    }
     if (policyState === "kill_switch") {
       sendError(
         res,

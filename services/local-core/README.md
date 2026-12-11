@@ -75,6 +75,33 @@ section lists title (or "(untitled)"), project folder, updated date,
 and message count per thread, and shows a transcript (textContent
 only) when a row is opened.
 
+### Devices on this machine (C-2 v1 registration + revocation)
+
+Each install owns a stable Ed25519 identity in the data dir:
+`device-key.pem` (PKCS8 private PEM, mode `0600` best-effort — never
+logged, returned, or sent anywhere) and `device.json`
+(`{deviceId?, fingerprint}`, where the fingerprint is the SHA-256
+hex of the public key's SPKI encoding, printed on `/v1/status`).
+
+- After a successful `POST /v1/pair`, and again at startup when
+  already paired, the core registers itself with
+  `POST {cloud}/v1/devices/register` (paired Bearer token;
+  `{name, os, arch, coreVersion, publicKeyFingerprint}`; 2 s
+  timeout). Re-registering the same install upserts the same cloud
+  device row. Registration never blocks or un-pairs: any failure
+  (identity load error, cloud down, non-2xx) is recorded and retried
+  on the next pair/startup.
+- `GET /v1/status` gains `device: {state, deviceId?, fingerprint?}`
+  where state is `registered` | `unregistered` |
+  `registration_failed`, plus `policy.deviceStatus` pass-through
+  when the cloud's last policy answer carried one.
+- Policy fetches send `x-agentstore-device-id` when a device id is
+  known. A `deviceStatus: "revoked"` answer refuses pairing and the
+  `/v1/agents` proxy with `403 {code: "device_revoked"}` (distinct
+  from the cloud kill switch's `kill_switch_active`) until the
+  device is registered again under a new identity or un-revoked
+  cloud-side.
+
 ```powershell
 pnpm --filter @agentstore/local-core test
 pnpm --filter @agentstore/local-core typecheck

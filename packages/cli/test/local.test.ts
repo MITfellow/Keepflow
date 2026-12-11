@@ -383,6 +383,64 @@ describe("agentstore local status policy (ADR-0020)", () => {
   });
 });
 
+describe("agentstore local status device (C-2 v1)", () => {
+  function coreStubWithDevice(
+    device: Record<string, unknown> | undefined,
+  ): (req: IncomingMessage, res: ServerResponse) => void {
+    return (req, res) => {
+      const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+      if (req.method === "GET" && pathname === "/v1/health") {
+        sendJson(res, 200, { status: "ok", service: "local-core", version: "1.2.3", uptimeMs: 65_000 });
+        return;
+      }
+      if (req.method === "GET" && pathname === "/v1/status") {
+        sendJson(res, 200, {
+          paired: true,
+          cloudBaseUrl: CLOUD_URL,
+          cloudReachable: true,
+          localAgents: 2,
+          ...(device !== undefined ? { device } : {}),
+        });
+        return;
+      }
+      sendJson(res, 404, { code: "not_found", message: "unknown route" });
+    };
+  }
+
+  it("status payload with a registered device: human output shows Device: <id8> (<state>), never the full fingerprint", async () => {
+    const fingerprint = "f".repeat(64);
+    const { url } = await startStub(
+      coreStubWithDevice({
+        state: "registered",
+        deviceId: "12345678-1234-4234-8234-123456789abc",
+        fingerprint,
+      }),
+    );
+    const { io, out } = captureIO();
+    const code = await main(["local", "status"], io, { env: { LOCAL_CORE_URL: url } });
+    expect(code).toBe(0);
+    expect(out).toContain("Device: 12345678 (registered)");
+    expect(out.join("\n")).not.toContain(fingerprint);
+  });
+
+  it("status payload WITHOUT a device field (old core): no Device line (back-compat)", async () => {
+    const { url } = await startStub(coreStubWithDevice(undefined));
+    const { io, out } = captureIO();
+    const code = await main(["local", "status"], io, { env: { LOCAL_CORE_URL: url } });
+    expect(code).toBe(0);
+    expect(out.join("\n")).not.toContain("Device:");
+    expect(out).toContain("Local agents: 2");
+  });
+
+  it("device block without a deviceId yet: Device: unknown (<state>)", async () => {
+    const { url } = await startStub(coreStubWithDevice({ state: "unregistered" }));
+    const { io, out } = captureIO();
+    const code = await main(["local", "status"], io, { env: { LOCAL_CORE_URL: url } });
+    expect(code).toBe(0);
+    expect(out).toContain("Device: unknown (unregistered)");
+  });
+});
+
 describe("REPL boot policy notice (ADR-0020)", () => {
   const NOTICE =
     "Notice: workspace kill switch is ON / device policy expired — Local Core will refuse pairing and agent lists until resolved.";
