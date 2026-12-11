@@ -51,6 +51,15 @@ import {
 } from "./local.js";
 import { Emulator, type RunHandle } from "./emulator.js";
 import { CliError } from "./errors.js";
+import {
+  HARNESS_MODES,
+  isHarnessMode,
+  resolveHarnessEntry,
+  runHeadless,
+  type HarnessMode,
+  type SessionFactory,
+} from "./harness.js";
+import { readTrust, runRepl } from "./repl.js";
 import { parseEvalSuiteFile, runEvalSuite } from "./eval.js";
 import { initAgentProject } from "./init.js";
 import {
@@ -83,6 +92,13 @@ export interface CliDeps {
   stopAfterMs?: number;
   /** Injectable fetch for portal verbs (tests); defaults to global fetch. */
   fetchFn?: PortalFetchFn;
+  /** REPL/headless harness injection (tests). */
+  isTTY?: boolean;
+  stdin?: NodeJS.ReadableStream;
+  stdoutStream?: NodeJS.WritableStream;
+  sessionFactory?: SessionFactory;
+  replHomeDir?: string;
+  interruptEmitter?: { on(event: "SIGINT", listener: () => void): unknown };
 }
 
 const defaultIO: CliIO = {
@@ -746,12 +762,111 @@ const COMMANDS: Record<string, (parsed: ParsedArgs, io: CliIO, deps: CliDeps) =>
   },
 };
 
+/* ------------------------- interactive harness (v1) ------------------------- */
+
+/**
+ * TTY detection seam: explicit deps.isTTY wins. When the caller injected
+ * custom IO without a TTY decision, keep the legacy help behaviour so
+ * existing injected-IO tests stay green; the real bin (defaultIO) uses
+ * process.stdin.isTTY.
+ */
+function resolveIsTTY(io: CliIO, deps: CliDeps): boolean | undefined {
+  if (deps.isTTY !== undefined) return deps.isTTY;
+  if (io === defaultIO) return process.stdin.isTTY === true;
+  return undefined;
+}
+
+async function enterRepl(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const tty = resolveIsTTY(io, deps);
+  if (tty === undefined) {
+    io.stdout(HELP_ROOT);
+    return 0;
+  }
+  if (tty !== true) {
+    io.stdout("hint: agentstore with no args needs a TTY for the interactive REPL — use `agentstore -p \"<task>\"` for non-interactive runs (see --help).");
+    return 2;
+  }
+  const modeRaw = flagValue(parsed, "mode");
+  if (modeRaw !== undefined && !isHarnessMode(modeRaw)) {
+    io.stderr(`error[invalid_argument]: --mode must be one of ${HARNESS_MODES.join("|")}, got ${modeRaw}`);
+    return 2;
+  }
+  const agentFlag = flagValue(parsed, "agent");
+  return runRepl({
+    stdin: deps.stdin ?? process.stdin,
+    stdout: deps.stdoutStream ?? process.stdout,
+    isTTY: true,
+    cwd: deps.cwd ?? process.cwd(),
+    ...(agentFlag !== undefined ? { entry: agentFlag } : {}),
+    ...(modeRaw !== undefined && isHarnessMode(modeRaw) ? { mode: modeRaw } : {}),
+    ...(deps.sessionFactory !== undefined ? { sessionFactory: deps.sessionFactory } : {}),
+    ...(deps.env !== undefined ? { env: deps.env } : {}),
+    ...(deps.replHomeDir !== undefined ? { homeDir: deps.replHomeDir } : {}),
+    ...(deps.interruptEmitter !== undefined ? { interruptEmitter: deps.interruptEmitter } : {}),
+  });
+}
+
+async function cmdPrint(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const task = flagValue(parsed, "print");
+  if (task === undefined || task.trim() === "") {
+    io.stderr("usage: agentstore -p \"<task>\" [--agent ENTRY] [--mode plan|ask|edit|auto|restricted] [--output text|json|stream-json] [--max-steps N]");
+    return 2;
+  }
+  const modeRaw = flagValue(parsed, "mode");
+  if (modeRaw !== undefined && !isHarnessMode(modeRaw)) {
+    io.stderr(`error[invalid_argument]: --mode must be one of ${HARNESS_MODES.join("|")}, got ${modeRaw}`);
+    return 2;
+  }
+  const outputRaw = flagValue(parsed, "output") ?? "text";
+  if (outputRaw !== "text" && outputRaw !== "json" && outputRaw !== "stream-json") {
+    io.stderr(`error[invalid_argument]: --output must be text|json|stream-json, got ${outputRaw}`);
+    return 2;
+  }
+  let maxSteps: number | undefined;
+  const maxStepsRaw = flagValue(parsed, "max-steps");
+  if (maxStepsRaw !== undefined) {
+    const parsedSteps = Number(maxStepsRaw);
+    if (!Number.isInteger(parsedSteps) || parsedSteps <= 0) {
+      io.stderr(`error[invalid_argument]: --max-steps must be a positive integer, got ${maxStepsRaw}`);
+      return 2;
+    }
+    maxSteps = parsedSteps;
+  }
+  const agentFlag = flagValue(parsed, "agent");
+  const resolution = resolveHarnessEntry(agentFlag, cwd);
+  if (resolution.chosen === null) {
+    io.stderr(
+      agentFlag !== undefined && agentFlag !== ""
+        ? `error[entry_not_found]: entry not found: ${agentFlag}`
+        : `error[entry_not_found]: no agent entry found under ${cwd} (looked under agents/flagship and agent.ts-style candidates). found: ${resolution.candidates.length > 0 ? resolution.candidates.join(", ") : "none"}. Pass --agent <entry>.`,
+    );
+    return 2;
+  }
+  let mode: HarnessMode = (modeRaw !== undefined && isHarnessMode(modeRaw) ? modeRaw : "ask");
+  const trust = readTrust(cwd);
+  if (trust !== null && !trust.trusted) {
+    mode = "restricted";
+    io.stderr("notice: project not trusted (.agentstore/trust.json) — restricted mode; approvals denied. Run interactively to trust.");
+  }
+  return runHeadless({
+    task,
+    entry: resolution.chosen,
+    cwd,
+    mode,
+    output: outputRaw,
+    ...(maxSteps !== undefined ? { maxSteps } : {}),
+    ...(deps.sessionFactory !== undefined ? { sessionFactory: deps.sessionFactory } : {}),
+    ...(deps.env !== undefined ? { env: deps.env } : {}),
+    io: { stdout: (t) => io.stdout(t), stderr: (t) => io.stderr(t) },
+  });
+}
+
 /** CLI entry (exported for tests; argv excludes node/script). */
 export async function main(argv: readonly string[], io: CliIO = defaultIO, deps: CliDeps = {}): Promise<number> {
   try {
     if (argv.length === 0) {
-      io.stdout(HELP_ROOT);
-      return 0;
+      return enterRepl(parseArgs([]), io, deps);
     }
     const parsed = parseArgs(argv);
     const top = parsed.positionals[0];
@@ -763,6 +878,10 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
       if (flagBool(parsed, "version") || flagBool(parsed, "v")) {
         io.stdout(`agentstore ${VERSION}`);
         return 0;
+      }
+      if (parsed.flags.has("print")) return cmdPrint(parsed, io, deps);
+      if (flagValue(parsed, "agent") !== undefined || flagValue(parsed, "mode") !== undefined) {
+        return enterRepl(parsed, io, deps);
       }
       io.stdout(HELP_ROOT);
       return 0;

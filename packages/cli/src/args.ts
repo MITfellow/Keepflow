@@ -19,6 +19,20 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const flags = new Map<string, string | true>();
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] as string;
+    if (arg === "-p") {
+      const next = argv[i + 1];
+      if (next !== undefined) {
+        flags.set("print", next);
+        i += 1;
+      } else {
+        flags.set("print", true);
+      }
+      continue;
+    }
+    if (arg.startsWith("-p=")) {
+      flags.set("print", arg.slice(3));
+      continue;
+    }
     if (!arg.startsWith("--")) {
       positionals.push(arg);
       continue;
@@ -83,7 +97,17 @@ Usage:
   agentstore <validate|pack|submit|status|preview-link|test> [options]
   agentstore local <status|pair> [options]
   agentstore doctor [--json] [--strict]
+  agentstore [--agent ENTRY] [--mode plan|ask|edit|auto|restricted]
+  agentstore -p "<task>" [--agent ENTRY] [--mode M] [--output text|json|stream-json] [--max-steps N]
   agentstore --help | --version
+
+Interactive harness (local in-process emulator, harness v1):
+  agentstore                                  REPL session on a TTY (no args);
+                                              non-TTY stdin prints a hint, exit 2
+  agentstore -p "<task>" ...                  headless one-shot task; approvals denied
+                                              unless --mode auto (low-risk only);
+                                              exit 0 ok, 1 failed, 2 usage,
+                                              3 approval-blocked, 4 step budget exceeded
 
 Portal commands (remote /dev/v1; --api-url/--token or
 $AGENTSTORE_API_URL/$AGENTSTORE_TOKEN):

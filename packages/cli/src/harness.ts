@@ -1,0 +1,878 @@
+/**
+ * Harness v1 session engine: an in-process interactive session over the
+ * existing local Emulator (packages/cli/src/emulator.ts).
+ *
+ * This module is deliberately shaped as a narrow session interface
+ * (`HarnessSession`): start a session for an entry, send tasks, stream
+ * compact events, surface approvals, stop/steer, report totals. A future
+ * host daemon split (hostd) reuses this exact interface over a socket;
+ * nothing here depends on TTY rendering, so the split stays mechanical.
+ *
+ * Approval mechanism (the same one the Dev Console uses, see
+ * src/console/app.js `pendingApprovals` + POST /api/runs/:id/approve):
+ * history events mark approvals pending (`approval.request.completed`,
+ * plus host taint-gate `taint_gate.completed` with
+ * decision=approval_requested) and `Emulator.approve(runId, approvalId,
+ * decision)` (emulator.ts) resolves them. The harness polls
+ * `Emulator.getEvents`/`getWire` in-process (the console polls the HTTP
+ * equivalents) — no Emulator changes were needed: approval delivery was
+ * already exposed, only detection had to be replicated. Exact action
+ * text for agent approvals comes from the captured wire params
+ * (prompt/title/preview/risk/affected_resources/scopes); history itself
+ * stores only the approval_id, so wire order is matched to history
+ * order. For taint-gate approvals the recorded fields (tool, risk,
+ * labels, args hash) are shown exactly; the coordinator does not record
+ * raw tool args in history, and that limit is stated in the detail.
+ *
+ * Modes are CLI-side policy v1 (labelled as such in every notice):
+ * plan|ask|edit|auto|restricted. They affect only this harness's
+ * approval prompts; the coordinator/kernel policy is unchanged.
+ * All agent/tool-derived text is passed through sanitizeTerminal()
+ * before it can be printed.
+ */
+import path from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+
+import { Emulator, type RunHandle, type RunResult } from "./emulator.js";
+import { CliError } from "./errors.js";
+import type { StoredHistoryEvent } from "./host-types.js";
+
+export type HarnessMode = "plan" | "ask" | "edit" | "auto" | "restricted";
+
+export const HARNESS_MODES: readonly HarnessMode[] = [
+  "plan", "ask", "edit", "auto", "restricted",
+];
+
+export function isHarnessMode(value: string): value is HarnessMode {
+  return (HARNESS_MODES as readonly string[]).includes(value);
+}
+
+/**
+ * Strip terminal escape/control injection from agent/tool-derived text:
+ * CSI, OSC (incl. OSC 52), DCS/PM/APC/SOS string sequences, other ESC
+ * sequences, C0 controls except \n and \t, DEL and C1 controls, and
+ * Unicode bidi controls. Printable text is otherwise untouched.
+ */
+const ESC = "\u001B";
+const ANSI_RE = new RegExp(
+  ESC +
+    "(?:\\[[0-?]*[ -/]*[@-~]" +
+    "|\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)?" +
+    "|[PX^_][^\u001B]*(?:\u001B\\\\)?" +
+    "|[@-Z\\\\-_]|[ -/]*[@-~])",
+  "g",
+);
+const CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+export function sanitizeTerminal(text: string): string {
+  return text.replace(ANSI_RE, "").replace(CONTROL_RE, "");
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
+export interface ApprovalRequestView {
+  approvalId: string;
+  kind: "approval.request" | "taint_gate";
+  /** One-line summary (truncated); `detail` always carries the full text. */
+  summary: string;
+  /** Exact recorded action text (printable text unsummarised). */
+  detail: string;
+  /** Engine risk label when the record carries one; otherwise undefined. */
+  risk?: string;
+  toolId?: string;
+  stepPath?: string;
+  scopes?: string[];
+  /** Stable key used for task/project-scope remembering. */
+  scopeKey: string;
+}
+
+export type ApprovalDecision = "approved" | "denied";
+export type ApprovalScope = "once" | "task" | "project";
+
+export interface ApprovalOutcome {
+  decision: ApprovalDecision;
+  scope: ApprovalScope;
+}
+
+export interface HarnessEvent {
+  kind: string;
+  stepPath: string;
+  /** Compact one-line title (already sanitized by the real session). */
+  title?: string;
+  payload?: unknown;
+  raw?: unknown;
+}
+
+export interface SendTaskHandlers {
+  onEvent?: (event: HarnessEvent) => void;
+  onNotice?: (text: string) => void;
+  /**
+   * Interactive approval prompt. Return a decision, or an outcome with
+   * scope "task"/"project" to remember this scopeKey. Rejecting or
+   * returning nothing is treated as denied (fail closed).
+   */
+  onApproval?: (
+    approval: ApprovalRequestView,
+  ) => Promise<ApprovalOutcome | ApprovalDecision | void>;
+  /** Max recorded events before the run is stopped (headless --max-steps). */
+  maxSteps?: number;
+  /** Headless policy: deny unless mode=auto and the approval is low-risk. */
+  headless?: boolean;
+}
+
+export interface ApprovalAuditEntry {
+  approvalId: string;
+  decision: ApprovalDecision;
+  basis: string;
+}
+
+export interface HarnessRunResult {
+  runId: string;
+  status: RunResult["status"];
+  output?: unknown;
+  error?: { code?: string; message: string };
+  /** Recorded history events seen for this run (labelled "events"). */
+  steps: number;
+  costMinor?: number;
+  /** True when a policy denial stopped the run from completing. */
+  approvalBlocked: boolean;
+  stepsExceeded: boolean;
+  approvals: ApprovalAuditEntry[];
+}
+
+export interface SessionTotals {
+  runs: number;
+  steps: number;
+  /** Sum of run-record costs; undefined until a run reports a cost. */
+  costMinor?: number;
+}
+
+export interface HarnessSession {
+  readonly entry: string;
+  readonly cwd: string;
+  getMode(): HarnessMode;
+  setMode(mode: HarnessMode): void;
+  sendTask(text: string, handlers?: SendTaskHandlers): Promise<HarnessRunResult>;
+  /** Stop + new task. v1 has no in-place steering; labelled honestly. */
+  steer(text: string, handlers?: SendTaskHandlers): Promise<HarnessRunResult>;
+  stop(): Promise<void>;
+  close(): Promise<void>;
+  totals(): SessionTotals;
+}
+
+export interface SessionStartOpts {
+  entry: string;
+  cwd: string;
+  env?: Record<string, string | undefined>;
+  mode?: HarnessMode;
+  /** Pre-remembered approval scopes (e.g. project approvals from trust). */
+  rememberedScopes?: readonly string[];
+  runTimeoutMs?: number;
+  pollIntervalMs?: number;
+}
+
+export type SessionFactory = (
+  opts: SessionStartOpts,
+) => Promise<HarnessSession> | HarnessSession;
+
+function isLowRisk(approval: ApprovalRequestView): boolean {
+  if (approval.risk === undefined) return false;
+  const r = approval.risk.trim().toLowerCase();
+  return r === "low" || r === "none";
+}
+
+function isHighRisk(approval: ApprovalRequestView): boolean {
+  if (approval.risk === undefined) return false;
+  const r = approval.risk.trim().toLowerCase();
+  return r === "high" || r === "critical";
+}
+
+export type PolicyAction = "approve" | "deny" | "prompt";
+
+export interface PolicyDecision {
+  action: PolicyAction;
+  reason: string;
+}
+
+/**
+ * CLI-side approval policy v1 (display + permission state only; the
+ * coordinator/kernel is untouched). Risk caveat: only approvals whose
+ * record carries a risk field can be auto-classified — when no risk
+ * field exists, edit/auto prompt (interactive) or deny (headless)
+ * rather than inventing a risk level.
+ */
+export function decideApprovalPolicy(
+  mode: HarnessMode,
+  approval: ApprovalRequestView,
+  opts: { interactive: boolean; headless?: boolean },
+): PolicyDecision {
+  const promptOrDeny: PolicyDecision = opts.interactive
+    ? { action: "prompt", reason: "approval required (mode policy)" }
+    : { action: "deny", reason: "no interactive approval handler; denied fail-closed (CLI policy v1)" };
+  if (opts.headless === true) {
+    if (mode === "auto" && isLowRisk(approval)) {
+      return { action: "approve", reason: "headless auto: engine low-risk approval auto-approved (CLI policy v1)" };
+    }
+    return { action: "deny", reason: "headless: approval denied (only --mode auto low-risk approvals pass in v1)" };
+  }
+  switch (mode) {
+    case "restricted":
+      return { action: "deny", reason: "restricted mode (untrusted project): approval denied (CLI policy v1)" };
+    case "plan":
+      return { action: "deny", reason: "plan mode: read-only intent, approval denied (CLI policy v1)" };
+    case "ask":
+      return promptOrDeny;
+    case "edit":
+      if (isLowRisk(approval)) {
+        return { action: "approve", reason: "edit mode: low/none-risk approval auto-approved (CLI policy v1)" };
+      }
+      return promptOrDeny;
+    case "auto":
+      if (approval.risk !== undefined && !isHighRisk(approval)) {
+        return { action: "approve", reason: "auto mode: non-high-risk approval auto-approved (CLI policy v1)" };
+      }
+      return promptOrDeny;
+  }
+}
+
+/** Build the run input for a task text: JSON object wins, else task keys. */
+export function buildRunInput(text: string): unknown {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (asRecord(parsed) !== null) return parsed;
+    } catch {
+      // fall through to the task-key shape below
+    }
+  }
+  return {
+    task: text,
+    prompt: text,
+    question: text,
+    request: text,
+    text: text,
+    input: text,
+  };
+}
+
+const ENTRY_CANDIDATES_TS = [
+  "agent.ts", "src/agent.ts", "main.ts", "src/main.ts",
+  "index.ts", "src/index.ts", "agent.js", "src/agent.js", "main.js", "index.js",
+] as const;
+const ENTRY_CANDIDATES_PY = ["agent.py", "main.py"] as const;
+
+export interface EntryResolution {
+  chosen: string | null;
+  /** All flagship entries found by the bounded scan (sorted). */
+  candidates: string[];
+}
+
+/**
+ * Resolve the harness entry: explicit path wins; else the first flagship
+ * entry under agents/flagship (bounded scan: cwd upward at most 5
+ * levels, subdirectories sorted; emulator-runnable TS/JS entries first,
+ * then Python entries, then a cwd entry via the usual candidates).
+ */
+export function resolveHarnessEntry(
+  explicit: string | undefined,
+  cwd: string,
+): EntryResolution {
+  if (explicit !== undefined && explicit !== "") {
+    const resolved = path.resolve(cwd, explicit);
+    return existsSync(resolved)
+      ? { chosen: resolved, candidates: [resolved] }
+      : { chosen: null, candidates: [] };
+  }
+  const found: string[] = [];
+  let dir = path.resolve(cwd);
+  for (let depth = 0; depth < 5; depth += 1) {
+    const flagship = path.join(dir, "agents", "flagship");
+    if (existsSync(flagship)) {
+      let subdirs: string[] = [];
+      try {
+        subdirs = readdirSync(flagship, { withFileTypes: true })
+          .filter((e) => e.isDirectory())
+          .map((e) => e.name)
+          .sort();
+      } catch {
+        subdirs = [];
+      }
+      for (const pass of [ENTRY_CANDIDATES_TS, ENTRY_CANDIDATES_PY] as const) {
+        for (const sub of subdirs) {
+          for (const cand of pass) {
+            const p = path.join(flagship, sub, cand);
+            if (existsSync(p) && !found.includes(p)) found.push(p);
+          }
+        }
+      }
+      if (found.length > 0) return { chosen: found[0] as string, candidates: found };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  for (const cand of ENTRY_CANDIDATES_TS) {
+    const p = path.join(cwd, cand);
+    if (existsSync(p)) return { chosen: p, candidates: [p] };
+  }
+  return { chosen: null, candidates: found };
+}
+
+function formatStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === "string");
+}
+
+function buildApprovalDetail(params: Record<string, unknown>): string {
+  const lines: string[] = [];
+  const put = (label: string, value: unknown): void => {
+    if (typeof value === "string" && value !== "") lines.push(`${label}: ${value}`);
+  };
+  put("prompt", params["prompt"]);
+  put("title", params["title"]);
+  put("preview", params["preview"]);
+  put("description", params["description"]);
+  put("risk", params["risk"]);
+  const affected = formatStringList(params["affected_resources"]);
+  if (affected.length > 0) lines.push(`affected_resources: ${affected.join(", ")}`);
+  const scopes = formatStringList(params["scopes"]);
+  if (scopes.length > 0) lines.push(`scopes: ${scopes.join(", ")}`);
+  return lines.join("\n");
+}
+
+function approvalViewFromWire(
+  approvalId: string,
+  stepPath: string,
+  params: Record<string, unknown>,
+): ApprovalRequestView {
+  const scopes = formatStringList(params["scopes"]);
+  const prompt = typeof params["prompt"] === "string" ? params["prompt"] : "";
+  const title = typeof params["title"] === "string" ? params["title"] : "";
+  const summarySource = prompt !== "" ? prompt : title;
+  const scopeKey = scopes.length > 0
+    ? `scopes:${scopes.join(" ")}`
+    : `prompt:${summarySource.split("\n")[0] ?? ""}`;
+  const risk = typeof params["risk"] === "string" ? params["risk"] : undefined;
+  return {
+    approvalId,
+    kind: "approval.request",
+    summary: truncate(summarySource.replace(/\s+/g, " ").trim(), 160),
+    detail: sanitizeTerminal(buildApprovalDetail(params)),
+    ...(risk !== undefined ? { risk } : {}),
+    stepPath,
+    ...(scopes.length > 0 ? { scopes } : {}),
+    scopeKey,
+  };
+}
+
+function approvalViewFromTaintGate(
+  approvalId: string,
+  stepPath: string,
+  payload: Record<string, unknown>,
+): ApprovalRequestView {
+  const toolId = typeof payload["tool_id"] === "string" ? payload["tool_id"] : "unknown tool";
+  const risk = typeof payload["risk"] === "string" ? payload["risk"] : undefined;
+  const labels = formatStringList(payload["labels"]);
+  const hash = typeof payload["args_sha256"] === "string" ? payload["args_sha256"] : "(not recorded)";
+  const lines = [
+    `tool: ${toolId}`,
+    `step: ${stepPath}`,
+    `risk: ${risk ?? "(no risk field recorded)"}`,
+    `labels: ${labels.length > 0 ? labels.join(", ") : "(none recorded)"}`,
+    `args_sha256: ${hash}`,
+    "note: the coordinator hash-binds the exact tool args to this approval (ADR-0015) but does not record the raw args in history; only the fields above are shown.",
+  ];
+  return {
+    approvalId,
+    kind: "taint_gate",
+    summary: truncate(`tool ${toolId} (${risk ?? "risk unknown"})`, 160),
+    detail: sanitizeTerminal(lines.join("\n")),
+    ...(risk !== undefined ? { risk } : {}),
+    toolId,
+    stepPath,
+    scopeKey: `tool:${toolId}`,
+  };
+}
+
+/** Compact one-line rendering of a history event (step titles where present). */
+export function formatEventTitle(
+  event: Pick<StoredHistoryEvent, "kind" | "step_path" | "payload">,
+  toolArgsSummary?: string,
+): string {
+  const payload = asRecord(event.payload);
+  const step = event.step_path;
+  switch (event.kind) {
+    case "step.begin.completed": {
+      const name = typeof payload?.["name"] === "string" ? payload["name"] : step;
+      return step !== "" && step !== name ? `${step}: ${name}` : `step ${name}`;
+    }
+    case "tool.call.completed": {
+      const toolId = typeof payload?.["tool_id"] === "string" ? payload["tool_id"] : "tool";
+      const args = toolArgsSummary !== undefined ? ` ${toolArgsSummary}` : "";
+      return `tool ${toolId}${args}`;
+    }
+    case "tool.call.failed": {
+      const toolId = typeof payload?.["tool_id"] === "string" ? payload["tool_id"] : "tool";
+      return `tool ${toolId} failed`;
+    }
+    case "model.generate.completed":
+      return `model${step !== "" ? ` ${step}` : ""}`;
+    case "model.generate.failed":
+      return `model failed${step !== "" ? ` ${step}` : ""}`;
+    case "approval.request.completed": {
+      const id = typeof payload?.["approval_id"] === "string" ? payload["approval_id"] : "";
+      return `approval requested${id !== "" ? ` (${id})` : ""}${step !== "" ? ` ${step}` : ""}`;
+    }
+    case "approval.resolved.completed": {
+      const decision = typeof payload?.["decision"] === "string" ? payload["decision"] : "";
+      return `approval ${decision}`.trim();
+    }
+    case "run.completed":
+      return "run completed";
+    case "run.failed": {
+      const message = typeof payload?.["message"] === "string" ? payload["message"] : "";
+      return `run failed${message !== "" ? `: ${message}` : ""}`;
+    }
+    default:
+      return step !== "" ? `${event.kind} ${step}` : event.kind;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+class EmulatorSession implements HarnessSession {
+  readonly entry: string;
+  readonly cwd: string;
+  private mode: HarnessMode;
+  private readonly emulator: Emulator;
+  private readonly remembered: Set<string>;
+  private readonly pollIntervalMs: number;
+  private activeHandle: RunHandle | null = null;
+  private stopRequested = false;
+  private closedFlag = false;
+  private totalRuns = 0;
+  private totalSteps = 0;
+  private totalCostMinor: number | undefined;
+
+  constructor(opts: SessionStartOpts) {
+    this.entry = opts.entry;
+    this.cwd = opts.cwd;
+    this.mode = opts.mode ?? "ask";
+    this.remembered = new Set(opts.rememberedScopes ?? []);
+    this.pollIntervalMs = opts.pollIntervalMs ?? 100;
+    this.emulator = new Emulator({
+      entry: opts.entry,
+      runsDir: path.join(opts.cwd, ".agentstore", "runs"),
+      loadExisting: false,
+      env: opts.env,
+      defaultTimeoutMs: opts.runTimeoutMs ?? 300_000,
+    });
+  }
+
+  static async create(opts: SessionStartOpts): Promise<EmulatorSession> {
+    const session = new EmulatorSession(opts);
+    await session.emulator.start();
+    return session;
+  }
+
+  getMode(): HarnessMode {
+    return this.mode;
+  }
+
+  setMode(mode: HarnessMode): void {
+    this.mode = mode;
+  }
+
+  totals(): SessionTotals {
+    return {
+      runs: this.totalRuns,
+      steps: this.totalSteps,
+      ...(this.totalCostMinor !== undefined ? { costMinor: this.totalCostMinor } : {}),
+    };
+  }
+
+  async stop(): Promise<void> {
+    this.stopRequested = true;
+    const handle = this.activeHandle;
+    if (handle === null) return;
+    await this.emulator.cancel(handle.runId).catch(() => undefined);
+    await this.emulator.stopRun(handle.runId).catch(() => undefined);
+  }
+
+  async steer(text: string, handlers?: SendTaskHandlers): Promise<HarnessRunResult> {
+    const wasActive = this.activeHandle !== null;
+    if (wasActive) {
+      handlers?.onNotice?.("steer: stopping the current run, then starting the new task (harness v1 has no in-place steering)");
+      await this.stop();
+    }
+    return this.sendTask(text, handlers);
+  }
+
+  async close(): Promise<void> {
+    if (this.closedFlag) return;
+    this.closedFlag = true;
+    await this.stop().catch(() => undefined);
+    await this.emulator.stop().catch(() => undefined);
+  }
+
+  async sendTask(text: string, handlers: SendTaskHandlers = {}): Promise<HarnessRunResult> {
+    if (this.activeHandle !== null) {
+      throw new CliError("run_active", "a run is already active in this session; stop it (or steer) before sending another task");
+    }
+    this.stopRequested = false;
+    const input = buildRunInput(text);
+    const handle = await this.emulator.startSubprocess(this.entry, input);
+    this.activeHandle = handle;
+    const runId = handle.runId;
+    let settled = false;
+    void handle.done.then(() => { settled = true; }, () => { settled = true; });
+
+    let lastEventId = -1;
+    let steps = 0;
+    let stepsExceeded = false;
+    let approvalBlocked = false;
+    const approvals: ApprovalAuditEntry[] = [];
+    const resolved = new Set<string>();
+    const handled = new Set<string>();
+    const pending: ApprovalRequestView[] = [];
+    const wireApprovalParams: Record<string, unknown>[] = [];
+    const wireToolArgs = new Map<string, string[]>();
+    let wireSeen = 0;
+
+    const emitNotice = (notice: string): void => {
+      const clean = sanitizeTerminal(notice);
+      if (handlers.onNotice !== undefined) {
+        handlers.onNotice(clean);
+      } else {
+        handlers.onEvent?.({ kind: "harness.notice", stepPath: "", title: clean });
+      }
+    };
+
+    const flushWire = async (): Promise<void> => {
+      const wire = await this.emulator.getWire(runId).catch(() => []);
+      for (; wireSeen < wire.length; wireSeen += 1) {
+        const msg = wire[wireSeen] as Record<string, unknown>;
+        const method = typeof msg["method"] === "string" ? msg["method"] : "";
+        const params = asRecord(msg["params"]) ?? {};
+        if (method === "approval.request") {
+          wireApprovalParams.push(params);
+        } else if (method === "tool.call") {
+          const toolId = typeof params["tool_id"] === "string" ? params["tool_id"] : "tool";
+          const args = params["args"];
+          const summary = args === undefined ? "" : truncate(JSON.stringify(args) ?? "", 120);
+          const queue = wireToolArgs.get(toolId) ?? [];
+          queue.push(summary);
+          wireToolArgs.set(toolId, queue);
+        }
+      }
+    };
+
+    const flushEvents = async (): Promise<void> => {
+      const events = await this.emulator.getEvents(runId).catch(() => [] as StoredHistoryEvent[]);
+      for (const event of events) {
+        if (event.event_id <= lastEventId) continue;
+        lastEventId = event.event_id;
+        steps += 1;
+        const payload = asRecord(event.payload);
+        if (event.kind === "approval.resolved.completed" && typeof payload?.["approval_id"] === "string") {
+          resolved.add(payload["approval_id"]);
+        }
+        if (event.kind === "taint_gate.completed" && typeof payload?.["approval_id"] === "string") {
+          const d = payload["decision"];
+          if (d === "approval_granted" || d === "denied" || d === "approval_mismatch") {
+            resolved.add(payload["approval_id"]);
+          }
+        }
+        if (event.kind === "approval.request.completed" && typeof payload?.["approval_id"] === "string") {
+          const approvalId = payload["approval_id"];
+          if (!handled.has(approvalId) && !resolved.has(approvalId)) {
+            handled.add(approvalId);
+            const params = wireApprovalParams.shift() ?? {};
+            pending.push(approvalViewFromWire(approvalId, event.step_path, params));
+          }
+        }
+        if (
+          event.kind === "taint_gate.completed" &&
+          payload?.["decision"] === "approval_requested" &&
+          typeof payload["approval_id"] === "string"
+        ) {
+          const approvalId = payload["approval_id"];
+          if (!handled.has(approvalId) && !resolved.has(approvalId)) {
+            handled.add(approvalId);
+            pending.push(approvalViewFromTaintGate(approvalId, event.step_path, payload));
+          }
+        }
+        let title: string | undefined;
+        if (event.kind === "tool.call.completed") {
+          const toolId = typeof payload?.["tool_id"] === "string" ? payload["tool_id"] : undefined;
+          const queue = toolId !== undefined ? wireToolArgs.get(toolId) : undefined;
+          title = formatEventTitle(event, queue?.shift());
+        } else {
+          title = formatEventTitle(event);
+        }
+        handlers.onEvent?.({
+          kind: event.kind,
+          stepPath: event.step_path,
+          title: sanitizeTerminal(title),
+          ...(event.payload !== undefined ? { payload: event.payload } : {}),
+          raw: event,
+        });
+        if (handlers.maxSteps !== undefined && steps >= handlers.maxSteps && !settled && !stepsExceeded) {
+          stepsExceeded = true;
+          emitNotice(`step budget reached (${handlers.maxSteps} events); stopping run`);
+          await this.stop().catch(() => undefined);
+        }
+      }
+    };
+
+    const resolvePending = async (): Promise<void> => {
+      while (pending.length > 0) {
+        const approval = pending.shift() as ApprovalRequestView;
+        if (resolved.has(approval.approvalId)) continue;
+        const applyDecision = async (decision: ApprovalDecision, basis: string): Promise<void> => {
+          await this.emulator.approve(runId, approval.approvalId, decision).catch(() => undefined);
+          resolved.add(approval.approvalId);
+          approvals.push({ approvalId: approval.approvalId, decision, basis });
+          if (decision === "denied") {
+            approvalBlocked = true;
+          }
+        };
+        if (this.remembered.has(approval.scopeKey)) {
+          emitNotice(`approval auto-approved (remembered scope: ${approval.scopeKey})`);
+          await applyDecision("approved", "remembered scope");
+          continue;
+        }
+        const policy = decideApprovalPolicy(this.mode, approval, {
+          interactive: handlers.onApproval !== undefined,
+          headless: handlers.headless === true,
+        });
+        if (policy.action === "approve") {
+          emitNotice(`approval auto-approved: ${policy.reason}`);
+          await applyDecision("approved", policy.reason);
+          continue;
+        }
+        if (policy.action === "deny") {
+          emitNotice(`approval denied: ${policy.reason}`);
+          await applyDecision("denied", policy.reason);
+          continue;
+        }
+        let outcome: ApprovalOutcome | ApprovalDecision | void;
+        try {
+          outcome = handlers.onApproval !== undefined && !this.stopRequested
+            ? await handlers.onApproval(approval)
+            : undefined;
+        } catch {
+          outcome = undefined;
+        }
+        let decision: ApprovalDecision = "denied";
+        let basis = "interactive deny";
+        if (typeof outcome === "string") {
+          decision = outcome;
+        } else if (outcome !== undefined && outcome !== null && typeof outcome === "object") {
+          decision = outcome.decision;
+          basis = outcome.scope === "once" ? "interactive approve once" : `interactive approve (${outcome.scope})`;
+          if (outcome.decision === "approved" && outcome.scope !== "once") {
+            this.remembered.add(approval.scopeKey);
+          }
+        }
+        await applyDecision(decision, basis);
+      }
+    };
+
+    try {
+      while (!settled) {
+        if (this.stopRequested) break;
+        await flushWire();
+        await flushEvents();
+        await resolvePending();
+        if (settled) break;
+        await sleep(this.pollIntervalMs);
+      }
+      await flushWire();
+      await flushEvents();
+      await resolvePending().catch(() => undefined);
+    } finally {
+      this.activeHandle = null;
+    }
+
+    const graceMs = 3000;
+    const result: RunResult = await Promise.race([
+      handle.done,
+      sleep(graceMs).then((): RunResult => ({
+        runId,
+        status: this.stopRequested ? "cancelled" : "timeout",
+        state: "cancelled",
+        ...(stepsExceeded
+          ? { error: { message: `step budget exceeded (${handlers.maxSteps ?? "?"} events); run stopped by harness` } }
+          : this.stopRequested
+            ? { error: { message: "run stopped by user (harness stop)" } }
+            : { error: { message: "run did not settle within grace period after stop" } }),
+        events: [],
+        toolCalls: [],
+        costMinor: 0,
+      })),
+    ]);
+
+    const finalStatus: RunResult["status"] = stepsExceeded
+      ? "cancelled"
+      : result.status;
+    const blocked = approvalBlocked && finalStatus !== "completed";
+    this.totalRuns += 1;
+    this.totalSteps += steps;
+    if (typeof result.costMinor === "number" && Number.isFinite(result.costMinor)) {
+      this.totalCostMinor = (this.totalCostMinor ?? 0) + result.costMinor;
+    }
+    return {
+      runId,
+      status: stepsExceeded ? "cancelled" : result.status,
+      ...(result.output !== undefined ? { output: result.output } : {}),
+      ...(result.error !== undefined ? { error: result.error } : {}),
+      steps,
+      ...(typeof result.costMinor === "number" ? { costMinor: result.costMinor } : {}),
+      approvalBlocked: blocked,
+      stepsExceeded,
+      approvals,
+    };
+  }
+}
+
+/** Create the real in-process harness session over the Emulator. */
+export async function createHarnessSession(opts: SessionStartOpts): Promise<HarnessSession> {
+  return EmulatorSession.create(opts);
+}
+
+export type HeadlessOutputMode = "text" | "json" | "stream-json";
+
+export interface HeadlessIO {
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+}
+
+export interface HeadlessOptions {
+  task: string;
+  entry: string;
+  cwd: string;
+  mode?: HarnessMode;
+  output?: HeadlessOutputMode;
+  maxSteps?: number;
+  sessionFactory?: SessionFactory;
+  env?: Record<string, string | undefined>;
+  io: HeadlessIO;
+}
+
+/**
+ * One-shot headless task. Exit codes: 0 completed, 1 run failed,
+ * 3 approval-required-blocked, 4 step budget exceeded (run stopped).
+ * (Usage errors are the caller's job and exit 2 there.)
+ */
+export async function runHeadless(opts: HeadlessOptions): Promise<number> {
+  const outputMode = opts.output ?? "text";
+  const mode = opts.mode ?? "ask";
+  let session: HarnessSession;
+  try {
+    session = opts.sessionFactory !== undefined
+      ? await opts.sessionFactory({ entry: opts.entry, cwd: opts.cwd, ...(opts.env !== undefined ? { env: opts.env } : {}), mode })
+      : await createHarnessSession({ entry: opts.entry, cwd: opts.cwd, ...(opts.env !== undefined ? { env: opts.env } : {}), mode });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (outputMode === "json") {
+      opts.io.stdout(JSON.stringify({ status: "error", steps: 0, error: { message } }));
+    } else {
+      opts.io.stderr(`error: could not start session: ${message}`);
+    }
+    return 1;
+  }
+  try {
+    const handlers: SendTaskHandlers = {
+      headless: true,
+      ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
+      onEvent: (event) => {
+        if (outputMode === "json") return;
+        if (outputMode === "stream-json") {
+          opts.io.stdout(JSON.stringify({
+            type: "event",
+            kind: event.kind,
+            stepPath: event.stepPath,
+            ...(event.title !== undefined ? { title: sanitizeTerminal(event.title) } : {}),
+          }));
+          return;
+        }
+        if (event.title !== undefined) opts.io.stdout(sanitizeTerminal(event.title));
+      },
+      onNotice: (text) => {
+        if (outputMode === "json") {
+          opts.io.stderr(sanitizeTerminal(text));
+        } else if (outputMode === "stream-json") {
+          opts.io.stdout(JSON.stringify({ type: "notice", text: sanitizeTerminal(text) }));
+        } else {
+          opts.io.stdout(sanitizeTerminal(text));
+        }
+      },
+    };
+    const result = await session.sendTask(opts.task, handlers).catch((err: unknown) => {
+      throw err instanceof Error ? err : new Error(String(err));
+    }).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      if (outputMode === "json") {
+        opts.io.stdout(JSON.stringify({ status: "error", steps: 0, error: { message } }));
+      } else {
+        opts.io.stderr(`error: ${message}`);
+      }
+      return null;
+    });
+    if (result === null) return 1;
+
+    if (outputMode === "json") {
+      const body: Record<string, unknown> = {
+        status: result.status,
+        steps: result.steps,
+        runId: result.runId,
+      };
+      if (result.costMinor !== undefined) body["costMinor"] = result.costMinor;
+      if (result.output !== undefined) body["output"] = result.output;
+      if (result.error !== undefined) body["error"] = result.error;
+      if (result.approvalBlocked) body["approvalBlocked"] = true;
+      if (result.stepsExceeded) body["stepsExceeded"] = true;
+      opts.io.stdout(JSON.stringify(body));
+    } else if (outputMode === "stream-json") {
+      const body: Record<string, unknown> = {
+        type: "result",
+        status: result.status,
+        steps: result.steps,
+        runId: result.runId,
+      };
+      if (result.costMinor !== undefined) body["costMinor"] = result.costMinor;
+      if (result.output !== undefined) body["output"] = result.output;
+      if (result.error !== undefined) body["error"] = result.error;
+      if (result.approvalBlocked) body["approvalBlocked"] = true;
+      if (result.stepsExceeded) body["stepsExceeded"] = true;
+      opts.io.stdout(JSON.stringify(body));
+    } else {
+      if (result.status === "completed" && result.output !== undefined) {
+        const text = typeof result.output === "string"
+          ? result.output
+          : JSON.stringify(result.output, null, 2);
+        opts.io.stdout(sanitizeTerminal(text));
+      }
+      if (result.error !== undefined) {
+        opts.io.stderr(`error: ${result.error.message}`);
+      }
+    }
+
+    if (result.stepsExceeded) return 4;
+    if (result.approvalBlocked) return 3;
+    return result.status === "completed" ? 0 : 1;
+  } finally {
+    await session.close().catch(() => undefined);
+  }
+}
