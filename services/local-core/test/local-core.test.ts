@@ -85,12 +85,22 @@ interface StubCloud {
   port: number;
   requests: RecordedCloudRequest[];
   setAgentsResponse(status: number, body: unknown): void;
+  setPolicyResponse(status: number, body: unknown): void;
 }
 
 async function startStubCloud(): Promise<StubCloud> {
   const requests: RecordedCloudRequest[] = [];
   let agentsStatus = 200;
   let agentsBody = JSON.stringify({ items: [], nextCursor: null, hasMore: false, total: 0 });
+  // ADR-0020 device policy: permissive default so pre-existing pairing
+  // tests keep passing; individual tests flip it via setPolicyResponse.
+  let policyStatus = 200;
+  let policyBody = JSON.stringify({
+    workspaceId: "stub-workspace",
+    killSwitchEnabled: false,
+    fetchedAt: new Date().toISOString(),
+    ttlSeconds: 300,
+  });
   const server = http.createServer((req, res) => {
     requests.push({
       method: req.method ?? "",
@@ -106,6 +116,11 @@ async function startStubCloud(): Promise<StubCloud> {
     if (pathname === "/v1/agents") {
       res.writeHead(agentsStatus, { "content-type": "application/json" });
       res.end(agentsBody);
+      return;
+    }
+    if (pathname === "/v1/devices/policy") {
+      res.writeHead(policyStatus, { "content-type": "application/json" });
+      res.end(policyBody);
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });
@@ -125,7 +140,29 @@ async function startStubCloud(): Promise<StubCloud> {
       agentsStatus = status;
       agentsBody = JSON.stringify(body);
     },
+    setPolicyResponse(status: number, body: unknown): void {
+      policyStatus = status;
+      policyBody = JSON.stringify(body);
+    },
   };
+}
+
+function policyBody(killSwitchEnabled: boolean, ttlSeconds = 300): Record<string, unknown> {
+  return {
+    workspaceId: "stub-workspace",
+    killSwitchEnabled,
+    fetchedAt: new Date().toISOString(),
+    ttlSeconds,
+  };
+}
+
+async function statusPolicy(core: CoreHandle): Promise<Record<string, unknown>> {
+  const res = await rawRequest(core.port, { path: "/v1/status" });
+  expect(res.status).toBe(200);
+  const policy = jsonRecord(res.json)["policy"];
+  expect(policy).not.toBeNull();
+  expect(typeof policy).toBe("object");
+  return policy as Record<string, unknown>;
 }
 
 interface RawResponse {
@@ -574,5 +611,100 @@ describe("Local Core HTTP contract", () => {
     expect(css.status).toBe(200);
     expect(css.headers["content-type"]).toContain("text/css");
     expect(css.text).toContain(".panel");
+  });
+
+  /* ---------------- device policy gate (ADR-0020) ---------------- */
+
+  it("policy kill switch: POST /v1/pair is 403 kill_switch_active and the token is NOT stored", async () => {
+    const stub = await startStubCloud();
+    stub.setPolicyResponse(200, policyBody(true));
+    const core = await startCore();
+    const pairRes = await pairOk(core, "killed-workspace-token", stub.baseUrl);
+    expect(pairRes.status).toBe(403);
+    expect(errorCode(pairRes.json)).toBe("kill_switch_active");
+    expect(core.store.isPaired()).toBe(false);
+
+    const statusRes = await rawRequest(core.port, { path: "/v1/status" });
+    expect(jsonRecord(statusRes.json)["paired"]).toBe(false);
+  });
+
+  it("policy kill switch after pairing: GET /v1/agents is 403 and status shows kill_switch", async () => {
+    const stub = await startStubCloud();
+    const core = await startCore();
+    const pairRes = await pairOk(core, "flip-to-kill-token", stub.baseUrl);
+    expect(pairRes.status).toBe(200);
+
+    stub.setPolicyResponse(200, policyBody(true));
+    const res = await rawRequest(core.port, { path: "/v1/agents" });
+    expect(res.status).toBe(403);
+    expect(errorCode(res.json)).toBe("kill_switch_active");
+
+    const policy = await statusPolicy(core);
+    expect(policy["state"]).toBe("kill_switch");
+    expect(typeof policy["fetchedAt"]).toBe("string");
+    expect(typeof policy["expiresAt"]).toBe("string");
+  });
+
+  it("policy endpoint HTTP failure at pair time: 503 policy_expired, token NOT stored", async () => {
+    const stub = await startStubCloud();
+    stub.setPolicyResponse(401, { error: { code: "unauthorized", message: "Sign in required." } });
+    const core = await startCore();
+    const pairRes = await pairOk(core, "bad-token-401", stub.baseUrl);
+    expect(pairRes.status).toBe(503);
+    expect(errorCode(pairRes.json)).toBe("policy_expired");
+    expect(core.store.isPaired()).toBe(false);
+  });
+
+  it("ttl=0 policy: first agents call proxies, second (policy now failing) is 503 policy_expired", async () => {
+    const stub = await startStubCloud();
+    stub.setPolicyResponse(200, policyBody(false, 0));
+    stub.setAgentsResponse(200, { items: [], nextCursor: null, hasMore: false, total: 0 });
+    const core = await startCore();
+    expect((await pairOk(core, "ttl-zero-token", stub.baseUrl)).status).toBe(200);
+
+    const first = await rawRequest(core.port, { path: "/v1/agents" });
+    expect(first.status).toBe(200);
+
+    // Cache is already expired (ttl 0); a failing policy fetch can no
+    // longer fall back to it, so the gate fails closed.
+    stub.setPolicyResponse(500, { error: { code: "server_error", message: "boom" } });
+    const second = await rawRequest(core.port, { path: "/v1/agents" });
+    expect(second.status).toBe(503);
+    expect(errorCode(second.json)).toBe("policy_expired");
+
+    const policy = await statusPolicy(core);
+    expect(policy["state"]).toBe("expired");
+  });
+
+  it("policy fetch failure with a fresh cache still proxies (cached ok state)", async () => {
+    const stub = await startStubCloud();
+    stub.setAgentsResponse(200, { items: [{ slug: "alpha" }], nextCursor: null, hasMore: false, total: 1 });
+    const core = await startCore();
+    expect((await pairOk(core, "fresh-cache-token", stub.baseUrl)).status).toBe(200);
+
+    stub.setPolicyResponse(500, { error: { code: "server_error", message: "boom" } });
+    const res = await rawRequest(core.port, { path: "/v1/agents" });
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ total: 1 });
+
+    const policy = await statusPolicy(core);
+    expect(policy["state"]).toBe("ok");
+  });
+
+  it("status policy: unknown while unpaired, ok with timestamps after a healthy pairing", async () => {
+    const stub = await startStubCloud();
+    const core = await startCore();
+
+    const before = await statusPolicy(core);
+    expect(before).toEqual({ state: "unknown", fetchedAt: null, expiresAt: null });
+
+    expect((await pairOk(core, "status-policy-token", stub.baseUrl)).status).toBe(200);
+    const after = await statusPolicy(core);
+    expect(after["state"]).toBe("ok");
+    const fetchedAt = Date.parse(after["fetchedAt"] as string);
+    const expiresAt = Date.parse(after["expiresAt"] as string);
+    expect(Number.isNaN(fetchedAt)).toBe(false);
+    expect(Number.isNaN(expiresAt)).toBe(false);
+    expect(expiresAt).toBeGreaterThan(fetchedAt);
   });
 });

@@ -50,6 +50,7 @@ import {
   updateSessionMeta,
   type SessionMeta,
 } from "./session-store.js";
+import { probeLocalCore, type LocalCoreStatus } from "./local.js";
 
 const ESC_CHAR = String.fromCharCode(27);
 
@@ -139,6 +140,13 @@ export interface ReplDeps {
   interruptEmitter?: InterruptSource;
   /** /doctor text; default runs the existing doctor checks. */
   doctorText?: () => Promise<string>;
+  /**
+   * ADR-0020: best-effort Local Core status probe for the boot policy
+   * notice; default probes the loopback core (`LOCAL_CORE_URL` ?? the
+   * ADR-0017 default). Display only — errors are swallowed and never
+   * block or fail the REPL.
+   */
+  localCorePolicyProbe?: () => Promise<LocalCoreStatus | null>;
   /** Clock for trust timestamps (tests). */
   nowIso?: () => string;
 }
@@ -450,6 +458,27 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
         `warning: session persistence unavailable (${err instanceof Error ? err.message : String(err)}); continuing without saving`,
       );
     }
+  }
+
+  // ADR-0020 boot notice (display only — enforcement lives in the
+  // Local Core): best-effort policy probe after the session boot
+  // line. Any failure is swallowed; the REPL boots exactly as before.
+  try {
+    const probePolicy =
+      deps.localCorePolicyProbe ??
+      (async (): Promise<LocalCoreStatus | null> => {
+        const probe = await probeLocalCore(env);
+        return probe.kind === "running" ? probe.status : null;
+      });
+    const coreStatus = await probePolicy();
+    const policyState = coreStatus?.policy?.state;
+    if (policyState === "kill_switch" || policyState === "expired") {
+      print(
+        "Notice: workspace kill switch is ON / device policy expired — Local Core will refuse pairing and agent lists until resolved.",
+      );
+    }
+  } catch {
+    // best-effort display only; never block or fail the REPL
   }
 
   const approvalHandler = async (approval: ApprovalRequestView): Promise<ApprovalOutcome | "denied"> => {

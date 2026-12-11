@@ -213,3 +213,34 @@ export function decide(ctx: PolicyContext): Decision {
     matchedGrantId: grant.id,
   };
 }
+
+// ---------------------------------------------------------------------------
+// ADR-0020 device policy state (appended): DB read of the SAME
+// `workspaces.killSwitchEnabled` column that `setKillSwitch`
+// (kernel/service.ts) writes and `evaluateForWorkspace` reads. This is
+// the single-source getter for device revocation propagation — no
+// parallel state. Returns null when the workspace does not exist.
+// Imports live in this appended block so the pure engine above is
+// untouched (ES imports are hoisted; placement is cosmetic).
+// ---------------------------------------------------------------------------
+import { eq } from "drizzle-orm";
+import type { Db } from "../db/client.js";
+import { workspaces } from "../db/schema.js";
+
+export interface WorkspacePolicyState {
+  workspaceId: string;
+  killSwitchEnabled: boolean;
+}
+
+export async function getWorkspacePolicyState(
+  db: Db,
+  workspaceId: string,
+): Promise<WorkspacePolicyState | null> {
+  const rows = await db
+    .select({ id: workspaces.id, killSwitchEnabled: workspaces.killSwitchEnabled })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId));
+  const row = rows[0];
+  if (!row) return null;
+  return { workspaceId: row.id, killSwitchEnabled: row.killSwitchEnabled };
+}

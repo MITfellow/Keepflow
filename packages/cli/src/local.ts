@@ -20,11 +20,20 @@ export interface LocalCoreHealth {
   [key: string]: unknown;
 }
 
+/** ADR-0020 device-policy block on `/v1/status` (absent on pre-ADR-0020 cores). */
+export interface LocalCorePolicyStatus {
+  state?: string;
+  fetchedAt?: string | null;
+  expiresAt?: string | null;
+  [key: string]: unknown;
+}
+
 export interface LocalCoreStatus {
   paired?: boolean;
   cloudBaseUrl?: string | null;
   cloudReachable?: boolean;
   localAgents?: number | unknown[] | { count?: number; [key: string]: unknown };
+  policy?: LocalCorePolicyStatus;
   [key: string]: unknown;
 }
 
@@ -180,17 +189,33 @@ function uptimeSeconds(health: LocalCoreHealth): number {
   return 0;
 }
 
-/** The four human `local status` lines (ADR-0017 wording). */
+/**
+ * The human `local status` lines (ADR-0017 wording). ADR-0020 adds a
+ * fifth `Policy: <state>` line ONLY when the core reports a policy
+ * block (old cores omit it — back-compatible); `--json` output is the
+ * raw status payload either way and needs no change here.
+ */
 export function formatLocalStatusHuman(health: LocalCoreHealth, status: LocalCoreStatus): string[] {
   const cloudBaseUrl = typeof status.cloudBaseUrl === "string" && status.cloudBaseUrl.length > 0
     ? status.cloudBaseUrl
     : "not configured";
-  return [
+  const lines = [
     `Local Core: running (v${versionLabel(health)} uptime ${uptimeSeconds(health)}s)`,
     `Paired: ${status.paired === true ? "yes" : "no"}`,
     `Cloud: ${cloudBaseUrl} (${status.cloudReachable === true ? "reachable" : "unreachable"})`,
     `Local agents: ${localAgentsCount(status)}`,
   ];
+  const policy = status.policy;
+  if (
+    policy !== null &&
+    typeof policy === "object" &&
+    !Array.isArray(policy) &&
+    typeof policy.state === "string" &&
+    policy.state.length > 0
+  ) {
+    lines.push(`Policy: ${policy.state}`);
+  }
+  return lines;
 }
 
 export type LocalPairResult =

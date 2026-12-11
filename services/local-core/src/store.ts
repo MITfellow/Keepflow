@@ -19,6 +19,19 @@ export interface StoredLocalCoreConfig {
   cloudBaseUrl?: string;
 }
 
+/**
+ * Last-good device policy cache (ADR-0020 v1), memory-only: never
+ * persisted, never exposes the token. `raw` is the parsed cloud
+ * policy payload that produced `killSwitchEnabled`. A cache entry is
+ * fresh while `now < expiresAtMs` (fetchedAt + server ttlSeconds).
+ */
+export interface DevicePolicyCache {
+  fetchedAtMs: number;
+  expiresAtMs: number;
+  killSwitchEnabled: boolean;
+  raw: unknown;
+}
+
 const MAX_STORED_TOKEN_LENGTH = 512;
 
 function parseStoredConfig(raw: string): StoredLocalCoreConfig {
@@ -52,6 +65,7 @@ export class LocalConfigStore {
   readonly configPath: string;
   private cache: StoredLocalCoreConfig;
   private writeChain: Promise<void> = Promise.resolve();
+  private policyCache: DevicePolicyCache | undefined;
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
@@ -82,6 +96,19 @@ export class LocalConfigStore {
 
   getStoredCloudBaseUrl(): string | undefined {
     return this.cache.cloudBaseUrl;
+  }
+
+  /** Last-good device policy (ADR-0020), or undefined when never fetched OK. */
+  getPolicyCache(): DevicePolicyCache | undefined {
+    return this.policyCache === undefined ? undefined : { ...this.policyCache };
+  }
+
+  setPolicyCache(cache: DevicePolicyCache): void {
+    this.policyCache = { ...cache };
+  }
+
+  clearPolicyCache(): void {
+    this.policyCache = undefined;
   }
 
   /**

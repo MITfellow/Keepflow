@@ -32,6 +32,8 @@ const JSON_BODY_DISCARD_CAP_BYTES = JSON_BODY_CAP_BYTES + 4 * 1024 * 1024;
 const UPSTREAM_BODY_CAP_BYTES = 1024 * 1024;
 const QUERY_STRING_CAP_LENGTH = 2048;
 const CLOUD_PROBE_TIMEOUT_MS = 2000;
+const POLICY_FETCH_TIMEOUT_MS = 2000;
+const DEFAULT_POLICY_TTL_SECONDS = 300;
 const PROXY_TIMEOUT_MS = 5000;
 const MAX_TOKEN_LENGTH = 512;
 const MAX_LOCAL_PROJECTS = 200;
@@ -208,6 +210,108 @@ async function probeCloudReachable(cloudBaseUrl: string): Promise<boolean> {
   }
 }
 
+/* --------------------------- device policy --------------------------- */
+
+/**
+ * Gate outcome for `/v1/pair` and the `/v1/agents` proxy (ADR-0020 v1).
+ * `expired` = the cloud answered but no usable policy (non-200 or
+ * malformed body) and no fresh cache vouches — fail closed.
+ * `unreachable` = no HTTP response at all (network failure/timeout)
+ * and no fresh cache: pairing/proxying proceed exactly as before this
+ * slice (the proxy then surfaces its own 502), because a fully-down
+ * cloud cannot serve or leak anything either way, and offline pairing
+ * against a down cloud was the pre-ADR-0020 behaviour. The moment the
+ * cloud answers — even with a 401 for a bad token — the gate is
+ * fail-closed (`expired`). This is the "(when cloud reachable)"
+ * qualifier in the ADR-0020 build spec.
+ */
+type DevicePolicyGateState = "ok" | "kill_switch" | "expired" | "unreachable";
+
+function cachedGateState(store: LocalConfigStore, nowMs: number): DevicePolicyGateState | undefined {
+  const cache = store.getPolicyCache();
+  if (cache === undefined || nowMs >= cache.expiresAtMs) return undefined;
+  return cache.killSwitchEnabled ? "kill_switch" : "ok";
+}
+
+/**
+ * Fetch `GET {cloud}/v1/devices/policy` with the paired/candidate
+ * bearer token. A 200 with a boolean `killSwitchEnabled` refreshes
+ * the last-good cache (`expiresAt = fetchedAt + ttlSeconds`, server
+ * ttl, default 300 s) and returns ok/kill_switch. Any failure returns
+ * the cached state when still fresh, else expired/unreachable per the
+ * distinction above. Never throws; never logs the token.
+ */
+async function fetchDevicePolicyState(
+  store: LocalConfigStore,
+  token: string,
+  cloudBaseUrl: string,
+): Promise<DevicePolicyGateState> {
+  let response: Response;
+  try {
+    response = await fetch(`${cloudBaseUrl}/v1/devices/policy`, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      signal: AbortSignal.timeout(POLICY_FETCH_TIMEOUT_MS),
+      redirect: "manual",
+    });
+  } catch {
+    return cachedGateState(store, Date.now()) ?? "unreachable";
+  }
+
+  const body = await readUpstreamBodyCapped(response).catch(() => null);
+  if (response.status !== 200 || body === null) {
+    return cachedGateState(store, Date.now()) ?? "expired";
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body.toString("utf8")) as unknown;
+  } catch {
+    return cachedGateState(store, Date.now()) ?? "expired";
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return cachedGateState(store, Date.now()) ?? "expired";
+  }
+  const record = parsed as Record<string, unknown>;
+  const killSwitchEnabled = record["killSwitchEnabled"];
+  if (typeof killSwitchEnabled !== "boolean") {
+    return cachedGateState(store, Date.now()) ?? "expired";
+  }
+  const ttlRaw = record["ttlSeconds"];
+  const ttlSeconds =
+    typeof ttlRaw === "number" && Number.isFinite(ttlRaw) && ttlRaw >= 0
+      ? ttlRaw
+      : DEFAULT_POLICY_TTL_SECONDS;
+  const fetchedAtMs = Date.now();
+  store.setPolicyCache({
+    fetchedAtMs,
+    expiresAtMs: fetchedAtMs + ttlSeconds * 1000,
+    killSwitchEnabled,
+    raw: parsed,
+  });
+  return killSwitchEnabled ? "kill_switch" : "ok";
+}
+
+/** Additive `/v1/status` policy block (ADR-0020): honest unknown until a fetch succeeds. */
+function devicePolicyStatus(store: LocalConfigStore): {
+  state: "ok" | "kill_switch" | "expired" | "unknown";
+  fetchedAt: string | null;
+  expiresAt: string | null;
+} {
+  if (!store.isPaired()) return { state: "unknown", fetchedAt: null, expiresAt: null };
+  const cache = store.getPolicyCache();
+  if (cache === undefined) return { state: "unknown", fetchedAt: null, expiresAt: null };
+  const state =
+    Date.now() >= cache.expiresAtMs ? "expired" : cache.killSwitchEnabled ? "kill_switch" : "ok";
+  return {
+    state,
+    fetchedAt: new Date(cache.fetchedAtMs).toISOString(),
+    expiresAt: new Date(cache.expiresAtMs).toISOString(),
+  };
+}
+
 async function readUpstreamBodyCapped(response: Response): Promise<Buffer | null> {
   if (response.body === null) return Buffer.alloc(0);
   const reader = response.body.getReader();
@@ -236,6 +340,18 @@ async function readUpstreamBodyCapped(response: Response): Promise<Buffer | null
 
 export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfigStore): http.Server {
   const startedAt = Date.now();
+
+  // ADR-0020: when already paired, refresh the policy cache in the
+  // background at startup. Fire-and-forget: no startup delay/failure,
+  // and fetchDevicePolicyState never throws (belt-and-braces catch).
+  if (store.isPaired()) {
+    const token = store.getToken();
+    if (token !== undefined) {
+      void fetchDevicePolicyState(store, token, effectiveCloudBaseUrl(config, store)).catch(
+        () => undefined,
+      );
+    }
+  }
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch(() => {
@@ -311,6 +427,7 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
         cloudBaseUrl,
         cloudReachable,
         localAgents: projects.length,
+        policy: devicePolicyStatus(store),
       });
       return;
     }
@@ -397,6 +514,38 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
       }
     }
 
+    // ADR-0020 gate, BEFORE storing anything: fetch the candidate
+    // token's workspace policy from the candidate cloud. Kill switch
+    // on → 403 and the token is NOT stored; cloud answered but policy
+    // unusable/expired → 503 fail-closed, also not stored. Only a
+    // network-level failure (cloud unreachable, no fresh cache) falls
+    // through to the pre-ADR-0020 offline pairing behaviour.
+    const candidateCloud = normalizedCloud ?? effectiveCloudBaseUrl(config, store);
+    const policyState = await fetchDevicePolicyState(store, tokenRaw.trim(), candidateCloud);
+    if (policyState === "kill_switch") {
+      sendError(
+        res,
+        403,
+        "kill_switch_active",
+        "Workspace kill switch is on. Pairing is refused until it is turned off.",
+      );
+      return;
+    }
+    if (policyState === "expired") {
+      sendError(
+        res,
+        503,
+        "policy_expired",
+        "Could not confirm the latest device policy. Reconnect and try again.",
+      );
+      return;
+    }
+    if (policyState === "unreachable") {
+      // A stale cache from a previous pairing must not vouch for the
+      // new token; the next agents-gate fetch re-establishes state.
+      store.clearPolicyCache();
+    }
+
     try {
       await store.pair(tokenRaw.trim(), normalizedCloud);
     } catch {
@@ -410,6 +559,35 @@ export function createLocalCoreServer(config: LocalCoreConfig, store: LocalConfi
     const token = store.getToken();
     if (token === undefined) {
       sendError(res, 409, "not_paired", "Local Core is not paired. Pair it with a portal token first.");
+      return;
+    }
+
+    // ADR-0020 gate BEFORE proxying (409 above stays first): refresh
+    // policy with the paired token. Kill switch → 403; cloud answered
+    // but policy unusable/expired → 503 fail-closed; network-level
+    // failure with no fresh cache → fall through to the proxy, which
+    // surfaces its own 502 when the cloud is truly down.
+    const policyState = await fetchDevicePolicyState(
+      store,
+      token,
+      effectiveCloudBaseUrl(config, store),
+    );
+    if (policyState === "kill_switch") {
+      sendError(
+        res,
+        403,
+        "kill_switch_active",
+        "Workspace kill switch is on. Agent lists are refused until it is turned off.",
+      );
+      return;
+    }
+    if (policyState === "expired") {
+      sendError(
+        res,
+        503,
+        "policy_expired",
+        "Could not confirm the latest device policy. Reconnect to continue.",
+      );
       return;
     }
 

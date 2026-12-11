@@ -4,13 +4,25 @@
  * never a real core/cloud. The pair token must reach the stub body and
  * must never appear in CLI output.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { main, type CliIO } from "../src/cli.js";
+import type {
+  HarnessMode,
+  HarnessRunResult,
+  HarnessSession,
+  SendTaskHandlers,
+  SessionTotals,
+} from "../src/harness.js";
 import { LOCAL_CORE_NOT_RUNNING_LINE, LOCAL_CORE_START_COMMAND } from "../src/local.js";
+import { runRepl, writeTrust } from "../src/repl.js";
 
 const TOKEN = "sentinel-pair-token-do-not-print";
 const CLOUD_URL = "http://127.0.0.1:8080";
@@ -311,5 +323,169 @@ describe("agentstore doctor (top-level, extended)", () => {
     expect(out.join("\n")).toContain("doctor: required checks pass");
     expect(out.join("\n")).toContain("python3.11");
     expect(out.join("\n")).not.toContain("cloud-api");
+  });
+});
+
+describe("agentstore local status policy (ADR-0020)", () => {
+  function coreStubWithPolicy(policy: Record<string, unknown> | undefined): (
+    req: IncomingMessage,
+    res: ServerResponse,
+  ) => void {
+    return (req, res) => {
+      const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+      if (req.method === "GET" && pathname === "/v1/health") {
+        sendJson(res, 200, { status: "ok", service: "local-core", version: "1.2.3", uptimeMs: 65_000 });
+        return;
+      }
+      if (req.method === "GET" && pathname === "/v1/status") {
+        sendJson(res, 200, {
+          paired: true,
+          cloudBaseUrl: CLOUD_URL,
+          cloudReachable: true,
+          localAgents: 2,
+          ...(policy !== undefined ? { policy } : {}),
+        });
+        return;
+      }
+      sendJson(res, 404, { code: "not_found", message: "unknown route" });
+    };
+  }
+
+  it("status payload with policy kill_switch: human output contains the Policy line", async () => {
+    const { url } = await startStub(
+      coreStubWithPolicy({ state: "kill_switch", fetchedAt: "2026-12-11T00:00:00.000Z", expiresAt: "2026-12-11T00:05:00.000Z" }),
+    );
+    const { io, out } = captureIO();
+    const code = await main(["local", "status"], io, { env: { LOCAL_CORE_URL: url } });
+    expect(code).toBe(0);
+    expect(out).toContain("Policy: kill_switch");
+  });
+
+  it("status payload WITHOUT a policy field (old core): no Policy line (back-compat)", async () => {
+    const { url } = await startStub(coreStubWithPolicy(undefined));
+    const { io, out } = captureIO();
+    const code = await main(["local", "status"], io, { env: { LOCAL_CORE_URL: url } });
+    expect(code).toBe(0);
+    expect(out.join("\n")).not.toContain("Policy:");
+    // The classic four lines are unchanged.
+    expect(out).toContain("Local Core: running (v1.2.3 uptime 65s)");
+    expect(out).toContain("Local agents: 2");
+  });
+
+  it("--json passes the raw status (incl. policy) through unchanged", async () => {
+    const policy = { state: "expired", fetchedAt: null, expiresAt: null };
+    const { url } = await startStub(coreStubWithPolicy(policy));
+    const { io, out } = captureIO();
+    const code = await main(["local", "status", "--json"], io, { env: { LOCAL_CORE_URL: url } });
+    expect(code).toBe(0);
+    const parsed = JSON.parse(out.join("\n")) as Record<string, unknown>;
+    expect(parsed["status"]).toMatchObject({ policy });
+  });
+});
+
+describe("REPL boot policy notice (ADR-0020)", () => {
+  const NOTICE =
+    "Notice: workspace kill switch is ON / device policy expired — Local Core will refuse pairing and agent lists until resolved.";
+
+  class BootFakeSession implements HarnessSession {
+    private mode: HarnessMode = "ask";
+
+    constructor(
+      readonly entry: string,
+      readonly cwd: string,
+    ) {}
+
+    getMode(): HarnessMode {
+      return this.mode;
+    }
+
+    setMode(mode: HarnessMode): void {
+      this.mode = mode;
+    }
+
+    async sendTask(_text: string, _handlers?: SendTaskHandlers): Promise<HarnessRunResult> {
+      return {
+        runId: "boot-fake",
+        status: "completed",
+        output: {},
+        steps: 0,
+        approvalBlocked: false,
+        stepsExceeded: false,
+        approvals: [],
+      };
+    }
+
+    async steer(text: string, handlers?: SendTaskHandlers): Promise<HarnessRunResult> {
+      return this.sendTask(text, handlers);
+    }
+
+    async stop(): Promise<void> {}
+
+    async close(): Promise<void> {}
+
+    totals(): SessionTotals {
+      return { runs: 0, steps: 0 };
+    }
+  }
+
+  async function runBootRepl(
+    probe: () => Promise<{ policy?: { state?: string } } | null>,
+  ): Promise<{ code: number; text: string }> {
+    const cwd = mkdtempSync(path.join(tmpdir(), "local-policy-proj-"));
+    const homeDir = mkdtempSync(path.join(tmpdir(), "local-policy-home-"));
+    try {
+      const entry = path.join(cwd, "agent.ts");
+      writeFileSync(entry, "// fake entry\n", "utf8");
+      writeTrust(cwd, { trusted: true, ts: "2026-12-11T00:00:00.000Z", approvals: [] });
+      const input = new PassThrough();
+      const output = new PassThrough();
+      let text = "";
+      output.on("data", (chunk: Buffer) => {
+        text += chunk.toString();
+      });
+      const promise = runRepl({
+        stdin: input,
+        stdout: output,
+        isTTY: false,
+        cwd,
+        entry,
+        homeDir,
+        env: {},
+        sessionFactory: () => new BootFakeSession(entry, cwd),
+        localCorePolicyProbe: probe,
+        nowIso: () => "2026-12-11T00:00:00.000Z",
+      });
+      input.write("/quit\n");
+      const code = await promise;
+      return { code, text };
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(homeDir, { recursive: true, force: true });
+    }
+  }
+
+  it("kill_switch policy at boot: notice line prints once, REPL still quits 0", async () => {
+    const { code, text } = await runBootRepl(async () => ({
+      policy: { state: "kill_switch", fetchedAt: null, expiresAt: null },
+    }));
+    expect(code).toBe(0);
+    expect(text).toContain("New session");
+    expect(text).toContain(NOTICE);
+    expect(text.split(NOTICE)).toHaveLength(2);
+  });
+
+  it("ok policy at boot: no notice line", async () => {
+    const { code, text } = await runBootRepl(async () => ({ policy: { state: "ok" } }));
+    expect(code).toBe(0);
+    expect(text).not.toContain("Notice:");
+  });
+
+  it("probe failure at boot: swallowed, REPL boots and quits 0 without a notice", async () => {
+    const { code, text } = await runBootRepl(async () => {
+      throw new Error("core exploded");
+    });
+    expect(code).toBe(0);
+    expect(text).toContain("New session");
+    expect(text).not.toContain("Notice:");
   });
 });

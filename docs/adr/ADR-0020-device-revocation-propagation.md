@@ -30,3 +30,7 @@ Constraints: no device registry yet (C-2), no push channel, no platform signing-
 ## How to revisit
 
 Supersede when C-2 device registry + signed bundles land (v2: verify signature, per-device revocation, push). Kill-switch bound ("stopped within X") gets measured in the C-7 scenario test at that point.
+
+## Addendum 2026-12-11 (coordinator-accepted implementation semantics)
+
+Built as: policy fetch *throws* (cloud unreachable/timeout) with no fresh cache → pair stores offline / agents proxy surfaces its own 502 (no cloud data flows while unreachable, so nothing leaks past a kill switch); cloud *answers* non-200 or malformed → fail-closed 503 `policy_expired`; fresh cache → cached state enforced. Rationale: strictly-fail-closed-on-unreachable would break legitimate offline pairing and duplicate the proxy's natural 502; the gate re-engages on first successful contact. Pinned by local-core tests (pair-time 401→503, ttl=0 second-call 503, fresh-cache passthrough). Endpoint fields shipped: `{workspaceId, killSwitchEnabled, fetchedAt, ttlSeconds:300}` — `suspendedAgentSlugs`/`revokedVersions` omitted: no workspace-scoped source exists (`agents.suspended` is platform-global with no workspace column; version state has no revoked value). Recorded as known gap, not faked.

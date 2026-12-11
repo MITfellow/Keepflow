@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — ADR-0020 built: device kill-switch propagation (Local Core fail-closed); full verify exit 0
+
+- **Cloud:** `GET /v1/devices/policy` (threads-identical auth resolution; bearer path via route-local verifyToken — shared devTokenPreHandler has no scope entry for it) returns `{workspaceId, killSwitchEnabled, fetchedAt, ttlSeconds:300}` from the single `workspaces.killSwitchEnabled` source via appended `getWorkspacePolicyState`. `suspendedAgentSlugs`/`revokedVersions` omitted honestly (no workspace-scoped source exists — global suspension only), pinned by tests.
+- **Local Core:** policy fetch (startup/pair/proxy) + cache; kill → pair/agents 403 `kill_switch_active` (token not stored); answered-bad/expired → 503 `policy_expired`; unreachable+no cache → fall-through (coordinator-accepted semantics, ADR-0020 addendum: nothing flows while cloud is down, gate re-engages on contact). Status gains additive `policy{state,fetchedAt,expiresAt}`.
+- **CLI:** `local status` Policy line (back-compat), REPL boot notice on kill/expired. Suites: api devicePolicy 8/8 (+kernel/threads regressions), local-core 27/27, cli 139/139; **root verify exit 0**. Live: rebuilt core on :4317 (status policy=unknown unpaired), policy endpoint 401 unauthenticated.
+- Next (launched): File Journal H-6 v1 — harness workspace snapshot/diff/undo with protected-path exclusions and hash-guarded restore.
+
 ## 2026-12-11 — CP2 complete: cloud threads (0033) + harness session persistence; full verify exit 0
 
 - **Cloud threads (C-1 core):** migration 0033 (`threads`/`messages`, cascade, indexes) + journal backfilled (idx32 for 0032 — fresh-migrate gap closed — and idx33); `/v1/threads` CRUD workspace-scoped (auto-title, messageCount, cross-workspace 404). Flow 10/10 + installations regression 7/7; coordinator live smoke: signup→create→append (auto-title fired)→list total 1.
