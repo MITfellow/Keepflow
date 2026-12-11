@@ -34,3 +34,6 @@ apps/docs/out/
 storybook-static/
 
 __pycache__/
+
+# Local harness state (trust/history/runs) — per-machine, never committed
+.agentstore/
