@@ -2,24 +2,50 @@
 
 /**
  * Reports triage (D6, wired in D11). Lists GET /dev/v1/review/reports via
- * listReviewReports and saves status via setReviewReportStatus
- * (PATCH /dev/v1/review/reports/:reportId). If a deployment has not
- * connected the endpoint (404), that is shown honestly as "not connected
- * in this deployment", never as an empty list; a 404 on save is reported
- * instead of faked.
+ * listReviewReports and saves status via patchReportStatusWithAssertion
+ * (PATCH /dev/v1/review/reports/:reportId with a fresh WebAuthn
+ * assertion — D13 follow-up step-up; a cancelled hardware prompt keeps
+ * the save panel visible with a retry message). Rows show the review
+ * due date and an Overdue badge once the deadline passes. If a
+ * deployment has not connected the endpoint (404), that is shown
+ * honestly as "not connected in this deployment", never as an empty
+ * list; a 404 on save is reported instead of faked.
  */
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  HardwareKeyError,
   ReviewApiError,
+  hardwareKeyPromptMessage,
   isUnavailableError,
   listReviewReports,
+  patchReportStatusWithAssertion,
   problemMessage,
-  setReviewReportStatus,
   type ReportItem,
 } from "@/lib/reviewApi";
 
 const STATUSES = ["open", "triaged", "resolved", "dismissed"] as const;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Due-cell content: server-computed overdue wins; date is always shown. */
+function reportDueInfo(
+  report: ReportItem,
+  now: number,
+): { label: string; overdue: boolean } {
+  if (!report.dueAt) return { label: "—", overdue: false };
+  const due = new Date(report.dueAt);
+  if (Number.isNaN(due.getTime())) return { label: "—", overdue: false };
+  const dateLabel = due.toLocaleDateString();
+  const status = report.status ?? "open";
+  const stillOpen = status === "open" || status === "triaged";
+  const overdue =
+    report.overdue ?? (stillOpen && due.getTime() < now);
+  if (overdue) return { label: dateLabel, overdue: true };
+  if (!stillOpen) return { label: dateLabel, overdue: false };
+  const days = Math.max(0, Math.ceil((due.getTime() - now) / DAY_MS));
+  return { label: `${dateLabel} · Due in ${days}d`, overdue: false };
+}
 
 export default function ReportsPage() {
   const [items, setItems] = useState<ReportItem[]>([]);
@@ -71,18 +97,36 @@ export default function ReportsPage() {
     setSaveMessage(null);
     setSaveError(null);
     try {
-      await setReviewReportStatus(report.id, status);
+      // Hardware step-up first (challenge + key prompt inside the
+      // helper), then the PATCH with the assertion. A cancelled
+      // prompt throws before anything is sent.
+      const updated = await patchReportStatusWithAssertion(report.id, status);
       setItems((previous) =>
         previous.map((item) =>
-          item.id === report.id ? { ...item, status } : item,
+          item.id === report.id
+            ? {
+                ...item,
+                status: updated.status ?? status,
+                dueAt: updated.dueAt ?? item.dueAt,
+                overdue: updated.overdue ?? item.overdue,
+              }
+            : item,
         ),
       );
       setSaveMessage(`Report ${report.id} set to ${status}.`);
     } catch (caught) {
-      if (caught instanceof ReviewApiError && caught.status === 404) {
+      // Mirror the sign-in explainer: a cancelled/timed-out hardware
+      // prompt keeps this panel visible with a plain retry message;
+      // server refusals (e.g. hardware_key_invalid) stay verbatim.
+      const promptMessage = hardwareKeyPromptMessage(caught);
+      if (promptMessage) {
+        setSaveError(`${promptMessage} The report status was not changed.`);
+      } else if (caught instanceof ReviewApiError && caught.status === 404) {
         setSaveError(
           "Reports triage updates are not connected in this deployment (the service returned 404). Nothing was changed.",
         );
+      } else if (caught instanceof HardwareKeyError) {
+        setSaveError(`${caught.message} The report status was not changed.`);
       } else {
         setSaveError(
           `${problemMessage(caught)} The report status was not changed.`,
@@ -166,6 +210,7 @@ export default function ReportsPage() {
                   <th scope="col">Details</th>
                   <th scope="col">Status</th>
                   <th scope="col">Reported</th>
+                  <th scope="col">Due</th>
                   <th scope="col">Save</th>
                 </tr>
               </thead>
@@ -173,6 +218,7 @@ export default function ReportsPage() {
                 {items.map((report) => {
                   const current = report.status ?? "open";
                   const draft = draftStatuses[report.id] ?? current;
+                  const due = reportDueInfo(report, Date.now());
                   return (
                     <tr key={report.id}>
                       <td data-label="Agent">{report.agentSlug ?? report.slug ?? "—"}</td>
@@ -204,6 +250,12 @@ export default function ReportsPage() {
                         {report.createdAt
                           ? new Date(report.createdAt).toLocaleString()
                           : "—"}
+                      </td>
+                      <td data-label="Due">
+                        {due.label}{" "}
+                        {due.overdue ? (
+                          <span className="badge badge-danger">Overdue</span>
+                        ) : null}
                       </td>
                       <td className="cell-action">
                         <button

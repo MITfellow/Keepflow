@@ -6,7 +6,7 @@ import { requireAuth } from "../auth.js";
 import { devTokenPreHandler } from "../auth/devTokenAuth.js";
 import { SsrfError, type Resolver } from "../gateway/egress.js";
 import { ListingError } from "../catalog/devListings.js";
-import { ReviewGateError, requireReviewer } from "../catalog/reviewGate.js";
+import { ReviewGateError, requireReviewer, verifyAssertion } from "../catalog/reviewGate.js";
 import { PlaygroundError } from "../catalog/playground.js";
 import {
   EngagementError,
@@ -45,11 +45,14 @@ import { eq } from "drizzle-orm";
  * is registered for them), and Idempotency-Key honored on mutations
  * through a process-local Map (24h TTL, capped at 1000 entries).
  *
- * Reviewer gate: GET/PATCH /dev/v1/review/reports require session +
- * requireReviewer (catalog/reviewGate.ts — enrollment + SSO rules,
- * fail-closed in production without OIDC). Unlike devReview decision
- * mutations these do NOT require a WebAuthn assertion per call; that
- * strengthening is a coordinator decision (see service header).
+ * Reviewer gate (D13 follow-up): reads vs mutations are asymmetric,
+ * mirroring the devReview decisions pattern — GET
+ * /dev/v1/review/reports is session + requireReviewer only (queue
+ * visibility), while PATCH /dev/v1/review/reports/:reportId also
+ * requires a fresh WebAuthn assertion (verifyAssertion, single-use
+ * challenge) before any status change. Missing/invalid assertions
+ * fail 403 hardware_key_invalid; non-reviewers fail earlier at
+ * requireReviewer with 403 reviewer_not_enrolled.
  *
  * opts.webhookResolver / opts.webhookFetchFn are test seams (default
  * undefined = real pinned egress); production wiring passes neither.
@@ -165,6 +168,7 @@ export function registerDevEngagementRoutes(
   const auth = requireAuth(databaseUrl);
   const tokenDb = getDb(databaseUrl);
   const tokenPre = tokenDb ? devTokenPreHandler(tokenDb) : async () => {};
+  const rpId = process.env.REVIEW_RP_ID?.trim() || "localhost";
 
   const IDEM_TTL_MS = 24 * 60 * 60 * 1000;
   const IDEM_CAP = 1000;
@@ -245,6 +249,52 @@ export function registerDevEngagementRoutes(
 
   /* ------------------------------- reports ------------------------------- */
 
+  /**
+   * Verify the WebAuthn assertion in body.assertion for a reports
+   * mutation (same contract as devReview verifyBodyAssertion).
+   * Missing/malformed assertions are 403 hardware_key_invalid —
+   * never a softer code that would let a session-only reviewer
+   * through. Returns the verified credential id for audit context.
+   */
+  async function verifyReportAssertion(
+    db: Db,
+    req: FastifyRequest,
+    userId: string,
+  ): Promise<string> {
+    const body =
+      req.body !== null && typeof req.body === "object" && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const assertion = body["assertion"];
+    if (!assertion || typeof assertion !== "object" || Array.isArray(assertion)) {
+      throw new ReviewGateError(403, "hardware_key_invalid", "Hardware signature is invalid.");
+    }
+    const a = assertion as Record<string, unknown>;
+    const credentialId = a["credentialId"];
+    const authenticatorData = (a["authenticatorData"] ?? a["authenticatorDataB64u"]) as unknown;
+    const clientDataJSON = (a["clientDataJSON"] ?? a["clientDataJSONB64u"]) as unknown;
+    const signature = (a["signature"] ?? a["signatureB64u"]) as unknown;
+    const challenge = a["challenge"];
+    if (
+      typeof credentialId !== "string" ||
+      typeof authenticatorData !== "string" ||
+      typeof clientDataJSON !== "string" ||
+      typeof signature !== "string"
+    ) {
+      throw new ReviewGateError(403, "hardware_key_invalid", "Hardware signature is invalid.");
+    }
+    const verified = await verifyAssertion(db, {
+      userId,
+      credentialId,
+      authenticatorDataB64u: authenticatorData,
+      clientDataJSONB64u: clientDataJSON,
+      signatureB64u: signature,
+      challenge: typeof challenge === "string" ? challenge : undefined,
+      rpId,
+    });
+    return verified.credentialId;
+  }
+
   app.post(
     "/v1/agents/:slug/reports",
     { preHandler: [tokenPre, auth] },
@@ -268,6 +318,10 @@ export function registerDevEngagementRoutes(
     },
   );
 
+  // Queue read: session + requireReviewer only (no assertion) so the
+  // reviewer queue stays visible; mutations below step up. Same
+  // asymmetry as devReview decisions (reads session-gated, mutations
+  // hardware-gated).
   app.get(
     "/dev/v1/review/reports",
     { preHandler: [tokenPre, auth] },
@@ -299,10 +353,15 @@ export function registerDevEngagementRoutes(
         if (!parsed.success) return validationResult(parsed.error, "A valid status is required.");
         const reportId = paramOf(req, "reportId");
         if (!UUID_RE.test(reportId)) return problemResult(404, "not_found", "Report not found.");
+        // Mutation step-up: a fresh WebAuthn assertion is required
+        // before any status change (403 hardware_key_invalid when
+        // missing/invalid), mirroring devReview decision mutations.
+        const credentialId = await verifyReportAssertion(db, req, actor.id);
         const report = await setReportStatus(db, {
           actorId: actor.id,
           reportId,
           status: parsed.data.status,
+          resolvedContext: { credentialId },
         });
         return { status: 200, payload: report };
       });

@@ -1,8 +1,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import type { Db } from "../db/client.js";
 import {
   agents,
+  notifications,
   organizations,
   publishers,
   reports,
@@ -15,6 +17,8 @@ import {
   supportThreads,
   webhookDeliveries,
   webhookEndpoints,
+  workspaceMembers,
+  workspaces,
 } from "../db/schema.js";
 
 export {
@@ -94,7 +98,6 @@ export class EngagementError extends Error {
   }
 }
 
-type ReportRow = typeof reports.$inferSelect;
 type ResponseRow = typeof reviewResponses.$inferSelect;
 type ThreadRow = typeof supportThreads.$inferSelect;
 type MessageRow = typeof supportMessages.$inferSelect;
@@ -168,32 +171,112 @@ async function agentOrgId(db: Db, agent: { publisherId: string | null }): Promis
 export const REPORT_STATUSES = ["open", "triaged", "resolved", "dismissed"] as const;
 export type ReportStatus = (typeof REPORT_STATUSES)[number];
 
+/** Default review window for a new report (REPORT_DUE_DAYS overrides). */
+export const REPORT_DUE_DAYS_DEFAULT = 7;
+
+function reportDueDays(): number {
+  const raw = Number.parseInt(process.env.REPORT_DUE_DAYS ?? "", 10);
+  return Number.isInteger(raw) && raw > 0 ? raw : REPORT_DUE_DAYS_DEFAULT;
+}
+
+/**
+ * Local extended view of `reports` (D13 follow-up, migration 0032).
+ * The canonical definition lives in db/schema.ts and is not edited in
+ * this workstream, so the deadline columns (due_at,
+ * reporter_workspace_id) are declared here against the same table and
+ * used by the reports functions below; every other reports caller
+ * keeps using the schema.ts definition.
+ */
+const reportsDeadline = pgTable(
+  "reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id").notNull(),
+    version: text("version"),
+    reporterUserId: uuid("reporter_user_id").notNull(),
+    reason: text("reason").notNull(),
+    details: text("details").notNull().default(""),
+    status: text("status").notNull().default("open"),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    reporterWorkspaceId: text("reporter_workspace_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("reports_status_created_idx").on(table.status, table.createdAt),
+    index("reports_agent_created_idx").on(table.agentId, table.createdAt),
+    index("reports_status_due_idx").on(table.status, table.dueAt),
+  ],
+);
+
+type ReportDeadlineRow = typeof reportsDeadline.$inferSelect;
+
 export interface ReportView {
   id: string;
   agentId: string;
   agentSlug: string | null;
   version: string | null;
   reporterUserId: string;
+  reporterWorkspaceId: string | null;
   reason: string;
   details: string;
   status: string;
+  dueAt: string | null;
+  /** Computed: status is open|triaged and dueAt is in the past. */
+  overdue: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
-function reportView(row: ReportRow, agentSlug: string | null): ReportView {
+function isReportOverdue(
+  row: Pick<ReportDeadlineRow, "status" | "dueAt">,
+  now: Date = new Date(),
+): boolean {
+  return (
+    (row.status === "open" || row.status === "triaged") &&
+    row.dueAt !== null &&
+    row.dueAt.getTime() < now.getTime()
+  );
+}
+
+function reportView(
+  row: ReportDeadlineRow,
+  agentSlug: string | null,
+  now: Date = new Date(),
+): ReportView {
   return {
     id: row.id,
     agentId: row.agentId,
     agentSlug,
     version: row.version,
     reporterUserId: row.reporterUserId,
+    reporterWorkspaceId: row.reporterWorkspaceId,
     reason: row.reason,
     details: row.details,
     status: row.status,
+    dueAt: row.dueAt ? iso(row.dueAt) : null,
+    overdue: isReportOverdue(row, now),
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
+}
+
+/**
+ * Reporter's newest workspace, mirroring playground's
+ * resolveActorWorkspace (memberships joined to workspaces, newest
+ * workspace first) but returning null instead of throwing when the
+ * reporter has no workspace — a report can still be filed; it simply
+ * has no workspace to route a completion receipt to.
+ */
+async function resolveReporterWorkspaceId(db: Db, userId: string): Promise<string | null> {
+  const rows = await db
+    .select({ workspaceId: workspaces.id })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+    .where(eq(workspaceMembers.userId, userId))
+    .orderBy(desc(workspaces.createdAt))
+    .limit(1);
+  return rows[0]?.workspaceId ?? null;
 }
 
 export async function submitReport(
@@ -228,15 +311,20 @@ export async function submitReport(
     .where(eq(agents.slug, input.slug));
   const agent = agentRows[0];
   if (!agent) throw new EngagementError(404, "not_found", "Agent not found.");
+  const now = new Date();
+  const dueAt = new Date(now.getTime() + reportDueDays() * 24 * 60 * 60 * 1000);
+  const reporterWorkspaceId = await resolveReporterWorkspaceId(db, input.userId);
   const [row] = await db
-    .insert(reports)
+    .insert(reportsDeadline)
     .values({
       agentId: agent.id,
       version,
       reporterUserId: input.userId,
+      reporterWorkspaceId,
       reason,
       details,
       status: "open",
+      dueAt,
     })
     .returning();
   if (!row) throw new EngagementError(500, "server_error", "Could not submit the report.");
@@ -244,10 +332,16 @@ export async function submitReport(
     actor: input.userId,
     action: "report.submitted",
     target: "agent",
-    inputSummary: { agentId: agent.id, agentSlug: agent.slug, version },
+    inputSummary: {
+      agentId: agent.id,
+      agentSlug: agent.slug,
+      version,
+      dueAt: iso(dueAt),
+      reporterWorkspaceId,
+    },
     result: "ok",
   });
-  return reportView(row, agent.slug);
+  return reportView(row, agent.slug, now);
 }
 
 export async function listReportsForReviewer(
@@ -260,43 +354,115 @@ export async function listReportsForReviewer(
     ]);
   }
   const limit = Math.min(200, Math.max(1, Math.floor(opts.limit ?? 50)));
+  const now = new Date();
   const rows = await db
-    .select({ report: reports, agentSlug: agents.slug })
-    .from(reports)
-    .innerJoin(agents, eq(reports.agentId, agents.id))
-    .where(opts.status ? eq(reports.status, opts.status) : undefined)
-    .orderBy(desc(reports.createdAt))
+    .select({ report: reportsDeadline, agentSlug: agents.slug })
+    .from(reportsDeadline)
+    .innerJoin(agents, eq(reportsDeadline.agentId, agents.id))
+    .where(opts.status ? eq(reportsDeadline.status, opts.status) : undefined)
+    .orderBy(desc(reportsDeadline.createdAt))
     .limit(limit);
-  return rows.map((r) => reportView(r.report, r.agentSlug));
+  return rows.map((r) => reportView(r.report, r.agentSlug, now));
+}
+
+/**
+ * Resolution context supplied by the route layer (D13 follow-up):
+ * `credentialId` is the WebAuthn credential verified for this
+ * mutation (audit only, never a secret); `now` is an injectable
+ * clock for the deadline comparison. Deadline outcome itself is
+ * always computed here from the stored dueAt, never caller-supplied.
+ */
+export interface ReportResolvedContext {
+  credentialId?: string;
+  now?: Date;
 }
 
 export async function setReportStatus(
   db: Db,
-  input: { actorId: string; reportId: string; status: string },
+  input: {
+    actorId: string;
+    reportId: string;
+    status: string;
+    resolvedContext?: ReportResolvedContext;
+  },
 ): Promise<ReportView> {
   if (!(REPORT_STATUSES as readonly string[]).includes(input.status)) {
     throw new EngagementError(422, "validation_failed", "Unknown report status.", [
       { path: "status", issue: "invalid_status", message: `Status must be one of: ${REPORT_STATUSES.join(", ")}.` },
     ]);
   }
+  const existingRows = await db
+    .select()
+    .from(reportsDeadline)
+    .where(eq(reportsDeadline.id, input.reportId));
+  const existing = existingRows[0];
+  if (!existing) throw new EngagementError(404, "not_found", "Report not found.");
+  const now = input.resolvedContext?.now ?? new Date();
   const [updated] = await db
-    .update(reports)
-    .set({ status: input.status, updatedAt: new Date() })
-    .where(eq(reports.id, input.reportId))
+    .update(reportsDeadline)
+    .set({ status: input.status, updatedAt: now })
+    .where(eq(reportsDeadline.id, input.reportId))
     .returning();
   if (!updated) throw new EngagementError(404, "not_found", "Report not found.");
-  await recordAudit(db, {
-    actor: input.actorId,
-    action: "report.status_changed",
-    target: "report",
-    inputSummary: { reportId: updated.id, status: input.status },
-    result: "ok",
-  });
+
+  // Completion receipt: only on an actual transition INTO a terminal
+  // status, so re-PATCHing the same terminal status stays idempotent
+  // (no duplicate notification). The notifications table has no
+  // `kind` column (workspace_id/user_id/title/body/run_id/read_at),
+  // so the receipt kind is carried by the plain title/body text.
+  const isTerminal = input.status === "resolved" || input.status === "dismissed";
+  const isTransition = existing.status !== input.status;
+  if (isTerminal && isTransition) {
+    const receiptWorkspaceId =
+      existing.reporterWorkspaceId ??
+      (await resolveReporterWorkspaceId(db, existing.reporterUserId));
+    const text =
+      input.status === "resolved"
+        ? "Your report was resolved."
+        : "Your report was dismissed.";
+    if (receiptWorkspaceId) {
+      await db.insert(notifications).values({
+        workspaceId: receiptWorkspaceId,
+        userId: existing.reporterUserId,
+        title: text,
+        body: text,
+      });
+    }
+    await recordAudit(db, {
+      workspaceId: receiptWorkspaceId,
+      actor: input.actorId,
+      action: input.status === "resolved" ? "report.resolved" : "report.dismissed",
+      target: "report",
+      inputSummary: {
+        reportId: updated.id,
+        status: input.status,
+        dueAt: updated.dueAt ? iso(updated.dueAt) : null,
+        metDeadline: updated.dueAt ? now.getTime() <= updated.dueAt.getTime() : false,
+        receiptWorkspaceId,
+        ...(input.resolvedContext?.credentialId
+          ? { credentialId: input.resolvedContext.credentialId }
+          : {}),
+      },
+      result: "ok",
+    });
+  } else {
+    await recordAudit(db, {
+      actor: input.actorId,
+      action: "report.status_changed",
+      target: "report",
+      inputSummary: {
+        reportId: updated.id,
+        status: input.status,
+        dueAt: updated.dueAt ? iso(updated.dueAt) : null,
+      },
+      result: "ok",
+    });
+  }
   const slugRows = await db
     .select({ slug: agents.slug })
     .from(agents)
     .where(eq(agents.id, updated.agentId));
-  return reportView(updated, slugRows[0]?.slug ?? null);
+  return reportView(updated, slugRows[0]?.slug ?? null, now);
 }
 
 /* --------------------------- review responses --------------------------- */
@@ -1325,8 +1491,10 @@ export function startWebhookWorker(
 
 /**
  * Outbox consumer hook (D11 -> D13 wiring): the outbox relay
- * (catalog/outbox.ts) stamps published_at and then hands each drained
- * event to this consumer. Consumption is idempotent on the outbox
+ * (catalog/outbox.ts) consumes each event through this hook BEFORE
+ * stamping published_at (at-least-once, D13 follow-up), so a crash
+ * between consume and stamp replays the event instead of losing it.
+ * Consumption is idempotent on the outbox
  * event id: deliveries carry `outboxEventId` in their payload, and a
  * replay that finds an existing delivery for the same outbox event
  * (same organization) is deduped without enqueueing again. (There is

@@ -348,14 +348,17 @@ describeDb("dev engagement (live DB)", () => {
     const items = (listed.json() as { items: Array<{ id: string }> }).items;
     expect(items.some((i) => i.id === reportId)).toBe(true);
 
+    // Status changes now require a hardware-key assertion (D13 follow-up);
+    // the assertion-carrying success path is covered in
+    // reportsDeadline.flow.test.ts. Without one: 403 hardware_key_invalid.
     const patched = await app.inject({
       method: "PATCH",
       url: `/dev/v1/review/reports/${reportId}`,
       payload: { status: "triaged" },
       headers: H(reviewer.cookie),
     });
-    expect(patched.statusCode, patched.body).toBe(200);
-    expect((patched.json() as { status: string }).status).toBe("triaged");
+    expect(patched.statusCode, patched.body).toBe(403);
+    expect((patched.json() as { code: string }).code).toBe("hardware_key_invalid");
 
     const bogus = await app.inject({
       method: "PATCH",

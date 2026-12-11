@@ -326,6 +326,9 @@ export interface ReportItem {
   reason?: string;
   details?: string;
   status?: string;
+  dueAt?: string | null;
+  overdue?: boolean;
+  reporterWorkspaceId?: string | null;
   createdAt?: string;
   [key: string]: unknown;
 }
@@ -790,4 +793,23 @@ export async function setReviewReportStatus(
   status: string,
 ): Promise<ReportItem> {
   return patchReportStatus(reportId, status);
+}
+
+/**
+ * Set one report's triage status with the hardware step-up the
+ * mutation now requires (D13 follow-up): fetch a fresh challenge and
+ * prompt for the hardware key via startHardwareStepUp(), then PATCH
+ * { status, assertion }. A cancelled prompt throws HardwareKeyError
+ * before anything is sent; callers should map it with
+ * hardwareKeyPromptMessage() and keep their panel visible for retry.
+ */
+export async function patchReportStatusWithAssertion(
+  reportId: string,
+  status: string,
+): Promise<ReportItem> {
+  const assertion = await startHardwareStepUp();
+  return reviewRequest<ReportItem>(
+    `/dev/v1/review/reports/${seg(reportId)}`,
+    { method: "PATCH", body: { status, assertion } },
+  );
 }

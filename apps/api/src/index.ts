@@ -223,7 +223,11 @@ export function buildApp(config: ApiConfig): FastifyInstance {
     registerDevAnalyticsRoutes(instance, config.databaseUrl);
     // Outbox relay (D3): drains release events every 2s. Started only
     // with a database configured; failures to start are logged, never
-    // fatal — the relay is unref'd and stopped on app close.
+    // fatal — the relay is unref'd and stopped on app close. The relay
+    // consumes each event BEFORE stamping it (at-least-once): the
+    // callback rethrows after logging so a failed consume leaves the
+    // row pending for the next tick, and consumer-side dedupe on the
+    // outbox event id makes the replay safe.
     if (config.databaseUrl) {
       try {
         const relayDb = getDb(config.databaseUrl);
@@ -241,6 +245,7 @@ export function buildApp(config: ApiConfig): FastifyInstance {
                       error: String(err).slice(0, 200),
                     }),
                   );
+                  throw err;
                 }
               }
             },
