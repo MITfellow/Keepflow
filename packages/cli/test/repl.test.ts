@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -23,8 +24,14 @@ import {
   type SessionStartOpts,
   type SessionTotals,
 } from "../src/harness.js";
+import { resolveTsxCli } from "../src/load-agent.js";
 import { runRepl, writeTrust } from "../src/repl.js";
 import { getSession, listSessions } from "../src/session-store.js";
+
+const hereDir = path.dirname(fileURLToPath(import.meta.url));
+const writeEntry = path.join(hereDir, "fixtures", "write-entry.ts");
+const canRunWriteEntry =
+  resolveTsxCli([path.join(hereDir, "fixtures"), process.cwd()]) !== null && existsSync(writeEntry);
 
 const ESC = String.fromCharCode(27);
 
@@ -323,10 +330,10 @@ describe("REPL scripted session", () => {
     const { cwd, entry, homeDir } = trustedProject();
     const sessions: FakeSession[] = [];
     const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: {} });
-    rig.input.write("/bogus\n/undo\n/quit\n");
+    rig.input.write("/bogus\n/compact\n/quit\n");
     expect(await rig.promise).toBe(0);
     expect(rig.text()).toContain("unknown command /bogus");
-    expect(rig.text()).toContain("/undo is not in harness v1");
+    expect(rig.text()).toContain("/compact is not in harness v1");
   }, 20_000);
 });
 
@@ -626,5 +633,72 @@ describe("headless session persistence via main() (ADR-0019)", () => {
     expect(code).toBe(2);
     expect(err.join("\n")).toContain("not found");
     expect(sessions).toHaveLength(0);
+  }, 20_000);
+});
+
+describe("REPL file journal (real harness session + write-entry fixture)", () => {
+  it.runIf(canRunWriteEntry)(
+    "task writes files -> /changes lists them -> /undo restores the tree",
+    async () => {
+      const cwd = makeTmp("journal-repl-proj-");
+      const homeDir = makeTmp("journal-repl-home-");
+      writeFileSync(path.join(cwd, "existing.txt"), "before\n", "utf8");
+      writeFileSync(path.join(cwd, "remove-me.txt"), "bye\n", "utf8");
+      writeTrust(cwd, { trusted: true, ts: "2026-12-11T00:00:00.000Z", approvals: [] });
+
+      const input = new PassThrough();
+      const output = new PassThrough();
+      let collected = "";
+      output.on("data", (chunk: Buffer) => {
+        collected += chunk.toString();
+      });
+      const interrupt = new EventEmitter();
+      const promise = runRepl({
+        stdin: input,
+        stdout: output,
+        isTTY: false,
+        cwd,
+        entry: writeEntry,
+        homeDir,
+        // The emulator spawns the agent subprocess with cwd = entry dir,
+        // so the fixture is pointed at the tmp project explicitly.
+        env: { AGENTSTORE_WRITE_DIR: cwd },
+        nowIso: () => "2026-12-11T00:00:00.000Z",
+        interruptEmitter: interrupt as unknown as Parameters<typeof runRepl>[0]["interruptEmitter"],
+      });
+      const text = (): string => collected;
+
+      input.write("hello-x\n");
+      await waitForOutput(text, '"ok": true', 60_000);
+      expect(readFileSync(path.join(cwd, "changed.txt"), "utf8")).toBe("hello-x");
+      expect(readFileSync(path.join(cwd, "existing.txt"), "utf8")).toBe("before\nhello-x\n");
+      expect(existsSync(path.join(cwd, "remove-me.txt"))).toBe(false);
+
+      input.write("/changes\n");
+      await waitForOutput(text, "added changed.txt", 20_000);
+      expect(text()).toContain("3 changes (protected files untouched: 0)");
+      expect(text()).toContain("modified existing.txt");
+      expect(text()).toContain("deleted remove-me.txt");
+
+      input.write("/undo\n");
+      await waitForOutput(text, "restored 2, deleted 1, conflicts 0", 20_000);
+
+      input.write("/quit\n");
+      expect(await promise).toBe(0);
+      expect(readFileSync(path.join(cwd, "existing.txt"), "utf8")).toBe("before\n");
+      expect(readFileSync(path.join(cwd, "remove-me.txt"), "utf8")).toBe("bye\n");
+      expect(existsSync(path.join(cwd, "changed.txt"))).toBe(false);
+    },
+    90_000,
+  );
+
+  it("/changes and /undo are honest when no journaled run exists (fake session)", async () => {
+    const { cwd, entry, homeDir } = trustedProject();
+    const sessions: FakeSession[] = [];
+    const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: {} });
+    rig.input.write("/changes\n/undo\n/quit\n");
+    expect(await rig.promise).toBe(0);
+    expect(rig.text()).toContain("No journaled changes yet");
+    expect(rig.text()).toContain("No journaled changes to undo yet");
   }, 20_000);
 });

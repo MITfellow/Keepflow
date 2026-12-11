@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — File Journal v1 (H-6): snapshot/diff/hash-guarded undo in harness; full verify exit 0
+
+- **Journal** (`packages/cli/src/journal.ts`): per-task pre-run snapshot (content-addressed blobs in `<home>/journal/<runId>/`, budgets 10MB/file·200MB·5000 files with pre-write abort), post-run diff (added/modified/deleted), protected paths (`.env*`, keys, `.ssh/`, `.aws/`, credentials) never read/copied — name+size+mtime only, symlinks never followed. `/changes` lists, `/undo` restores byte-identical with per-file hash guard (your later edits → conflicts refused, untouched), second undo no-op. Failed runs journal too; capture abort proceeds unjournaled with honest notice. Suites: journal 9/9 + REPL integration (real session write→changes→undo) → CLI **150/150**; live headless smoke changed=3 then undo restored all three files.
+- **Known limits recorded:** >10MB files hashed-not-copied → unrestorable (reported); protected-touch detection is size+mtime (same-size same-tick edit could slip); no journal retention/GC yet; emulator subprocess cwd ≠ session cwd is pre-existing (fixture env override documented).
+- **Verified:** root `pnpm verify` **exit 0**.
+- Next (launched): Desktop threads view — Local Core serves read-only local sessions (same `$AGENTSTORE_HOME` store) in the shell, so Desktop and CLI share the journal-backed session record. Then C-2 devices.
+
 ## 2026-12-11 — ADR-0020 built: device kill-switch propagation (Local Core fail-closed); full verify exit 0
 
 - **Cloud:** `GET /v1/devices/policy` (threads-identical auth resolution; bearer path via route-local verifyToken — shared devTokenPreHandler has no scope entry for it) returns `{workspaceId, killSwitchEnabled, fetchedAt, ttlSeconds:300}` from the single `workspaces.killSwitchEnabled` source via appended `getWorkspacePolicyState`. `suspendedAgentSlugs`/`revokedVersions` omitted honestly (no workspace-scoped source exists — global suspension only), pinned by tests.

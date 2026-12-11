@@ -51,6 +51,12 @@ import {
   type SessionMeta,
 } from "./session-store.js";
 import { probeLocalCore, type LocalCoreStatus } from "./local.js";
+import {
+  listJournalRuns,
+  readJournalRun,
+  undo as undoJournalRun,
+  type JournalRun,
+} from "./journal.js";
 
 const ESC_CHAR = String.fromCharCode(27);
 
@@ -152,7 +158,7 @@ export interface ReplDeps {
 }
 
 const NOT_IN_V1 = new Set([
-  "undo", "diff", "compact", "rewind", "fork", "export",
+  "diff", "compact", "rewind", "fork", "export",
   "model", "config", "mcp", "memory", "review", "share", "login",
   "logout", "plugin", "plugins", "commit", "branch", "init",
 ]);
@@ -171,6 +177,8 @@ const REPL_HELP = [
   "                         saved session; its agent entry is updated)",
   "  /mode [plan|ask|edit|auto|restricted]   show or set approval mode (CLI policy v1)",
   "  /cost                  session totals from run records",
+  "  /changes               file changes from the last journaled run",
+  "  /undo                  undo the last journaled run (your later edits are kept)",
   "  /doctor                environment checks",
   "  /verbose [on|off]      print full event JSON lines instead of compact titles",
   "  /steer <task>          stop the current run, then start <task> (v1: no in-place steering)",
@@ -178,6 +186,9 @@ const REPL_HELP = [
   "approvals: y once, n deny, t remember for this task session, p remember for this project;",
   "empty line, EOF and Ctrl-C deny. Modes are CLI-side policy v1 (plan denies, ask prompts,",
   "edit prompts unless low-risk, auto prompts only high-risk, restricted denies all).",
+  "file journal: each run snapshots the project before/after under the session home;",
+  "--no-persist disables the journal (nothing is captured). Protected files (.env, keys)",
+  "are never copied. /undo is hash-guarded: files you edited after the run are kept.",
 ].join("\n");
 
 type Phase = "idle" | "run" | "approval";
@@ -392,6 +403,9 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
     }
   };
 
+  let lastJournalRunId: string | null = null;
+  let lastJournalSession: HarnessSession | null = null;
+  const getLastJournalSession = (): HarnessSession | null => lastJournalSession;
   const factory: SessionFactory = deps.sessionFactory ?? createHarnessSession;
   const openSession = async (entry: string): Promise<HarnessSession> => {
     const created = await factory({
@@ -400,6 +414,8 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
       env,
       mode,
       rememberedScopes: projectApprovals,
+      // File journal lives at the session home; --no-persist disables it.
+      journal: persistRequested ? { home: sessionHome } : null,
     });
     created.setMode(mode);
     return created;
@@ -565,6 +581,10 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
       const result = viaSteer
         ? await session.steer(taskText, handlers)
         : await session.sendTask(taskText, handlers);
+      if (result.journal) {
+        lastJournalRunId = result.journal.runId;
+        lastJournalSession = session;
+      }
       if (result.status === "completed") {
         await persistAppend({
           role: "assistant",
@@ -811,6 +831,83 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
           print(`session ${persistedMeta.id.slice(0, 8)} renamed to "${rest}"`);
         } catch (err) {
           print(`error: could not rename session: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        continue;
+      }
+      if (cmd === "changes") {
+        if (!persistRequested) {
+          print("journal: --no-persist disables the file journal; no changes are captured");
+          continue;
+        }
+        try {
+          let run: JournalRun | null = null;
+          if (lastJournalRunId !== null) {
+            run = await readJournalRun(sessionHome, lastJournalRunId);
+          }
+          if (run === null) {
+            const runs = await listJournalRuns(sessionHome);
+            const first = runs[0];
+            if (first !== undefined) run = await readJournalRun(sessionHome, first.runId);
+          }
+          if (run === null) {
+            print("No journaled changes yet — journal captures run automatically when persistence is on.");
+          } else {
+            const protectedNote = run.protectedTouched === 0
+              ? "protected files untouched: 0"
+              : `protected files touched: ${run.protectedTouched} (content never copied)`;
+            print(`Journal ${run.runId.slice(0, 8)} — ${run.changes.length} changes (${protectedNote})`);
+            for (const change of run.changes) {
+              if (change.kind === "added") {
+                print(`added ${change.path}`);
+              } else if (change.kind === "deleted") {
+                print(`deleted ${change.path}`);
+              } else if (change.beforeSize !== undefined && change.afterSize !== undefined) {
+                print(`modified ${change.path} (${change.beforeSize} -> ${change.afterSize} bytes)`);
+              } else {
+                print(`modified ${change.path}`);
+              }
+            }
+          }
+        } catch (err) {
+          print(`error: could not read the journal: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        continue;
+      }
+      if (cmd === "undo") {
+        if (!persistRequested) {
+          print("journal: --no-persist disables the file journal; nothing to undo");
+          continue;
+        }
+        let targetRunId: string | null = lastJournalRunId;
+        try {
+          if (targetRunId === null) {
+            const runs = await listJournalRuns(sessionHome);
+            targetRunId = runs[0]?.runId ?? null;
+          }
+          if (targetRunId === null) {
+            print("No journaled changes to undo yet — journal captures each run automatically when persistence is on.");
+            continue;
+          }
+          const journalSession = getLastJournalSession();
+          const result = session !== null && session === journalSession && session.undoLastJournal !== undefined
+            ? await session.undoLastJournal()
+            : await undoJournalRun(sessionHome, targetRunId, cwd);
+          if (result.alreadyUndone === true) {
+            print(`undo: journal run ${result.runId.slice(0, 8)} already undone — nothing changed`);
+            continue;
+          }
+          print(
+            `undo ${result.runId.slice(0, 8)}: restored ${result.restored.length}, deleted ${result.deleted.length}, ` +
+              `conflicts ${result.conflicts.length}, unrestorable ${result.unrestorable.length}`,
+          );
+          for (const conflict of result.conflicts) {
+            print(`conflict ${conflict.path}: ${conflict.reason}`);
+          }
+          for (const pathKey of result.unrestorable) {
+            print(`unrestorable ${pathKey}: before content was not copied (too large or missing blob)`);
+          }
+        } catch (err) {
+          print(`error: undo unavailable: ${err instanceof Error ? err.message : String(err)}`);
         }
         continue;
       }

@@ -20,6 +20,7 @@ export * from "./init.js";
 export * from "./templates.js";
 export * from "./cli.js";
 export * from "./harness.js";
+export * from "./journal.js";
 export * from "./repl.js";
 export * from "./portal.js";
 export * from "./local.js";

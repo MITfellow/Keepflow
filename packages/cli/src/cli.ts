@@ -108,6 +108,17 @@ const defaultIO: CliIO = {
   stderr: (t) => process.stderr.write(t.endsWith("\n") ? t : `${t}\n`),
 };
 
+/** Root help appends the File Journal note (help text lives in args.ts). */
+const HELP_ROOT_JOURNAL_NOTE =
+  "\n\nFile Journal (harness sessions, Brief F §4.8): each run snapshots the project " +
+  "before/after under $AGENTSTORE_HOME/journal; headless JSON reports a `journal` " +
+  "field, and the REPL gains /changes and /undo. Protected files (.env, keys, " +
+  "credential dirs) are never copied. --no-persist also disables the journal.";
+
+function printHelpRoot(io: CliIO): void {
+  io.stdout(`${HELP_ROOT}${HELP_ROOT_JOURNAL_NOTE}`);
+}
+
 function requireEntry(explicit: string | undefined, cwd: string, usage: string): string {
   const found = discoverEntry(explicit, cwd);
   if (found === null) {
@@ -781,7 +792,7 @@ function resolveIsTTY(io: CliIO, deps: CliDeps): boolean | undefined {
 async function enterRepl(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
   const tty = resolveIsTTY(io, deps);
   if (tty === undefined) {
-    io.stdout(HELP_ROOT);
+    printHelpRoot(io);
     return 0;
   }
   if (tty !== true) {
@@ -895,7 +906,7 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
     const top = parsed.positionals[0];
     if (top === undefined) {
       if (flagBool(parsed, "help") || flagBool(parsed, "h")) {
-        io.stdout(HELP_ROOT);
+        printHelpRoot(io);
         return 0;
       }
       if (flagBool(parsed, "version") || flagBool(parsed, "v")) {
@@ -912,11 +923,11 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
       ) {
         return enterRepl(parsed, io, deps);
       }
-      io.stdout(HELP_ROOT);
+      printHelpRoot(io);
       return 0;
     }
     if (top === "--help" || top === "-h" || top === "help") {
-      io.stdout(HELP_ROOT);
+      printHelpRoot(io);
       return 0;
     }
     if (top === "--version" || top === "-v" || top === "version" || top === "--v") {
@@ -961,7 +972,7 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
     }
     const sub = parsed.positionals[1];
     if (sub === undefined || sub === "--help" || sub === "-h" || sub === "help") {
-      io.stdout(HELP_ROOT);
+      printHelpRoot(io);
       return 0;
     }
     if (flagBool(parsed, "help") || parsed.positionals.includes("--help")) {

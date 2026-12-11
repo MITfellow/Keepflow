@@ -31,9 +31,19 @@
  * before it can be printed.
  */
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 
 import { Emulator, type RunHandle, type RunResult } from "./emulator.js";
+import {
+  JournalError,
+  captureBefore as captureJournalBefore,
+  diffAfter as diffJournalAfter,
+  finalize as finalizeJournalRun,
+  undo as undoJournalRun,
+  type JournalBefore,
+  type JournalUndoResult,
+} from "./journal.js";
 import { CliError } from "./errors.js";
 import type { StoredHistoryEvent } from "./host-types.js";
 import {
@@ -161,9 +171,16 @@ export interface HarnessEvent {
   raw?: unknown;
 }
 
+/** File Journal config (Brief F §4.8): snapshot home for this session/task. */
+export interface JournalConfig {
+  home: string;
+}
+
 export interface SendTaskHandlers {
   onEvent?: (event: HarnessEvent) => void;
   onNotice?: (text: string) => void;
+  /** Per-task journal override; `null` disables the journal for this task. */
+  journal?: JournalConfig | null;
   /**
    * Interactive approval prompt. Return a decision, or an outcome with
    * scope "task"/"project" to remember this scopeKey. Rejecting or
@@ -196,6 +213,15 @@ export interface HarnessRunResult {
   approvalBlocked: boolean;
   stepsExceeded: boolean;
   approvals: ApprovalAuditEntry[];
+  /**
+   * File Journal summary for this run (Brief F §4.8): runId + change and
+   * protected-touch counts. `null` when no journal was configured, or
+   * when capture was aborted (see journalNote) — the run itself is
+   * never blocked by the journal.
+   */
+  journal?: { runId: string; changed: number; protectedTouched: number } | null;
+  /** Honest journal failure note (budget abort, finalize failure, ...). */
+  journalNote?: string;
 }
 
 export interface SessionTotals {
@@ -213,6 +239,14 @@ export interface HarnessSession {
   sendTask(text: string, handlers?: SendTaskHandlers): Promise<HarnessRunResult>;
   /** Stop + new task. v1 has no in-place steering; labelled honestly. */
   steer(text: string, handlers?: SendTaskHandlers): Promise<HarnessRunResult>;
+  /**
+   * Undo the last journaled run in this session (hash-guarded; see
+   * journal.ts). Optional on the interface because injected fake
+   * sessions predate the journal — the REPL falls back to calling
+   * journal.undo directly when a session does not provide it. The real
+   * emulator session always provides it.
+   */
+  undoLastJournal?: () => Promise<JournalUndoResult>;
   stop(): Promise<void>;
   close(): Promise<void>;
   totals(): SessionTotals;
@@ -225,6 +259,14 @@ export interface SessionStartOpts {
   mode?: HarnessMode;
   /** Pre-remembered approval scopes (e.g. project approvals from trust). */
   rememberedScopes?: readonly string[];
+  /**
+   * File Journal (Brief F §4.8): when set, every sendTask snapshots the
+   * session cwd before the run and diffs after it under `home/journal`.
+   * The REPL passes the session home; headless passes it when
+   * persistence is on. `null`/absent disables the journal (this is what
+   * --no-persist maps to).
+   */
+  journal?: JournalConfig | null;
   runTimeoutMs?: number;
   pollIntervalMs?: number;
 }
@@ -508,6 +550,8 @@ class EmulatorSession implements HarnessSession {
   private readonly emulator: Emulator;
   private readonly remembered: Set<string>;
   private readonly pollIntervalMs: number;
+  private readonly journalHome: string | null;
+  private lastJournalRunId: string | null = null;
   private activeHandle: RunHandle | null = null;
   private stopRequested = false;
   private closedFlag = false;
@@ -521,6 +565,7 @@ class EmulatorSession implements HarnessSession {
     this.mode = opts.mode ?? "ask";
     this.remembered = new Set(opts.rememberedScopes ?? []);
     this.pollIntervalMs = opts.pollIntervalMs ?? 100;
+    this.journalHome = opts.journal?.home ?? null;
     this.emulator = new Emulator({
       entry: opts.entry,
       runsDir: path.join(opts.cwd, ".agentstore", "runs"),
@@ -569,6 +614,13 @@ class EmulatorSession implements HarnessSession {
     return this.sendTask(text, handlers);
   }
 
+  async undoLastJournal(): Promise<JournalUndoResult> {
+    if (this.journalHome === null || this.lastJournalRunId === null) {
+      throw new JournalError("journal_not_found", "no journaled run in this session to undo");
+    }
+    return undoJournalRun(this.journalHome, this.lastJournalRunId, this.cwd);
+  }
+
   async close(): Promise<void> {
     if (this.closedFlag) return;
     this.closedFlag = true;
@@ -582,7 +634,62 @@ class EmulatorSession implements HarnessSession {
     }
     this.stopRequested = false;
     const input = buildRunInput(text);
-    const handle = await this.emulator.startSubprocess(this.entry, input);
+    // --- File Journal (Brief F §4.8): snapshot BEFORE the run starts.
+    // A capture failure (e.g. budget exceeded) never blocks the run: it
+    // surfaces as journalNote on the result plus one sanitized notice.
+    const journalHome: string | null =
+      handlers.journal !== undefined ? (handlers.journal?.home ?? null) : this.journalHome;
+    let journalBefore: JournalBefore | null = null;
+    let journalNote: string | undefined;
+    let journalSummary: HarnessRunResult["journal"] = null;
+    const emitEarlyNotice = (notice: string): void => {
+      const clean = sanitizeTerminal(notice);
+      if (handlers.onNotice !== undefined) {
+        handlers.onNotice(clean);
+      } else {
+        handlers.onEvent?.({ kind: "harness.notice", stepPath: "", title: clean });
+      }
+    };
+    if (journalHome !== null && journalHome !== "") {
+      try {
+        journalBefore = await captureJournalBefore(journalHome, this.cwd, randomUUID());
+      } catch (err) {
+        const code = err instanceof JournalError ? err.code : "journal_capture_failed";
+        const message = err instanceof Error ? err.message : String(err);
+        journalNote = `journal capture failed (${code}): ${message}; run continues without a journal`;
+        emitEarlyNotice(journalNote);
+        journalBefore = null;
+        journalSummary = null;
+      }
+    }
+    const finalizeJournal = async (): Promise<void> => {
+      if (journalBefore === null || journalHome === null) return;
+      try {
+        const diff = await diffJournalAfter(journalBefore, this.cwd);
+        const run = await finalizeJournalRun(journalHome, journalBefore, diff);
+        journalSummary = {
+          runId: run.runId,
+          changed: run.changes.length,
+          protectedTouched: run.protectedTouched,
+        };
+        this.lastJournalRunId = run.runId;
+      } catch (err) {
+        const code = err instanceof JournalError ? err.code : "journal_finalize_failed";
+        const message = err instanceof Error ? err.message : String(err);
+        journalNote = `journal finalize failed (${code}): ${message}; file changes from this run are not journaled`;
+        emitEarlyNotice(journalNote);
+        journalSummary = null;
+      }
+    };
+    let handle: RunHandle;
+    try {
+      handle = await this.emulator.startSubprocess(this.entry, input);
+    } catch (startErr) {
+      // Failed runs are journaled too (their partial changes are exactly
+      // what undo is for); only an aborted capture skips finalize.
+      await finalizeJournal();
+      throw startErr;
+    }
     this.activeHandle = handle;
     const runId = handle.runId;
     let settled = false;
@@ -783,6 +890,8 @@ class EmulatorSession implements HarnessSession {
     if (typeof result.costMinor === "number" && Number.isFinite(result.costMinor)) {
       this.totalCostMinor = (this.totalCostMinor ?? 0) + result.costMinor;
     }
+    // Journal the finished run (completed or failed alike) before returning.
+    await finalizeJournal();
     return {
       runId,
       status: stepsExceeded ? "cancelled" : result.status,
@@ -793,6 +902,8 @@ class EmulatorSession implements HarnessSession {
       approvalBlocked: blocked,
       stepsExceeded,
       approvals,
+      journal: journalSummary,
+      ...(journalNote !== undefined ? { journalNote } : {}),
     };
   }
 }
@@ -827,6 +938,12 @@ export interface HeadlessOptions {
    */
   persist?: boolean;
   sessionHome?: string;
+  /**
+   * File Journal override: `{home}` forces a journal home, `null`
+   * disables it. Default: journal on at `sessionHome` when persistence
+   * is on (--no-persist disables the journal too).
+   */
+  journal?: JournalConfig | null;
   /** Resume the persisted session with this unique id prefix (exit 2 if none). */
   resume?: string;
 }
@@ -896,11 +1013,29 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       );
     }
   };
+  const journalHome: string | null =
+    opts.journal !== undefined
+      ? (opts.journal?.home ?? null)
+      : persistEnabled
+        ? sessionHome
+        : null;
   let session: HarnessSession;
   try {
     session = opts.sessionFactory !== undefined
-      ? await opts.sessionFactory({ entry: opts.entry, cwd: opts.cwd, env, mode })
-      : await createHarnessSession({ entry: opts.entry, cwd: opts.cwd, env, mode });
+      ? await opts.sessionFactory({
+          entry: opts.entry,
+          cwd: opts.cwd,
+          env,
+          mode,
+          journal: journalHome !== null ? { home: journalHome } : null,
+        })
+      : await createHarnessSession({
+          entry: opts.entry,
+          cwd: opts.cwd,
+          env,
+          mode,
+          journal: journalHome !== null ? { home: journalHome } : null,
+        });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (outputMode === "json") {
@@ -990,6 +1125,8 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       if (result.error !== undefined) body["error"] = result.error;
       if (result.approvalBlocked) body["approvalBlocked"] = true;
       if (result.stepsExceeded) body["stepsExceeded"] = true;
+      body["journal"] = result.journal ?? null;
+      if (result.journalNote !== undefined) body["journalNote"] = sanitizeTerminal(result.journalNote);
       opts.io.stdout(JSON.stringify(body));
     } else if (outputMode === "stream-json") {
       const body: Record<string, unknown> = {
@@ -1003,6 +1140,8 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       if (result.error !== undefined) body["error"] = result.error;
       if (result.approvalBlocked) body["approvalBlocked"] = true;
       if (result.stepsExceeded) body["stepsExceeded"] = true;
+      body["journal"] = result.journal ?? null;
+      if (result.journalNote !== undefined) body["journalNote"] = sanitizeTerminal(result.journalNote);
       opts.io.stdout(JSON.stringify(body));
     } else {
       if (result.status === "completed" && result.output !== undefined) {
