@@ -2,6 +2,12 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — Python CLI (`agentstore`) built in agentstore-sdk; PyPI artifacts ready, upload pending owner token
+
+- **CLI:** `packages/portal-client-py/src/agentstore_sdk/cli.py` + `[project.scripts] agentstore` — `--version`, `releases list`, `evals list`, `local status/pair`, `doctor [--json] [--strict]`; stdlib-only, token from env only, exit codes mirror TS CLI (0/1/2/3). Tests 20/20 (`tests/test_cli.py` 13 new).
+- **PyPI:** name `agentstore-sdk` verified unclaimed (pypi.org 404); sdist+wheel built in `packages/portal-client-py/dist/` (gitignored), `twine check` **PASSED** both; wheel installed locally — live `doctor` exit 0 (cloud ok, core/token honest warns), `local status` exit 3 not-running. **Upload not done:** no PyPI credentials in env — owner creates pypi.org token, then `twine upload dist/*` (exact commands in evidence). Also publishable later: `agentstore-agent`, `agentstore-tool-server`, `agentstore-test` (all 0.1.0, no console scripts).
+- Evidence: `docs/evidence/phase2-exit.md` addendum below via git history; run commands given to owner in chat (PS 5.1 PATH fix for user Scripts dir).
+
 ## 2026-12-11 — Phase 2 complete (A audit + B local core + C CLI) + A-01/A-08 fixes; full verify exit 0
 
 - **B Local Core v1** (`services/local-core`, 21/21 tests): loopback daemon on 127.0.0.1:4317 — token custody (never returned/logged), cloud catalog proxy (timeout/caps, no redirect follow), local-agent discovery, served desktop shell (strict CSP + Host allowlist + core-header guard). Live pair→proxy smoke vs real API passed. Root `verify` wired.

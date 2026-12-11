@@ -18,6 +18,9 @@ authors = [{ name = "AgentStore" }]
 keywords = ["agentstore", "portal", "api-client"]
 dependencies = []
 
+[project.scripts]
+agentstore = "agentstore_sdk.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

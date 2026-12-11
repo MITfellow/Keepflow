@@ -1,0 +1,2 @@
+[console_scripts]
+agentstore = agentstore_sdk.cli:main
