@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — Feature-complete clients program started: CP1 audit + CLI harness v1 building (owner go)
+
+- **Briefs received in chat** (Feature-Complete CLI/Desktop prompt + Phase 2 Master Prompt); `docs/inputs/` verified absent — recorded in ADR-0018 with precedence (F=features, P2=security/distribution), environment limits (Windows-only test host, no Rust/signing certs, disk 10.4 GB), and constants. Owner priority: CLI harness first, Desktop reuses same engine.
+- **CP1 launched (parallel):** feature-matrix audit (`docs/clients/FEATURE-MATRIX.md`), 40-journey catalog (`JOURNEYS.md`), reference study (`REFERENCE-STUDY.md`, sources must be fetched, not remembered). Coordinator: ADR-0018 + `docs/clients/session-model.md` (v1 mapping: engine/approvals exist; threads/journal/sync/hostd-split are honest gaps).
+- **Harness v1 building** in `packages/cli` (disjoint): embedded Emulator engine, REPL as default `agentstore` command (tty), inline hash-bound approvals, modes as client-side policy, trust prompt, terminal sanitization, headless `-p` with exit codes. Zero new deps. Desktop tie-in = same engine interface + Local Core contract (full thread UI is D1+).
+- Next: CP1 checkpoint presentation when the three docs land; harness verify (full cli suite + live REPL/headless smoke); commit slices separately.
+
 ## 2026-12-11 — Python CLI full feature set (agentstore-sdk 0.2.0 built; PyPI upload pending owner token)
 
 - **Full portal CLI parity** in `packages/portal-client-py` (35/35 tests): `validate`, `pack`, `submit` (zip+envelope), `status`, `preview-link`, `test` (playground dry-run; live-test requires `--confirm-live-test`), `releases list|submit`, `agents list|get|package`, `evals list|run`, `playground list|get`, plus existing `local status/pair` + `doctor`. Client gained `list_agents/get_agent/package_agent/create_playground_run/list_playground_runs/get_playground_run` (grounded in OpenAPI D2/D4 routes). Signing stays caller-side via `--envelope` file (stdlib-only).
