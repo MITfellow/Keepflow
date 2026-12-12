@@ -494,7 +494,13 @@ describe("REPL boot policy notice (ADR-0020)", () => {
     try {
       const entry = path.join(cwd, "agent.ts");
       writeFileSync(entry, "// fake entry\n", "utf8");
-      writeTrust(cwd, { trusted: true, ts: "2026-12-11T00:00:00.000Z", approvals: [] });
+      // D-04: trust lives in the home store now; seed it under homeDir.
+      writeTrust(
+        cwd,
+        { trusted: true, approvals: [], updatedAt: "2026-12-11T00:00:00.000Z" },
+        {},
+        homeDir,
+      );
       const input = new PassThrough();
       const output = new PassThrough();
       let text = "";
@@ -545,5 +551,57 @@ describe("REPL boot policy notice (ADR-0020)", () => {
     expect(code).toBe(0);
     expect(text).toContain("New session");
     expect(text).not.toContain("Notice:");
+  });
+});
+
+describe("agentstore local token", () => {
+  const tokenDirs: string[] = [];
+  afterEach(() => {
+    while (tokenDirs.length > 0) rmSync(tokenDirs.pop() as string, { recursive: true, force: true });
+  });
+
+  function tokenDirWith(content: string | null): string {
+    const dir = mkdtempSync(path.join(tmpdir(), "local-token-"));
+    tokenDirs.push(dir);
+    if (content !== null) writeFileSync(path.join(dir, "core-token.txt"), content, "utf8");
+    return dir;
+  }
+
+  it("prints the token file content to stdout only; exit 0", async () => {
+    const dir = tokenDirWith("sentinel-core-token-value\n");
+    const { io, out, err } = captureIO();
+    const code = await main(["local", "token"], io, { env: { LOCAL_CORE_DATA_DIR: dir } });
+    expect(code).toBe(0);
+    expect(out).toEqual(["sentinel-core-token-value"]);
+    expect(err).toEqual([]);
+  });
+
+  it("missing token file exits 1 with a start-Local-Core hint on stderr", async () => {
+    const dir = tokenDirWith(null);
+    const { io, out, err } = captureIO();
+    const code = await main(["local", "token"], io, { env: { LOCAL_CORE_DATA_DIR: dir } });
+    expect(code).toBe(1);
+    expect(out).toEqual([]);
+    expect(err.join("\n")).toContain("start Local Core first");
+    expect(err.join("\n")).toContain(path.join(dir, "core-token.txt"));
+  });
+
+  it("--path prints only the file path (safe) and exits 0 even when missing", async () => {
+    const dir = tokenDirWith(null);
+    const { io, out, err } = captureIO();
+    const code = await main(["local", "token", "--path"], io, { env: { LOCAL_CORE_DATA_DIR: dir } });
+    expect(code).toBe(0);
+    expect(out).toEqual([path.join(dir, "core-token.txt")]);
+    expect(err).toEqual([]);
+  });
+
+  it("help warns the token is a secret; unknown local command lists token", async () => {
+    const a = captureIO();
+    expect(await main(["local", "token", "--help"], a.io, { env: {} })).toBe(0);
+    expect(a.out.join("\n")).toContain("SECRET");
+    expect(a.out.join("\n")).toContain("never share");
+    const b = captureIO();
+    expect(await main(["local", "bogus"], b.io, { env: {} })).toBe(1);
+    expect(b.err.join("\n")).toContain("Known: status, pair, token.");
   });
 });

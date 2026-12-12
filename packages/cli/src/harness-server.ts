@@ -16,7 +16,11 @@
  *   OUT {"type":"started","sessionId":<uuid|null>,"entry":"...","mode":"...","cwd":"..."}
  *   OUT {"type":"line","text":"..."}                       (sanitized)
  *   OUT {"type":"approval","approvalId":"...","title":"...","detail":"...",
- *        "risk":<string|null>,"scopes":[...supported decisions...]}
+ *        "risk":<string|null>,"scopes":[...supported decisions...],
+ *        "provenance":"agent-supplied"|"host-recorded",
+ *        "toolId":"..."?,"argsSha256":"..."?}
+ *        (provenance/tool fields added for D-03 labelling; unknown
+ *         fields are safe to ignore for older clients)
  *   OUT {"type":"result","status":"...","sessionId":...,"runId":"...",
  *        "steps":n,"journal":{...}|null,"output":...}
  *        (plus "error"/"approvalBlocked"/"stepsExceeded" when present,
@@ -43,11 +47,13 @@
  *
  * Approval mapping mirrors repl.ts y/n/t/p exactly (see handleApprove):
  * once→approved/once, deny→"denied", task→approved/task (remembered in the
- * harness session), project→approved/project persisted in
- * .agentstore/trust.json via repl.writeTrust (downgraded to once, matching
- * the REPL, when the trust file cannot be written). The server does NOT do
- * the REPL boot trust prompt or restricted-mode forcing: mode is owned by
- * the client start/mode commands.
+ * harness session), project→approved/project persisted in the HOME trust
+ * store via repl.writeTrust (downgraded to once, matching the REPL, when
+ * the trust file cannot be written). Trust is never read from the project
+ * tree (D-04): start loads remembered scopes only from the home record
+ * for the project cwd. The server does NOT do the REPL boot trust prompt
+ * or restricted-mode forcing: mode is owned by the client start/mode
+ * commands (plan/restricted still deny remembered scopes — D-07).
  */
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -69,7 +75,12 @@ import {
   type SessionFactory,
 } from "./harness.js";
 import { undo as undoJournalRun } from "./journal.js";
-import { readTrust, writeTrust } from "./repl.js";
+import {
+  canonicalProjectPath,
+  readTrust,
+  writeTrust,
+  type TrustApproval,
+} from "./repl.js";
 import {
   appendMessage as appendSessionMessage,
   createSession as createPersistedSession,
@@ -178,6 +189,7 @@ export async function runHarnessServer(deps: HarnessServerDeps): Promise<number>
   let home: string | null = null;
   let persistedMeta: SessionMeta | null = null;
   let projectApprovals: string[] = [];
+  let projectTrustApprovals: TrustApproval[] = [];
   let busy = false;
   let taskPromise: Promise<void> | null = null;
   let lastJournalRunId: string | null = null;
@@ -312,6 +324,9 @@ export async function runHarnessServer(deps: HarnessServerDeps): Promise<number>
             approval.summary !== ""
               ? approval.summary
               : (approval.detail.split("\n")[0] ?? "approval required");
+          // Provenance labelling (D-03): wire detail/risk is agent text;
+          // host-recorded taint-gate fields ride along when present so
+          // clients can show recorded tool/hash first, agent text second.
           writeEvent({
             type: "approval",
             approvalId,
@@ -319,6 +334,10 @@ export async function runHarnessServer(deps: HarnessServerDeps): Promise<number>
             detail: cleanText(approval.detail),
             risk: approval.risk ?? null,
             scopes: [...HARNESS_SERVER_APPROVAL_SCOPES],
+            provenance:
+              approval.provenance ?? (approval.kind === "taint_gate" ? "host-recorded" : "agent-supplied"),
+            ...(approval.toolId !== undefined ? { toolId: cleanText(approval.toolId) } : {}),
+            ...(approval.argsSha256 !== undefined ? { argsSha256: cleanText(approval.argsSha256) } : {}),
           });
           return new Promise<ApprovalOutcome | "denied">((resolve) => {
             // A duplicate id (should not happen from the harness) denies
@@ -454,7 +473,10 @@ export async function runHarnessServer(deps: HarnessServerDeps): Promise<number>
         ? path.resolve(cwdAbs, homeRaw)
         : null;
 
-    projectApprovals = readTrust(cwdAbs)?.approvals ?? [];
+    // Home trust store only (D-04): an in-repo .agentstore/trust.json
+    // planted in cwdAbs is never read here.
+    projectTrustApprovals = readTrust(cwdAbs, deps.env)?.approvals ?? [];
+    projectApprovals = projectTrustApprovals.map((a) => a.scopeKey);
     let created: HarnessSession;
     try {
       created = await openSession(entryAbs, cwdAbs, modeStr, homeAbs);
@@ -637,20 +659,30 @@ export async function runHarnessServer(deps: HarnessServerDeps): Promise<number>
       pending.resolve({ decision: "approved", scope: "task" });
       return;
     }
-    // project
+    // project (persisted to the home trust store — D-04)
     const scopeKey = pending.approval.scopeKey;
-    const nextApprovals = [...new Set([...projectApprovals, scopeKey])];
-    const persisted = writeTrust(currentCwd, {
-      trusted: true,
-      ts: new Date().toISOString(),
-      approvals: nextApprovals,
-    });
+    const grantedAt = new Date().toISOString();
+    const nextTrustApprovals = projectTrustApprovals.some((a) => a.scopeKey === scopeKey)
+      ? projectTrustApprovals
+      : [...projectTrustApprovals, { scopeKey, scope: "project", grantedAt }];
+    const persisted = writeTrust(
+      currentCwd,
+      {
+        projectPath: canonicalProjectPath(currentCwd),
+        trusted: true,
+        updatedAt: grantedAt,
+        ts: grantedAt,
+        approvals: nextTrustApprovals,
+      },
+      deps.env,
+    );
     if (!persisted) {
       log("warning: could not persist the project approval; approving once only.");
       pending.resolve({ decision: "approved", scope: "once" });
       return;
     }
-    projectApprovals = nextApprovals;
+    projectTrustApprovals = nextTrustApprovals;
+    projectApprovals = nextTrustApprovals.map((a) => a.scopeKey);
     pending.resolve({ decision: "approved", scope: "project" });
   };
 

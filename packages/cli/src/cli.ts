@@ -45,9 +45,11 @@ import {
 } from "./doctor.js";
 import {
   LOCAL_CORE_NOT_RUNNING_LINE,
+  LOCAL_CORE_START_COMMAND,
   formatLocalStatusHuman,
   pairLocalCore,
   probeLocalCore,
+  resolveCoreTokenFilePath,
 } from "./local.js";
 import { Emulator, type RunHandle } from "./emulator.js";
 import { CliError } from "./errors.js";
@@ -580,6 +582,39 @@ async function cmdLocalPair(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promi
   return 0;
 }
 
+/**
+ * `agentstore local token [--path]` — print the per-install core token
+ * file content (+ trailing newline via the stdout sink) to stdout ONLY.
+ * SECRET: help warns never to share/commit it. `--path` prints the file
+ * path only (safe). Missing/empty file exits 1 with a start hint.
+ */
+function cmdLocalToken(parsed: ParsedArgs, io: CliIO, deps: CliDeps): number {
+  const env = envFor(deps);
+  const file = resolveCoreTokenFilePath(env);
+  if (flagBool(parsed, "path")) {
+    io.stdout(file);
+    return 0;
+  }
+  let content: string;
+  try {
+    content = readFileSync(file, "utf8");
+  } catch {
+    io.stderr(
+      `error[local_core_token_not_found]: core token file not found at ${file} — start Local Core first (${LOCAL_CORE_START_COMMAND})`,
+    );
+    return 1;
+  }
+  const token = content.replace(/[\r\n]+$/, "");
+  if (token.trim().length === 0) {
+    io.stderr(
+      `error[local_core_token_not_found]: core token file at ${file} is empty — start Local Core first (${LOCAL_CORE_START_COMMAND})`,
+    );
+    return 1;
+  }
+  io.stdout(token);
+  return 0;
+}
+
 async function cmdRun(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
   const cwd = deps.cwd ?? process.cwd();
   const entry = requireEntry(parsed.positionals[2], cwd, "Pass an entry: agentstore agent run <entry> --input JSON");
@@ -900,12 +935,15 @@ async function cmdPrint(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<n
     return 2;
   }
   let mode: HarnessMode = (modeRaw !== undefined && isHarnessMode(modeRaw) ? modeRaw : "ask");
-  const trust = readTrust(cwd);
+  const env = deps.env ?? process.env;
+  // Home trust store only (D-04): an in-repo .agentstore/trust.json is
+  // never honored here. Home resolution mirrors the session home below
+  // (explicit deps homes win, else $AGENTSTORE_HOME / ~/.agentstore).
+  const trust = readTrust(cwd, env, deps.sessionHomeDir ?? deps.replHomeDir);
   if (trust !== null && !trust.trusted) {
     mode = "restricted";
-    io.stderr("notice: project not trusted (.agentstore/trust.json) — restricted mode; approvals denied. Run interactively to trust.");
+    io.stderr("notice: project not trusted — restricted mode; approvals denied. Run interactively to trust.");
   }
-  const env = deps.env ?? process.env;
   const resumeFlag = flagValue(parsed, "resume");
   const noPersist = flagBool(parsed, "no-persist") || env["AGENTSTORE_NO_PERSIST"] === "1";
   const sessionHome = deps.sessionHomeDir ?? deps.replHomeDir ?? resolveAgentstoreHome(env);
@@ -985,7 +1023,8 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
       }
       if (localSub === "status") return await cmdLocalStatus(parsed, io, deps);
       if (localSub === "pair") return await cmdLocalPair(parsed, io, deps);
-      io.stderr(`error[unknown_command]: unknown local command "${localSub}". Known: status, pair.`);
+      if (localSub === "token") return cmdLocalToken(parsed, io, deps);
+      io.stderr(`error[unknown_command]: unknown local command "${localSub}". Known: status, pair, token.`);
       return 1;
     }
     if (top === "doctor") {

@@ -25,7 +25,13 @@ import {
   type SessionTotals,
 } from "../src/harness.js";
 import { resolveTsxCli } from "../src/load-agent.js";
-import { runRepl, writeTrust } from "../src/repl.js";
+import {
+  canonicalProjectPath,
+  readTrust,
+  runRepl,
+  trustFilePath,
+  writeTrust,
+} from "../src/repl.js";
 import { getSession, listSessions } from "../src/session-store.js";
 
 const hereDir = path.dirname(fileURLToPath(import.meta.url));
@@ -250,8 +256,21 @@ function trustedProject(): { cwd: string; entry: string; homeDir: string } {
   const cwd = makeTmp("repl-proj-");
   const entry = path.join(cwd, "agent.ts");
   writeFileSync(entry, "// fake entry\n", "utf8");
-  writeTrust(cwd, { trusted: true, ts: "2026-12-11T00:00:00.000Z", approvals: [] });
   const homeDir = makeTmp("repl-home-");
+  // D-04: trust now lives in the HOME store (<home>/trust/<key>.json),
+  // keyed by the canonical project path — an in-repo trust.json would
+  // be ignored (plantable by a cloned repo), so seed the home record.
+  writeTrust(
+    cwd,
+    {
+      projectPath: canonicalProjectPath(cwd),
+      trusted: true,
+      approvals: [],
+      updatedAt: "2026-12-11T00:00:00.000Z",
+    },
+    {},
+    homeDir,
+  );
   return { cwd, entry, homeDir };
 }
 
@@ -338,7 +357,7 @@ describe("REPL scripted session", () => {
 });
 
 describe("REPL trust", () => {
-  it("untrusted folder + answer n → restricted mode + persisted decision", async () => {
+  it("untrusted folder + answer n → restricted mode + persisted decision (home store, D-04)", async () => {
     const cwd = makeTmp("repl-untrusted-");
     const entry = path.join(cwd, "agent.ts");
     writeFileSync(entry, "// fake entry\n", "utf8");
@@ -350,10 +369,86 @@ describe("REPL trust", () => {
     expect(rig.text()).toContain("Trust this project? Agents here can read files in this folder");
     expect(rig.text()).toContain("restricted mode");
     expect(sessions[0]?.getMode()).toBe("restricted");
-    const trustPath = path.join(cwd, ".agentstore", "trust.json");
-    expect(existsSync(trustPath)).toBe(true);
-    const trust = JSON.parse(readFileSync(trustPath, "utf8")) as { trusted: boolean };
+    // D-04 relocation: the decision is persisted in the home trust
+    // store, NOT in the project tree.
+    const homeTrustPath = trustFilePath(cwd, {}, homeDir);
+    expect(existsSync(homeTrustPath)).toBe(true);
+    const trust = JSON.parse(readFileSync(homeTrustPath, "utf8")) as {
+      projectPath: string;
+      trusted: boolean;
+      approvals: unknown[];
+      updatedAt: string;
+    };
     expect(trust.trusted).toBe(false);
+    expect(trust.projectPath).toBe(canonicalProjectPath(cwd));
+    expect(trust.approvals).toEqual([]);
+    expect(trust.updatedAt).toBe("2026-12-11T00:00:00.000Z");
+    expect(existsSync(path.join(cwd, ".agentstore", "trust.json"))).toBe(false);
+    expect(readTrust(cwd, {}, homeDir)?.trusted).toBe(false);
+  }, 20_000);
+
+  it("planted in-repo trust.json is ignored: boot note + prompt still fire, approvals not loaded (D-04)", async () => {
+    const cwd = makeTmp("repl-planted-");
+    const entry = path.join(cwd, "agent.ts");
+    writeFileSync(entry, "// fake entry\n", "utf8");
+    // Attacker-planted record a cloned repo would ship: trusted:true
+    // plus a pre-approved scope. Pre-D-04 this skipped the prompt and
+    // auto-approved matching scopes.
+    mkdirSync(path.join(cwd, ".agentstore"), { recursive: true });
+    writeFileSync(
+      path.join(cwd, ".agentstore", "trust.json"),
+      JSON.stringify({ trusted: true, ts: "2026-12-11T00:00:00.000Z", approvals: ["prompt:Send message"] }),
+      "utf8",
+    );
+    const homeDir = makeTmp("repl-home-");
+    const sessions: FakeSession[] = [];
+    const rig = startRepl({ cwd, entry, homeDir, sessions, behaviour: {} });
+    rig.input.write("n\n/quit\n");
+    expect(await rig.promise).toBe(0);
+    expect(rig.text()).toContain(
+      "Note: in-repo .agentstore/trust.json ignored (security) — trust is stored in your home folder; answer the prompt to trust this project.",
+    );
+    expect(rig.text()).toContain("Trust this project? Agents here can read files in this folder");
+    expect(rig.text()).toContain("restricted mode");
+    expect(sessions[0]?.getMode()).toBe("restricted");
+    // The planted approvals were not loaded into the home record.
+    const homeTrust = readTrust(cwd, {}, homeDir);
+    expect(homeTrust?.trusted).toBe(false);
+    expect(homeTrust?.approvals).toEqual([]);
+  }, 20_000);
+
+  it("second session in same cwd reads home trust without prompting; a different cwd is isolated (D-04)", async () => {
+    const cwd = makeTmp("repl-trust2-");
+    const entry = path.join(cwd, "agent.ts");
+    writeFileSync(entry, "// fake entry\n", "utf8");
+    const homeDir = makeTmp("repl-home-");
+
+    const firstSessions: FakeSession[] = [];
+    const first = startRepl({ cwd, entry, homeDir, sessions: firstSessions, behaviour: {} });
+    first.input.write("y\n/quit\n");
+    expect(await first.promise).toBe(0);
+    expect(first.text()).toContain("Trust this project?");
+    expect(readTrust(cwd, {}, homeDir)?.trusted).toBe(true);
+    expect(existsSync(path.join(homeDir, "trust"))).toBe(true);
+
+    const secondSessions: FakeSession[] = [];
+    const second = startRepl({ cwd, entry, homeDir, sessions: secondSessions, behaviour: {} });
+    second.input.write("/quit\n");
+    expect(await second.promise).toBe(0);
+    expect(second.text()).not.toContain("Trust this project?");
+    expect(secondSessions[0]?.getMode()).toBe("ask");
+
+    // Different project path, same home: no record yet → prompt fires.
+    const otherCwd = makeTmp("repl-trust-other-");
+    const otherEntry = path.join(otherCwd, "agent.ts");
+    writeFileSync(otherEntry, "// fake entry\n", "utf8");
+    const otherSessions: FakeSession[] = [];
+    const other = startRepl({ cwd: otherCwd, entry: otherEntry, homeDir, sessions: otherSessions, behaviour: {} });
+    other.input.write("n\n/quit\n");
+    expect(await other.promise).toBe(0);
+    expect(other.text()).toContain("Trust this project?");
+    expect(readTrust(otherCwd, {}, homeDir)?.trusted).toBe(false);
+    expect(readTrust(cwd, {}, homeDir)?.trusted).toBe(true);
   }, 20_000);
 });
 
@@ -644,7 +739,13 @@ describe("REPL file journal (real harness session + write-entry fixture)", () =>
       const homeDir = makeTmp("journal-repl-home-");
       writeFileSync(path.join(cwd, "existing.txt"), "before\n", "utf8");
       writeFileSync(path.join(cwd, "remove-me.txt"), "bye\n", "utf8");
-      writeTrust(cwd, { trusted: true, ts: "2026-12-11T00:00:00.000Z", approvals: [] });
+      // D-04: seed the home trust store (in-repo trust.json is ignored).
+      writeTrust(
+        cwd,
+        { trusted: true, approvals: [], updatedAt: "2026-12-11T00:00:00.000Z" },
+        {},
+        homeDir,
+      );
 
       const input = new PassThrough();
       const output = new PassThrough();

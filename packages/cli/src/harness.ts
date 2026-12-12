@@ -24,6 +24,16 @@
  * labels, args hash) are shown exactly; the coordinator does not record
  * raw tool args in history, and that limit is stated in the detail.
  *
+ * Security review D-03 hardening: wire views are labelled
+ * provenance="agent-supplied" (their risk/prompt/scopes are agent text
+ * and are never trusted for auto-approval); taint-gate views are
+ * "host-recorded". FIFO wire matching now binds by approval_id when
+ * the wire params carry one, and a provable mismatch (wire approval_id
+ * or tool hint != the history record) denies fail-closed instead of
+ * prompting on a decoy preview. Residual: when wire params carry no
+ * approval_id/tool hint (the current SDK default), matching is still
+ * order-based — binding then depends on wire/history order integrity.
+ *
  * Modes are CLI-side policy v1 (labelled as such in every notice):
  * plan|ask|edit|auto|restricted. They affect only this harness's
  * approval prompts; the coordinator/kernel policy is unchanged.
@@ -152,6 +162,23 @@ export interface ApprovalRequestView {
   scopes?: string[];
   /** Stable key used for task/project-scope remembering. */
   scopeKey: string;
+  /**
+   * Provenance of summary/detail/risk (security review D-03): wire
+   * `approval.request` params are agent-authored text, so they are
+   * labelled "agent-supplied" and must never be treated as host facts.
+   * Taint-gate views are built from the coordinator's history record
+   * (tool/risk/labels/args hash) and are "host-recorded".
+   */
+  provenance?: "agent-supplied" | "host-recorded";
+  /** Host-recorded tool-args hash (taint-gate views only, when recorded). */
+  argsSha256?: string;
+  /**
+   * True when the FIFO-matched wire params provably belong to a different
+   * approval (wire `approval_id` present and != the history approval_id,
+   * or a tool hint on both sides disagrees). Such approvals are denied
+   * fail-closed: never prompted, never remembered-approved (D-03).
+   */
+  bindingMismatch?: boolean;
 }
 
 export type ApprovalDecision = "approved" | "denied";
@@ -191,7 +218,11 @@ export interface SendTaskHandlers {
   ) => Promise<ApprovalOutcome | ApprovalDecision | void>;
   /** Max recorded events before the run is stopped (headless --max-steps). */
   maxSteps?: number;
-  /** Headless policy: deny unless mode=auto and the approval is low-risk. */
+  /**
+   * Headless policy: deny every approval at the policy level (remembered
+   * scopes in ask/edit/auto still apply — see resolvePending). Risk is
+   * never trusted for auto-approval: on the wire path it is agent text.
+   */
   headless?: boolean;
 }
 
@@ -281,12 +312,6 @@ function isLowRisk(approval: ApprovalRequestView): boolean {
   return r === "low" || r === "none";
 }
 
-function isHighRisk(approval: ApprovalRequestView): boolean {
-  if (approval.risk === undefined) return false;
-  const r = approval.risk.trim().toLowerCase();
-  return r === "high" || r === "critical";
-}
-
 export type PolicyAction = "approve" | "deny" | "prompt";
 
 export interface PolicyDecision {
@@ -296,10 +321,23 @@ export interface PolicyDecision {
 
 /**
  * CLI-side approval policy v1 (display + permission state only; the
- * coordinator/kernel is untouched). Risk caveat: only approvals whose
- * record carries a risk field can be auto-classified — when no risk
- * field exists, edit/auto prompt (interactive) or deny (headless)
- * rather than inventing a risk level.
+ * coordinator/kernel is untouched).
+ *
+ * Security hardening (review D-03/D-07):
+ * - plan/restricted deny ALWAYS. The caller (resolvePending) applies
+ *   this deny before consulting remembered scopes, so a remembered
+ *   scope can never override plan/restricted.
+ * - auto NEVER auto-approves from the request's risk label: on the
+ *   `approval.request` wire path `risk` is agent-authored text, so
+ *   trusting it (the old `risk === "low"` headless branch and the old
+ *   non-high-risk interactive branch) let an agent approve itself by
+ *   labelling a request "low". Interactive auto prompts; headless
+ *   auto denies. The only auto-approval left is a remembered scope
+ *   (ask/edit/auto only, applied by the caller after plan/restricted).
+ * - edit keeps its pre-existing low/none-risk auto-approve (the policy
+ *   v1 contract pin; on taint-gate views that risk is host-recorded).
+ * - headless denies everything at this level; remembered scopes are
+ *   the caller's separate pre-check for ask/edit/auto.
  */
 export function decideApprovalPolicy(
   mode: HarnessMode,
@@ -310,10 +348,11 @@ export function decideApprovalPolicy(
     ? { action: "prompt", reason: "approval required (mode policy)" }
     : { action: "deny", reason: "no interactive approval handler; denied fail-closed (CLI policy v1)" };
   if (opts.headless === true) {
-    if (mode === "auto" && isLowRisk(approval)) {
-      return { action: "approve", reason: "headless auto: engine low-risk approval auto-approved (CLI policy v1)" };
-    }
-    return { action: "deny", reason: "headless: approval denied (only --mode auto low-risk approvals pass in v1)" };
+    return {
+      action: "deny",
+      reason:
+        "headless: approval denied fail-closed (CLI policy v1; only a remembered scope in ask/edit/auto may pass, checked by the caller)",
+    };
   }
   switch (mode) {
     case "restricted":
@@ -328,9 +367,8 @@ export function decideApprovalPolicy(
       }
       return promptOrDeny;
     case "auto":
-      if (approval.risk !== undefined && !isHighRisk(approval)) {
-        return { action: "approve", reason: "auto mode: non-high-risk approval auto-approved (CLI policy v1)" };
-      }
+      // Never auto-approve from (agent-supplied) risk — prompt instead.
+      // Remembered scopes are applied by the caller before this prompt.
       return promptOrDeny;
   }
 }
@@ -454,15 +492,26 @@ function approvalViewFromWire(
     ? `scopes:${scopes.join(" ")}`
     : `prompt:${summarySource.split("\n")[0] ?? ""}`;
   const risk = typeof params["risk"] === "string" ? params["risk"] : undefined;
+  // Optional tool hint some agents put on the wire request. The SDK does
+  // not send one today; when present it is still agent-supplied text and
+  // is only used for the FIFO binding assertion (see flushEvents), never
+  // as a host-recorded fact.
+  const toolHint =
+    typeof params["tool_id"] === "string" ? params["tool_id"]
+    : typeof params["toolId"] === "string" ? params["toolId"]
+    : typeof params["tool"] === "string" ? params["tool"]
+    : undefined;
   return {
     approvalId,
     kind: "approval.request",
     summary: truncate(summarySource.replace(/\s+/g, " ").trim(), 160),
     detail: sanitizeTerminal(buildApprovalDetail(params)),
     ...(risk !== undefined ? { risk } : {}),
+    ...(toolHint !== undefined && toolHint !== "" ? { toolId: toolHint } : {}),
     stepPath,
     ...(scopes.length > 0 ? { scopes } : {}),
     scopeKey,
+    provenance: "agent-supplied",
   };
 }
 
@@ -492,6 +541,8 @@ function approvalViewFromTaintGate(
     toolId,
     stepPath,
     scopeKey: `tool:${toolId}`,
+    provenance: "host-recorded",
+    ...(typeof payload["args_sha256"] === "string" ? { argsSha256: payload["args_sha256"] } : {}),
   };
 }
 
@@ -755,8 +806,47 @@ class EmulatorSession implements HarnessSession {
           const approvalId = payload["approval_id"];
           if (!handled.has(approvalId) && !resolved.has(approvalId)) {
             handled.add(approvalId);
-            const params = wireApprovalParams.shift() ?? {};
-            pending.push(approvalViewFromWire(approvalId, event.step_path, params));
+            // FIFO wire->history binding, hardened (D-03): when wire
+            // params carry an approval_id, bind by id (search the small
+            // queue) instead of blindly taking the head. If the head
+            // claims a different approval_id and no queued params match
+            // this history id, the head params provably belong to
+            // another approval: bind them anyway for display but flag
+            // bindingMismatch so resolvePending denies fail-closed and
+            // never prompts on the decoy preview. When no wire params
+            // carry ids (current SDK default), matching stays FIFO.
+            let bindingMismatch = false;
+            let params: Record<string, unknown> = {};
+            const byIdIdx = wireApprovalParams.findIndex(
+              (p) => typeof p["approval_id"] === "string" && p["approval_id"] === approvalId,
+            );
+            if (byIdIdx >= 0) {
+              params = wireApprovalParams.splice(byIdIdx, 1)[0] ?? {};
+            } else {
+              const head = wireApprovalParams.shift();
+              if (head !== undefined) {
+                params = head;
+                const headId = typeof head["approval_id"] === "string" ? head["approval_id"] : undefined;
+                if (headId !== undefined && headId !== approvalId) bindingMismatch = true;
+              }
+            }
+            const view = approvalViewFromWire(approvalId, event.step_path, params);
+            // Tool-name assertion when both sides carry a tool: history
+            // approval.request payloads record none today, so this only
+            // fires for hosts that record one alongside approval_id.
+            const historyTool =
+              typeof payload["tool_id"] === "string" ? payload["tool_id"]
+              : typeof payload["toolId"] === "string" ? payload["toolId"]
+              : undefined;
+            if (
+              historyTool !== undefined &&
+              view.toolId !== undefined &&
+              historyTool !== view.toolId
+            ) {
+              bindingMismatch = true;
+            }
+            if (bindingMismatch) view.bindingMismatch = true;
+            pending.push(view);
           }
         }
         if (
@@ -805,15 +895,34 @@ class EmulatorSession implements HarnessSession {
             approvalBlocked = true;
           }
         };
-        if (this.remembered.has(approval.scopeKey)) {
-          emitNotice(`approval auto-approved (remembered scope: ${approval.scopeKey})`);
-          await applyDecision("approved", "remembered scope");
+        // D-03 binding: wire params provably for a different approval
+        // must never be prompted on, remembered-approved, or shown as
+        // the preview for this approval_id — deny fail-closed.
+        if (approval.bindingMismatch === true) {
+          const reason =
+            "approval binding mismatch: wire params did not match the history approval id/tool; denied fail-closed (CLI policy v1)";
+          emitNotice(`approval denied: ${reason}`);
+          await applyDecision("denied", reason);
           continue;
         }
         const policy = decideApprovalPolicy(this.mode, approval, {
           interactive: handlers.onApproval !== undefined,
           headless: handlers.headless === true,
         });
+        // D-07 ordering: plan/restricted deny BEFORE remembered scopes,
+        // so a remembered scope can never override those modes (or a
+        // trust downgrade to restricted). The policy action is "deny"
+        // for both modes here, headless or interactive.
+        if (this.mode === "plan" || this.mode === "restricted") {
+          emitNotice(`approval denied: ${policy.reason}`);
+          await applyDecision("denied", policy.reason);
+          continue;
+        }
+        if (this.remembered.has(approval.scopeKey)) {
+          emitNotice(`approval auto-approved (remembered scope: ${approval.scopeKey})`);
+          await applyDecision("approved", "remembered scope");
+          continue;
+        }
         if (policy.action === "approve") {
           emitNotice(`approval auto-approved: ${policy.reason}`);
           await applyDecision("approved", policy.reason);

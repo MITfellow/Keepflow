@@ -12,7 +12,7 @@ export interface ParsedArgs {
 }
 
 /** Flags that never consume the following token as a value. */
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["help", "h", "version", "v", "force", "json", "dry-run", "strict", "no-persist"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["help", "h", "version", "v", "force", "json", "dry-run", "strict", "no-persist", "path"]);
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const positionals: string[] = [];
@@ -95,7 +95,7 @@ playground dry-run, never the local emulator.
 Usage:
   agentstore agent <command> [options]
   agentstore <validate|pack|submit|status|preview-link|test> [options]
-  agentstore local <status|pair> [options]
+  agentstore local <status|pair|token> [options]
   agentstore doctor [--json] [--strict]
   agentstore [--agent ENTRY] [--mode plan|ask|edit|auto|restricted] [--no-persist]
   agentstore -p "<task>" [--agent ENTRY] [--mode M] [--output text|json|stream-json] [--max-steps N] [--resume IDPREFIX] [--no-persist]
@@ -105,7 +105,8 @@ Interactive harness (local in-process emulator, harness v1):
   agentstore                                  REPL session on a TTY (no args);
                                               non-TTY stdin prints a hint, exit 2
   agentstore -p "<task>" ...                  headless one-shot task; approvals denied
-                                              unless --mode auto (low-risk only);
+                                              (remembered scopes in ask/edit/auto still
+                                              apply; auto never trusts agent risk labels);
                                               exit 0 ok, 1 failed, 2 usage,
                                               3 approval-blocked, 4 step budget exceeded
   Sessions (ADR-0019): tasks are saved to JSONL sessions under
@@ -129,6 +130,9 @@ http://127.0.0.1:4317; ADR-0017):
   local status [--json]                   probe Local Core health/status
   local pair --token-env VAR [--cloud-url URL] [--json]
                                           pair via a token read from env VAR
+  local token [--path]                    print the per-install core token
+                                          (SECRET — never share or commit);
+                                          --path prints the file path only
   doctor [--json] [--strict]              node/cloud/Local Core/token checks
 
 Agent commands:
@@ -152,7 +156,7 @@ Run "agentstore agent <command> --help" for command detail.`;
 
 export const HELP_AGENT = HELP_ROOT;
 
-export const HELP_LOCAL = `agentstore local <status|pair> [options]
+export const HELP_LOCAL = `agentstore local <status|pair|token> [options]
 
 Local Core companion commands (ADR-0017). The core URL comes from
 $LOCAL_CORE_URL (default http://127.0.0.1:4317).
@@ -165,7 +169,19 @@ $LOCAL_CORE_URL (default http://127.0.0.1:4317).
                                           variable VAR (never argv, never
                                           printed) and POSTed to /v1/pair.
                                           Missing env var exits 2; a down
-                                          core exits 3.`;
+                                          core exits 3.
+  token [--path]                          Print the per-install core token
+                                          file content (plus a trailing
+                                          newline) to stdout ONLY. This
+                                          token is a SECRET credential:
+                                          never share it, never commit it,
+                                          never paste it into issues. The
+                                          file lives in the core data dir
+                                          ($LOCAL_CORE_DATA_DIR, else the
+                                          platform default); --path prints
+                                          the file path only (safe). A
+                                          missing file exits 1 with a hint
+                                          to start Local Core first.`;
 
 export function helpForLocal(subcommand: string | undefined): string {
   switch (subcommand) {
@@ -187,6 +203,16 @@ cloudBaseUrl?} to the Local Core /v1/pair with header
 x-agentstore-core: 1 (5 s timeout). A down core exits 3 with the start
 command; a 4xx from the core prints its code and message and exits 1.
 --json prints {paired:true, cloudBaseUrl}.`;
+    case "token":
+      return `agentstore local token [--path]
+
+Prints the per-install Local Core token (core-token.txt in the core
+data dir: $LOCAL_CORE_DATA_DIR, else %LOCALAPPDATA%\\AgentStore\\local-core
+on Windows, ~/Library/Application Support/AgentStore/local-core on
+macOS, ~/.local/share/agentstore-local-core on Linux) plus a trailing
+newline to stdout ONLY. SECRET: never share it, never commit it.
+--path prints only the file path (safe to share). Missing/empty file
+exits 1 with a hint to start Local Core first.`;
     default:
       return HELP_LOCAL;
   }

@@ -259,6 +259,8 @@ interface Rig {
   input: PassThrough;
   sessions: FakeSession[];
   behaviour: FakeBehaviour;
+  /** Isolated AGENTSTORE_HOME for the rig's home trust store (D-04). */
+  trustHome: string;
   events: () => AnyRecord[];
   text: () => string;
   send: (cmd: AnyRecord) => void;
@@ -270,7 +272,10 @@ interface Rig {
 const rigs: Rig[] = [];
 const children: ChildProcess[] = [];
 
-function startRig(behaviour: FakeBehaviour): Rig {
+function startRig(
+  behaviour: FakeBehaviour,
+  env?: Record<string, string | undefined>,
+): Rig {
   const input = new PassThrough();
   const output = new PassThrough();
   let collected = "";
@@ -283,11 +288,16 @@ function startRig(behaviour: FakeBehaviour): Rig {
     sessions.push(session);
     return session;
   };
+  // D-04: trust reads/writes resolve through AGENTSTORE_HOME; isolate
+  // each rig in a tmp home so project approvals never touch the real
+  // ~/.agentstore/trust store during tests.
+  const trustHome = makeTmp("hs-trust-home-");
   let finished = false;
   const promise = runHarnessServer({
     input,
     output,
     createSessionFn: factory,
+    env: { AGENTSTORE_HOME: trustHome, ...(env ?? {}) },
     stderr: () => undefined,
   }).then((code) => {
     finished = true;
@@ -297,6 +307,7 @@ function startRig(behaviour: FakeBehaviour): Rig {
     input,
     sessions,
     behaviour,
+    trustHome,
     events: () => parseLines(collected),
     text: () => collected,
     send: (cmd) => {
@@ -407,6 +418,8 @@ describe("harness-server (fake factory)", () => {
       expect(String(approval["detail"])).toContain("hello body");
       expect(approval["risk"]).toBe("medium");
       expect(approval["scopes"]).toEqual([...HARNESS_SERVER_APPROVAL_SCOPES]);
+      // D-03: wire detail is agent-supplied text and must be labelled.
+      expect(approval["provenance"]).toBe("agent-supplied");
       return approval;
     };
 
@@ -437,15 +450,20 @@ describe("harness-server (fake factory)", () => {
     expect(r3["status"]).toBe("completed");
     expect(rig.sessions[0]?.outcomes[2]).toEqual({ decision: "approved", scope: "task" });
 
-    // project scope (persisted via trust file, repl parity)
+    // project scope (persisted via home trust store, repl parity — D-04)
     await nextApproval(4);
     rig.send({ cmd: "approve", approvalId: "ap-42", decision: "project" });
     const r4 = await waitForEventCount(rig.events, (e) => e["type"] === "result", 4, "result 4");
     expect(r4["status"]).toBe("completed");
     expect(rig.sessions[0]?.outcomes[3]).toEqual({ decision: "approved", scope: "project" });
-    const trust = readTrust(cwd);
+    const trust = readTrust(cwd, { AGENTSTORE_HOME: rig.trustHome });
     expect(trust?.trusted).toBe(true);
-    expect(trust?.approvals).toContain("prompt:Send message");
+    expect(trust?.approvals).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ scopeKey: "prompt:Send message", scope: "project" }),
+      ]),
+    );
+    expect(typeof trust?.approvals[0]?.grantedAt).toBe("string");
 
     rig.send({ cmd: "shutdown" });
     expect(await rig.promise).toBe(0);

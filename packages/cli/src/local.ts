@@ -4,7 +4,15 @@
  * `LOCAL_CORE_URL` (default http://127.0.0.1:4317). The portal token is
  * read from a caller-named environment variable, sent only to the core
  * `/v1/pair` body, and never printed, logged, or included in errors.
+ *
+ * `agentstore local token` (explicit user request only) prints the
+ * per-install core token FILE content (`core-token.txt` in the core
+ * data dir) to stdout — that token is the credential, so the verb
+ * exists for the operator who asked for it and its help warns it must
+ * never be shared or committed.
  */
+import { homedir } from "node:os";
+import path from "node:path";
 export const DEFAULT_LOCAL_CORE_URL = "http://127.0.0.1:4317";
 export const DEFAULT_CLOUD_API_URL = "http://127.0.0.1:8080";
 export const LOCAL_CORE_START_COMMAND = "pnpm --filter @agentstore/local-core build && pnpm --filter @agentstore/local-core start";
@@ -66,6 +74,52 @@ export function resolveLocalCoreUrl(env: Record<string, string | undefined>): st
 export function resolveCloudApiUrl(env: Record<string, string | undefined>): string {
   return stripTrailingSlashes(nonEmptyTrimmed(env["AGENTSTORE_API_URL"]) ?? DEFAULT_CLOUD_API_URL);
 }
+
+/** Per-install core token filename inside the Local Core data dir. */
+export const CORE_TOKEN_FILENAME = "core-token.txt";
+
+/**
+ * Local Core data dir, mirroring `services/local-core/src/config.ts`
+ * (`defaultDataDir` + `LOCAL_CORE_DATA_DIR`): env override wins
+ * (resolved); Windows uses %LOCALAPPDATA%/AgentStore/local-core with a
+ * homedir AppData fallback; Linux/other POSIX uses
+ * ~/.local/share/agentstore-local-core.
+ *
+ * Note (flagged discrepancy): config.ts has no darwin branch — it
+ * falls through to the POSIX ~/.local/share path on macOS too — while
+ * the CLI spec for this verb lists the conventional macOS location
+ * ~/Library/Application Support/AgentStore/local-core. The spec list
+ * is implemented here; reconcile config.ts if the core token must
+ * agree on darwin.
+ */
+export function resolveCoreDataDir(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const override = nonEmptyTrimmed(env["LOCAL_CORE_DATA_DIR"]);
+  if (override !== undefined) return path.resolve(override);
+  if (platform === "win32") {
+    const localAppData = nonEmptyTrimmed(env["LOCALAPPDATA"]);
+    return localAppData !== undefined
+      ? path.join(localAppData, "AgentStore", "local-core")
+      : path.join(homedir(), "AppData", "Local", "AgentStore", "local-core");
+  }
+  if (platform === "darwin") {
+    return path.join(homedir(), "Library", "Application Support", "AgentStore", "local-core");
+  }
+  return path.join(homedir(), ".local", "share", "agentstore-local-core");
+}
+
+/** Core token file path (`<dataDir>/core-token.txt`); see resolveCoreDataDir. */
+export function resolveCoreTokenFilePath(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return path.join(resolveCoreDataDir(env, platform), CORE_TOKEN_FILENAME);
+}
+
+/** Alias for resolveCoreTokenFilePath. */
+export const coreTokenFilePath = resolveCoreTokenFilePath;
 
 const defaultFetch: LocalFetchFn = (url, init) => fetch(url, init);
 

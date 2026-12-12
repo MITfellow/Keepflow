@@ -25,9 +25,15 @@ const BEL = String.fromCharCode(7);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const helloEntry = path.join(here, "fixtures", "hello-entry.ts");
 const approvalEntry = path.join(here, "fixtures", "approval-entry.ts");
+const approvalLowEntry = path.join(here, "fixtures", "approval-low-entry.ts");
 const sleepyEntry = path.join(here, "fixtures", "sleepy-entry.ts");
 const tsxCli = resolveTsxCli([path.join(here, "fixtures"), process.cwd()]);
-const canSubprocess = tsxCli !== null && existsSync(helloEntry) && existsSync(approvalEntry) && existsSync(sleepyEntry);
+const canSubprocess =
+  tsxCli !== null &&
+  existsSync(helloEntry) &&
+  existsSync(approvalEntry) &&
+  existsSync(approvalLowEntry) &&
+  existsSync(sleepyEntry);
 
 const tmpDirs: string[] = [];
 const sessions: Array<{ close(): Promise<void> }> = [];
@@ -109,18 +115,29 @@ describe("decideApprovalPolicy (CLI-side policy v1)", () => {
     expect(decideApprovalPolicy("edit", approval(), { interactive: true }).action).toBe("prompt");
   });
 
-  it("auto prompts only high-risk (or unknown risk); low/none auto-approve", () => {
+  // D-03 intentional change: auto must never auto-approve from the
+  // request's risk label — on the wire path that label is agent-authored.
+  // (Previously: auto + non-high-risk auto-approved interactively.)
+  it("auto never auto-approves from (agent-supplied) risk; prompts interactively", () => {
     expect(decideApprovalPolicy("auto", approval({ risk: "high" }), { interactive: true }).action).toBe("prompt");
-    expect(decideApprovalPolicy("auto", approval({ risk: "low" }), { interactive: true }).action).toBe("approve");
+    expect(decideApprovalPolicy("auto", approval({ risk: "low" }), { interactive: true }).action).toBe("prompt");
+    expect(decideApprovalPolicy("auto", approval({ risk: "none" }), { interactive: true }).action).toBe("prompt");
     expect(decideApprovalPolicy("auto", approval(), { interactive: true }).action).toBe("prompt");
+    expect(decideApprovalPolicy("auto", approval({ risk: "low" }), { interactive: false }).action).toBe("deny");
   });
 
-  it("headless denies everything except auto + recorded low-risk", () => {
-    expect(decideApprovalPolicy("auto", approval({ risk: "low" }), { interactive: false, headless: true }).action).toBe("approve");
+  // D-03 intentional change: the headless `risk === "low"` auto-approve
+  // branch is removed entirely — headless denies at the policy level in
+  // every mode (a remembered scope in ask/edit/auto is applied by the
+  // session before this policy's non-plan/restricted deny; see the
+  // integration tests below).
+  it("headless denies everything at policy level (no risk-based auto-approve)", () => {
+    expect(decideApprovalPolicy("auto", approval({ risk: "low" }), { interactive: false, headless: true }).action).toBe("deny");
     expect(decideApprovalPolicy("auto", approval({ risk: "high" }), { interactive: false, headless: true }).action).toBe("deny");
     expect(decideApprovalPolicy("auto", approval(), { interactive: false, headless: true }).action).toBe("deny");
     expect(decideApprovalPolicy("edit", approval({ risk: "low" }), { interactive: false, headless: true }).action).toBe("deny");
     expect(decideApprovalPolicy("ask", approval({ risk: "low" }), { interactive: false, headless: true }).action).toBe("deny");
+    expect(decideApprovalPolicy("plan", approval({ risk: "low" }), { interactive: false, headless: true }).action).toBe("deny");
   });
 });
 
@@ -200,6 +217,71 @@ describe("real harness session (emulator subprocess)", () => {
     });
     expect(calls).toBe(0);
     expect(result.status).toBe("failed");
+    expect(result.approvals[0]?.decision).toBe("denied");
+  }, 60_000);
+
+  // D-07: a remembered scope must never override plan mode. The
+  // scopeKey below is the approval-entry's wire scopeKey
+  // (`prompt:<prompt first line>`; the SDK sends prompt=title="Send
+  // message" and no scopes array) — pinned by the ask-mode test above.
+  it.runIf(canSubprocess)("plan mode denies even a remembered scope (D-07)", async () => {
+    const cwd = makeTmp("harness-plan-remembered-");
+    const session = await createHarnessSession({
+      entry: approvalEntry,
+      cwd,
+      mode: "plan",
+      rememberedScopes: ["prompt:Send message"],
+    });
+    sessions.push(session);
+    let calls = 0;
+    const result = await session.sendTask("send it", {
+      onApproval: async () => {
+        calls += 1;
+        return "approved";
+      },
+    });
+    expect(calls).toBe(0);
+    expect(result.status).toBe("failed");
+    expect(result.approvalBlocked).toBe(true);
+    expect(result.approvals[0]?.decision).toBe("denied");
+  }, 60_000);
+
+  // D-07 counterpart: remembered scopes still work in ask mode (the
+  // approval is auto-approved without invoking the callback).
+  it.runIf(canSubprocess)("ask mode still honours a remembered scope without prompting (D-07)", async () => {
+    const cwd = makeTmp("harness-ask-remembered-");
+    const session = await createHarnessSession({
+      entry: approvalEntry,
+      cwd,
+      mode: "ask",
+      rememberedScopes: ["prompt:Send message"],
+    });
+    sessions.push(session);
+    let calls = 0;
+    const result = await session.sendTask("send it", {
+      onApproval: async () => {
+        calls += 1;
+        return "denied";
+      },
+    });
+    expect(calls).toBe(0);
+    expect(result.status).toBe("completed");
+    expect(result.approvalBlocked).toBe(false);
+    expect(result.approvals[0]?.decision).toBe("approved");
+    expect(result.approvals[0]?.basis).toContain("remembered scope");
+    expect(result.output).toEqual({ decision: "approved" });
+  }, 60_000);
+
+  // D-03: headless auto must not approve because the agent labelled its
+  // own request risk:"low" (approval-low-entry fixture). No approve
+  // command is sent: the recorded decision is denied / approvalBlocked.
+  it.runIf(canSubprocess)("headless auto denies a risk:low agent request (D-03)", async () => {
+    const cwd = makeTmp("harness-headless-low-");
+    const session = await createHarnessSession({ entry: approvalLowEntry, cwd, mode: "auto" });
+    sessions.push(session);
+    const result = await session.sendTask("send it", { headless: true });
+    expect(result.status).toBe("failed");
+    expect(result.approvalBlocked).toBe(true);
     expect(result.approvals[0]?.decision).toBe("denied");
   }, 60_000);
 

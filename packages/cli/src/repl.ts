@@ -7,17 +7,31 @@
  * The real session is harness.ts over the local Emulator; a future
  * hostd split swaps the factory without touching this loop.
  *
- * Trust: a first run in a folder without .agentstore/trust.json asks
- * before anything runs. Declining (or an untrusted file) forces
- * restricted mode. Harness v1 loads no hooks/config from the project
- * folder at all — that statement is printed at startup, trusted or not.
+ * Trust (security review D-04): decisions and project approvals live
+ * in the USER store — `<home>/trust/<sha256(canonical project path)
+ * slice 32>.json` under $AGENTSTORE_HOME or ~/.agentstore — never in
+ * the project tree. An in-repo `.agentstore/trust.json` (plantable by
+ * a cloned repo) is ignored entirely and a boot note says so. A first
+ * run for a project asks before anything runs; declining (or an
+ * untrusted home record) forces restricted mode. Harness v1 loads no
+ * hooks/config from the project folder at all — that statement is
+ * printed at startup, trusted or not.
  *
  * Approvals are inline and full-line: y=once, n=deny, t=task-scoped,
- * p=project-scoped (persisted in the trust file after printing the exact
- * scope). Empty line, EOF and Ctrl-C all deny — never default-approve.
+ * p=project-scoped (persisted in the home trust store after printing
+ * the exact scope). Empty line, EOF and Ctrl-C all deny — never
+ * default-approve.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { createHash } from "node:crypto";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { createInterface, type Interface } from "node:readline";
 
@@ -45,6 +59,7 @@ import {
   getSession as getPersistedSession,
   listSessions,
   renameSession,
+  resolveSessionHome,
   resolveSessionId,
   resumeLatest,
   updateSessionMeta,
@@ -60,59 +75,167 @@ import {
 
 const ESC_CHAR = String.fromCharCode(27);
 
+/** One remembered project approval, as stored in the home trust file. */
+export interface TrustApproval {
+  scopeKey: string;
+  /** Approval scope that granted it ("task" is never persisted; "project" here). */
+  scope: string;
+  /** ISO timestamp the approval was granted ("" for legacy string entries). */
+  grantedAt: string;
+}
+
+/**
+ * Home trust record (D-04): `{projectPath, trusted, approvals, updatedAt}`
+ * stored OUTSIDE the project at `<home>/trust/<key>.json`. `ts` is kept
+ * as a legacy alias of `updatedAt` for pre-relocation callers/tests.
+ */
 export interface TrustFile {
+  projectPath?: string;
   trusted: boolean;
-  ts: string;
-  approvals: string[];
+  approvals: TrustApproval[];
+  updatedAt?: string;
+  /** Legacy alias of updatedAt (pre-relocation files used `ts`). */
+  ts?: string;
 }
 
-export function trustFilePath(cwd: string): string {
-  return path.join(cwd, ".agentstore", "trust.json");
+/**
+ * Canonical project path for trust keying: realpath (symlinks resolved),
+ * lowercased on win32 so case-only spellings share one trust record.
+ * Falls back to the resolved absolute path when the dir does not exist.
+ */
+export function canonicalProjectPath(projectPath: string): string {
+  let resolved: string;
+  try {
+    resolved = realpathSync.native(projectPath);
+  } catch {
+    resolved = path.resolve(projectPath);
+  }
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-/** Read .agentstore/trust.json; null when absent or unparseable. */
-export function readTrust(cwd: string): TrustFile | null {
-  const file = trustFilePath(cwd);
+/** Trust-file key: first 32 hex chars of sha256(canonical project path). */
+export function trustKeyForProject(projectPath: string): string {
+  return createHash("sha256")
+    .update(canonicalProjectPath(projectPath), "utf8")
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * Home trust file for a project: `<home>/trust/<key>.json` where home =
+ * resolveSessionHome(env, homeDirOverride) ($AGENTSTORE_HOME, else
+ * ~/.agentstore). The in-repo `<cwd>/.agentstore/trust.json` is never
+ * used (see inRepoTrustFilePath) — a cloned repo cannot plant trust.
+ */
+export function trustFilePath(
+  projectPath: string,
+  env: Record<string, string | undefined> = process.env,
+  homeDirOverride?: string,
+): string {
+  const home = resolveSessionHome(env, homeDirOverride);
+  return path.join(home, "trust", `${trustKeyForProject(projectPath)}.json`);
+}
+
+/** The legacy in-repo location. Existence is only used for the boot note. */
+export function inRepoTrustFilePath(cwd: string): string {
+  return path.join(path.resolve(cwd), ".agentstore", "trust.json");
+}
+
+function normalizeTrustApprovals(value: unknown): TrustApproval[] {
+  if (!Array.isArray(value)) return [];
+  const out: TrustApproval[] = [];
+  for (const entry of value as unknown[]) {
+    if (typeof entry === "string") {
+      // Legacy string entry (pre-relocation shape): scopeKey only.
+      if (entry !== "") out.push({ scopeKey: entry, scope: "project", grantedAt: "" });
+    } else if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+      const rec = entry as Record<string, unknown>;
+      if (typeof rec["scopeKey"] !== "string" || rec["scopeKey"] === "") continue;
+      out.push({
+        scopeKey: rec["scopeKey"],
+        scope: typeof rec["scope"] === "string" && rec["scope"] !== "" ? rec["scope"] : "project",
+        grantedAt: typeof rec["grantedAt"] === "string" ? rec["grantedAt"] : "",
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Read the HOME trust record for a project; null when absent or
+ * unparseable. The in-repo `.agentstore/trust.json` is never read.
+ */
+export function readTrust(
+  projectPath: string,
+  env: Record<string, string | undefined> = process.env,
+  homeDirOverride?: string,
+): TrustFile | null {
+  const file = trustFilePath(projectPath, env, homeDirOverride);
   if (!existsSync(file)) return null;
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
     const rec = parsed as Record<string, unknown>;
     if (typeof rec["trusted"] !== "boolean") return null;
-    const approvals = Array.isArray(rec["approvals"])
-      ? rec["approvals"].filter((v): v is string => typeof v === "string")
-      : [];
+    const updatedAt =
+      typeof rec["updatedAt"] === "string" ? rec["updatedAt"]
+      : typeof rec["ts"] === "string" ? rec["ts"]
+      : "";
     return {
+      projectPath:
+        typeof rec["projectPath"] === "string" && rec["projectPath"] !== ""
+          ? rec["projectPath"]
+          : canonicalProjectPath(projectPath),
       trusted: rec["trusted"],
-      ts: typeof rec["ts"] === "string" ? rec["ts"] : "",
-      approvals,
+      approvals: normalizeTrustApprovals(rec["approvals"]),
+      updatedAt,
+      ts: updatedAt,
     };
   } catch {
     return null;
   }
 }
 
-/** Persist the trust decision (best-effort caller decides). True on success. */
-export function writeTrust(cwd: string, trust: TrustFile): boolean {
+/**
+ * Persist the trust decision to the home trust store (0600 best-effort;
+ * chmod is advisory on Windows). True on success; caller decides how to
+ * degrade. The stored projectPath is always the canonical path of
+ * `projectPath`, regardless of what the caller put in the record.
+ */
+export function writeTrust(
+  projectPath: string,
+  trust: TrustFile,
+  env: Record<string, string | undefined> = process.env,
+  homeDirOverride?: string,
+): boolean {
   try {
-    const file = trustFilePath(cwd);
+    const file = trustFilePath(projectPath, env, homeDirOverride);
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, `${JSON.stringify(trust, null, 2)}\n`, "utf8");
+    const updatedAt = trust.updatedAt ?? trust.ts ?? new Date().toISOString();
+    const record = {
+      projectPath: canonicalProjectPath(projectPath),
+      trusted: trust.trusted === true,
+      approvals: normalizeTrustApprovals(trust.approvals as unknown),
+      updatedAt,
+    };
+    writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(file, 0o600);
+    } catch {
+      // best-effort: mode is not enforceable everywhere (e.g. Windows ACLs)
+    }
     return true;
   } catch {
     return false;
   }
 }
 
-/** Data dir for history: $AGENTSTORE_HOME or ~/.agentstore. */
+/** Data dir for history: $AGENTSTORE_HOME or ~/.agentstore (session-store resolver). */
 export function resolveAgentstoreHome(
   env: Record<string, string | undefined>,
   homeDirOverride?: string,
 ): string {
-  if (homeDirOverride !== undefined && homeDirOverride !== "") return homeDirOverride;
-  const fromEnv = env["AGENTSTORE_HOME"];
-  if (fromEnv !== undefined && fromEnv !== "") return path.resolve(fromEnv);
-  return path.join(homedir(), ".agentstore");
+  return resolveSessionHome(env, homeDirOverride);
 }
 
 export interface InterruptSource {
@@ -185,7 +308,9 @@ const REPL_HELP = [
   "  /quit, /exit           leave (Ctrl-C at the prompt also leaves; Ctrl-C during a run stops it)",
   "approvals: y once, n deny, t remember for this task session, p remember for this project;",
   "empty line, EOF and Ctrl-C deny. Modes are CLI-side policy v1 (plan denies, ask prompts,",
-  "edit prompts unless low-risk, auto prompts only high-risk, restricted denies all).",
+  "edit prompts unless low/none-risk, auto prompts — risk labels are agent-supplied and",
+  "never auto-approve — restricted denies all; plan/restricted ignore remembered scopes).",
+  "trust is stored in your home folder ($AGENTSTORE_HOME/trust), never in the project.",
   "file journal: each run snapshots the project before/after under the session home;",
   "--no-persist disables the journal (nothing is captured). Protected files (.env, keys)",
   "are never copied. /undo is hash-guarded: files you edited after the run are kept.",
@@ -331,21 +456,37 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
   let currentEntry = resolution.chosen;
   const candidates = resolution.candidates;
 
-  // --- Trust (first run in this folder asks; declining forces restricted) ---
+  // --- Trust (D-04: home store only. First run for this project asks;
+  // declining forces restricted. An in-repo .agentstore/trust.json is
+  // ignored entirely — it is plantable by a cloned repo.) ---
+  const homeDir = resolveAgentstoreHome(env, deps.homeDir);
+  if (existsSync(inRepoTrustFilePath(cwd))) {
+    print(
+      "Note: in-repo .agentstore/trust.json ignored (security) — trust is stored in your home folder; answer the prompt to trust this project.",
+    );
+  }
   let mode: HarnessMode = deps.mode ?? "ask";
-  let trust = readTrust(cwd);
-  let projectApprovals: string[] = trust?.approvals ?? [];
+  let trust = readTrust(cwd, env, deps.homeDir);
+  let projectTrustApprovals: TrustApproval[] = trust?.approvals ?? [];
+  let projectApprovals: string[] = projectTrustApprovals.map((a) => a.scopeKey);
   if (trust === null) {
     print("Trust this project? Agents here can read files in this folder [y/N]");
     print("harness v1 loads no hooks/config from this folder.");
     const answer = await reader.ask("Trust this project? Agents here can read files in this folder [y/N] ");
     const yes = answer !== null && /^(y|yes)$/i.test(answer.trim());
-    trust = { trusted: yes, ts: nowIso(), approvals: [] };
-    const persisted = writeTrust(cwd, trust);
+    trust = {
+      projectPath: canonicalProjectPath(cwd),
+      trusted: yes,
+      approvals: [],
+      updatedAt: nowIso(),
+      ts: nowIso(),
+    };
+    const persisted = writeTrust(cwd, trust, env, deps.homeDir);
     if (!persisted) {
       print("warning: could not persist the trust decision; continuing restricted-mode safeguards.");
-      trust = { trusted: false, ts: nowIso(), approvals: [] };
+      trust = { trusted: false, approvals: [], updatedAt: nowIso(), ts: nowIso() };
     }
+    projectTrustApprovals = [];
     projectApprovals = [];
   }
   if (!trust.trusted) {
@@ -355,8 +496,6 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
   } else {
     print("harness v1 loads no hooks/config from this folder.");
   }
-
-  const homeDir = resolveAgentstoreHome(env, deps.homeDir);
   try {
     mkdirSync(homeDir, { recursive: true });
   } catch {
@@ -500,8 +639,24 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
   const approvalHandler = async (approval: ApprovalRequestView): Promise<ApprovalOutcome | "denied"> => {
     reader.discardQueued();
     phase = "approval";
-    print(`approval required: ${approval.summary}`);
-    for (const line of approval.detail.split("\n")) print(line);
+    // Provenance labelling (D-03): wire approval detail/risk is text the
+    // agent process supplied — label it before showing it verbatim.
+    // Host-recorded (taint-gate) fields are shown first, as recorded.
+    if (approval.kind === "taint_gate") {
+      print(`approval required: ${approval.summary}`);
+      if (approval.toolId !== undefined || approval.argsSha256 !== undefined) {
+        print(`Recorded: ${approval.toolId ?? "?"} args_sha256:${approval.argsSha256 ?? "(not recorded)"}`);
+      }
+      for (const line of approval.detail.split("\n")) print(line);
+    } else {
+      print("Requested by agent process:");
+      print("[agent-supplied detail — verify before approving]");
+      print(`approval required: ${approval.summary}`);
+      for (const line of approval.detail.split("\n")) print(line);
+      if (approval.toolId !== undefined || approval.argsSha256 !== undefined) {
+        print(`Recorded: ${approval.toolId ?? "?"} args_sha256:${approval.argsSha256 ?? "(not recorded)"}`);
+      }
+    }
     if (approval.risk !== undefined) print(`risk: ${approval.risk}`);
     print("answer: y approve once, n deny, t approve + remember for this task, p approve + remember for this project (Enter = deny)");
     const answer = await reader.ask("approve? [y/n/t/p] ");
@@ -521,17 +676,26 @@ export async function runRepl(deps: ReplDeps): Promise<number> {
     }
     if (choice === "p") {
       print(`project scope (exact): ${approval.scopeKey}`);
+      const grantedAt = nowIso();
+      if (!projectTrustApprovals.some((a) => a.scopeKey === approval.scopeKey)) {
+        projectTrustApprovals = [
+          ...projectTrustApprovals,
+          { scopeKey: approval.scopeKey, scope: "project", grantedAt },
+        ];
+      }
       const next: TrustFile = {
+        projectPath: canonicalProjectPath(cwd),
         trusted: true,
-        ts: nowIso(),
-        approvals: Array.from(new Set([...projectApprovals, approval.scopeKey])),
+        approvals: projectTrustApprovals,
+        updatedAt: grantedAt,
+        ts: grantedAt,
       };
-      projectApprovals = next.approvals;
-      if (!writeTrust(cwd, next)) {
+      if (!writeTrust(cwd, next, env, deps.homeDir)) {
         print("warning: could not persist the project approval; approving once only.");
         return { decision: "approved", scope: "once" };
       }
-      print("approved for this project (saved in .agentstore/trust.json)");
+      projectApprovals = projectTrustApprovals.map((a) => a.scopeKey);
+      print("approved for this project (saved in your home trust store)");
       return { decision: "approved", scope: "project" };
     }
     if (choice === "n") {
