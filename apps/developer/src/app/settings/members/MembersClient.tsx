@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Button, Select, TextField } from "@agentstore/ui";
+import { Badge, Button, Select, TextField } from "@agentstore/ui";
 import {
   DevApiError,
   devApiRequest,
@@ -44,6 +44,26 @@ const ROLE_OPTIONS = [
 ] as const;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Plain-language role names matching the invite form's role options. */
+function roleLabel(role?: string): string {
+  switch (role?.trim().toLowerCase()) {
+    case "admin":
+      return "Admin";
+    case "developer":
+      return "Developer";
+    case "analyst":
+      return "Analyst";
+    case "support":
+      return "Support";
+    case "billing":
+      return "Billing";
+    case "readonly":
+      return "Read-only";
+    default:
+      return role ? role : "not listed";
+  }
+}
 
 function isPending(invite: InvitationItem): boolean {
   if (invite.acceptedAt) return false;
@@ -277,6 +297,14 @@ export function MembersClient() {
         <div className="banner banner-danger" role="alert">
           <p className="banner-title">Members could not be loaded</p>
           <p>{loadError}</p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="large"
+            onClick={() => void load(orgId)}
+          >
+            Try again
+          </Button>
         </div>
       ) : null}
       {inviteNotice ? (
@@ -341,7 +369,7 @@ export function MembersClient() {
                   <strong>{member.name ?? member.email ?? member.userId ?? member.id}</strong>
                   <span className="step-text">
                     {member.email && member.name ? `${member.email} · ` : ""}
-                    {member.role ? `Role: ${member.role}` : "Role not listed"}
+                    {member.role ? `Role: ${roleLabel(member.role)}` : "Role not listed"}
                     {member.joinedAt ? ` · Joined ${member.joinedAt}` : ""}
                   </span>
                 </span>
@@ -364,9 +392,10 @@ export function MembersClient() {
               return (
                 <li key={invite.id}>
                   <span className="members-list-main">
-                    <strong>{invite.email ?? invite.id}</strong>
+                    <strong>{invite.email ?? invite.id}</strong>{" "}
+                    <Badge tone="warning">Pending</Badge>
                     <span className="step-text">
-                      Role: {invite.role ?? "not listed"}
+                      Role: {roleLabel(invite.role)}
                       {invite.expiresAt ? ` · Expires ${invite.expiresAt}` : ""}
                     </span>
                   </span>
@@ -375,6 +404,7 @@ export function MembersClient() {
                       className="release-inline-confirm members-revoke-confirm"
                       role="alert"
                     >
+                      <p className="banner-title">Revoke this invitation?</p>
                       <p>
                         Revoke the invitation for{" "}
                         {invite.email ?? invite.id}? They will no longer be

@@ -10,7 +10,8 @@
  */
 
 import { useEffect, useState } from "react";
-import { Button } from "@agentstore/ui";
+import { Badge, Button } from "@agentstore/ui";
+import type { StatusTone } from "@agentstore/ui";
 import {
   devApiRequest,
   isUnavailableError,
@@ -18,6 +19,24 @@ import {
   readStoredOrgId,
   type OrganizationSummary,
 } from "@/lib/devApi";
+
+function stateLabel(value: string): string {
+  const spaced = value.replace(/[_-]+/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function orgStatusTone(status: string): StatusTone {
+  const normalized = status.toLowerCase();
+  if (normalized === "active" || normalized === "verified") return "success";
+  if (normalized === "suspended" || normalized === "revoked") return "danger";
+  return "neutral";
+}
+
+function verificationTone(value: string): StatusTone {
+  if (value === "verified") return "success";
+  if (value === "unverified") return "warning";
+  return "neutral";
+}
 
 const PLACEHOLDER_ITEMS = [
   { label: "Security", reason: "Not connected yet." },
@@ -126,6 +145,14 @@ export default function SettingsPage() {
                 Organization details could not be loaded
               </p>
               <p>{loadError}</p>
+              <Button
+                type="button"
+                variant="secondary"
+                size="large"
+                onClick={() => void load(orgId)}
+              >
+                Try again
+              </Button>
             </div>
           ) : null}
           {loading ? <p role="status">Loading organization…</p> : null}
@@ -138,16 +165,35 @@ export default function SettingsPage() {
               <dt>Country</dt>
               <dd>{org.countryRegion ?? "—"}</dd>
               <dt>Status</dt>
-              <dd>{org.status ?? "—"}</dd>
+              <dd>
+                {org.status ? (
+                  <Badge tone={orgStatusTone(org.status)}>
+                    {stateLabel(org.status)}
+                  </Badge>
+                ) : (
+                  "—"
+                )}
+              </dd>
               <dt>Verification status</dt>
               <dd>
-                {org.verificationState
-                  ? org.verificationState === "verified"
-                    ? "Verified"
-                    : org.verificationState === "unverified"
-                      ? "Not verified"
-                      : org.verificationState
-                  : "—"}
+                {org.verificationState ? (
+                  <>
+                    <Badge tone={verificationTone(org.verificationState)}>
+                      {org.verificationState === "verified"
+                        ? "Verified"
+                        : org.verificationState === "unverified"
+                          ? "Not verified"
+                          : stateLabel(org.verificationState)}
+                    </Badge>{" "}
+                    {org.verificationState === "verified"
+                      ? "This organization has completed verification."
+                      : org.verificationState === "unverified"
+                        ? "This organization has not completed verification yet, so do not rely on it as verified."
+                        : null}
+                  </>
+                ) : (
+                  "—"
+                )}
               </dd>
               <dt>Created</dt>
               <dd>{org.createdAt ?? "—"}</dd>
@@ -160,7 +206,10 @@ export default function SettingsPage() {
             appear here once the settings API is available.
           </p>
           <p>
-            <a href="/settings/members">Manage members and invitations</a>
+            <a href="/settings/members">
+              Manage members and invitations — revoking an invitation asks you
+              to confirm first
+            </a>
           </p>
         </section>
       )}

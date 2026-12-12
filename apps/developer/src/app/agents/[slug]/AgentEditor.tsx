@@ -453,12 +453,12 @@ export function AgentEditor({ slug }: { slug: string }) {
 
   const saveStatusText =
     saveStatus === "saving"
-      ? "Saving…"
+      ? "Saving your changes…"
       : saveStatus === "saved"
-        ? "Saved"
+        ? "All changes saved"
         : saveStatus === "conflict"
-          ? "Conflict — reload"
-          : "Unsaved changes";
+          ? "Not saved — there is a conflict. Reload below to see the latest version; your unsaved edits will be discarded."
+          : "Unsaved changes — autosave runs when you stop typing. Leave the JSON box to apply it.";
 
   const previewPath = tokenInfo ? `/preview/${tokenInfo.token}` : null;
   const previewAbsolute =
@@ -797,8 +797,15 @@ export function AgentEditor({ slug }: { slug: string }) {
               <ul className="editor-version-list">
                 {detail.versions.map((entry) => (
                   <li key={entry.version}>
-                    <code>{entry.version}</code> — {stateLabel(entry.state)} ·
-                    updated {formatUpdated(entry.updatedAt)}
+                    <code>{entry.version}</code>{" "}
+                    <Badge tone={toneForState(entry.state)}>
+                      {stateLabel(entry.state)}
+                    </Badge>
+                    {detail.draft &&
+                    entry.version === detail.draft.version ? (
+                      <span> (the version you are editing)</span>
+                    ) : null}{" "}
+                    · updated {formatUpdated(entry.updatedAt)}
                   </li>
                 ))}
               </ul>

@@ -228,6 +228,15 @@ export default function PayoutsPage() {
     );
   }
 
+  /* Client-side amount/reason messages render inline on their fields
+     (input preserved); server refusals still use the form banner. */
+  const holdAmountFieldError = holdCreateError?.startsWith("Enter a hold amount")
+    ? holdCreateError
+    : undefined;
+  const holdReasonFieldError = holdCreateError?.startsWith("Give a reason")
+    ? holdCreateError
+    : undefined;
+
   return (
     <>
       <div className="agents-header">
@@ -407,7 +416,10 @@ export default function PayoutsPage() {
 
         {!holdsLoading && (holds.length > 0 || (!holdsUnavailable && !holdsError)) ? (
           holds.length === 0 ? (
-            <p className="field-note">No holds yet.</p>
+            <p className="field-note">
+              No holds yet. Create one below if you need to hold back part of
+              a payout.
+            </p>
           ) : (
             <ul className="finance-hold-list">
               {holds.map((hold) => (
@@ -468,6 +480,7 @@ export default function PayoutsPage() {
             required
             value={holdAmount}
             hint="Amount in major currency units, for example 25.00. It is sent to the service in minor units."
+            error={holdAmountFieldError}
             onChange={(event) => setHoldAmount(event.target.value)}
           />
           <TextArea
@@ -477,9 +490,10 @@ export default function PayoutsPage() {
             rows={3}
             value={holdReason}
             hint="Why this amount is being held back."
+            error={holdReasonFieldError}
             onChange={(event) => setHoldReason(event.target.value)}
           />
-          {holdCreateError ? (
+          {holdCreateError && !holdAmountFieldError && !holdReasonFieldError ? (
             <div className="banner banner-danger" role="alert">
               <p className="banner-title">Hold could not be created</p>
               <p>{holdCreateError}</p>

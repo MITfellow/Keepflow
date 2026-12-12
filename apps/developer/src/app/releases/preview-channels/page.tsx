@@ -272,6 +272,25 @@ export default function PreviewChannelsPage() {
     selectedChannel?.status.toLowerCase() === "closed";
   const sharePath = latestInvite ? previewRedeemPath(latestInvite.token) : "";
 
+  /* Client-side empty/invalid messages render inline on their field
+     (input preserved); server refusals still use the form banners. */
+  const createAgentFieldError = createError?.startsWith("Select an agent")
+    ? createError
+    : undefined;
+  const createVersionFieldError = createError?.startsWith(
+    "Choose or type the version",
+  )
+    ? createError
+    : undefined;
+  const inviteEmailFieldError = inviteError?.startsWith(
+    "Enter the invitee email",
+  )
+    ? inviteError
+    : undefined;
+  const inviteTtlFieldError = inviteError?.startsWith("Expires after must")
+    ? inviteError
+    : undefined;
+
   function selectChannel(channel: PreviewChannel) {
     setSelectedChannelId(channel.id);
     setCloseConfirm(false);
@@ -660,7 +679,10 @@ export default function PreviewChannelsPage() {
               required
               value={selectedSlug}
               disabled={agentsLoading}
-              error={fieldMessage(createFields, ["agentSlug"])}
+              error={
+                fieldMessage(createFields, ["agentSlug"]) ??
+                createAgentFieldError
+              }
               onChange={(event) => onSelectAgent(event.target.value)}
             >
               <option value="">Select an agent</option>
@@ -725,7 +747,10 @@ export default function PreviewChannelsPage() {
                 value={version}
                 disabled={versionsLoading}
                 hint="Defaults to the agent's current version from the agents list."
-                error={fieldMessage(createFields, ["version"])}
+                error={
+                  fieldMessage(createFields, ["version"]) ??
+                  createVersionFieldError
+                }
                 onChange={(event) => setVersion(event.target.value)}
               >
                 {versions.map((entry) => (
@@ -747,7 +772,10 @@ export default function PreviewChannelsPage() {
                     ? undefined
                     : "Exact version to pin, for example 1.2.0. No versions were returned for this agent, so type the version to pin."
                 }
-                error={fieldMessage(createFields, ["version"])}
+                error={
+                  fieldMessage(createFields, ["version"]) ??
+                  createVersionFieldError
+                }
                 onChange={(event) => setVersion(event.target.value)}
               />
             )}
@@ -767,7 +795,9 @@ export default function PreviewChannelsPage() {
               </p>
             ) : null}
 
-            {createError ? (
+            {createError &&
+            !createAgentFieldError &&
+            !createVersionFieldError ? (
               <div className="banner banner-danger" role="alert">
                 <p className="banner-title">
                   Preview channel was not created
@@ -1109,7 +1139,9 @@ export default function PreviewChannelsPage() {
                 autoComplete="off"
                 disabled={channelIsClosed}
                 value={inviteEmail}
-                error={fieldMessage(inviteFields, ["email"])}
+                error={
+                  fieldMessage(inviteFields, ["email"]) ?? inviteEmailFieldError
+                }
                 onChange={(event) => setInviteEmail(event.target.value)}
               />
               <TextField
@@ -1122,11 +1154,13 @@ export default function PreviewChannelsPage() {
                 disabled={channelIsClosed}
                 value={inviteTtlDays}
                 hint="Leave empty for the service default."
-                error={fieldMessage(inviteFields, ["ttlDays"])}
+                error={
+                  fieldMessage(inviteFields, ["ttlDays"]) ?? inviteTtlFieldError
+                }
                 onChange={(event) => setInviteTtlDays(event.target.value)}
               />
 
-              {inviteError ? (
+              {inviteError && !inviteEmailFieldError && !inviteTtlFieldError ? (
                 <div className="banner banner-danger" role="alert">
                   <p className="banner-title">Invite was not created</p>
                   <p>{inviteError}</p>

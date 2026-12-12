@@ -684,6 +684,15 @@ export default function ReleasesPage() {
     };
   });
 
+  /* Client-side empty-field messages for the key form render inline on the
+     field (input preserved); server refusals still use the banner above. */
+  const keyLabelFieldError = keysError?.startsWith("Give the key a label")
+    ? keysError
+    : undefined;
+  const keyPemFieldError = keysError?.startsWith("Paste the public key PEM")
+    ? keysError
+    : undefined;
+
   const releaseColumns: DataTableColumn<ReleaseItem>[] = [
     {
       id: "slug",
@@ -816,7 +825,7 @@ export default function ReleasesPage() {
           </div>
         ) : null}
 
-        {keysError ? (
+        {keysError && !keyLabelFieldError && !keyPemFieldError ? (
           <div className="banner banner-danger" role="alert">
             <p className="banner-title">Signing keys could not be updated</p>
             <p>{keysError}</p>
@@ -843,7 +852,11 @@ export default function ReleasesPage() {
         {keysLoading ? <p role="status">Loading signing keys…</p> : null}
 
         {!keysLoading && !keysUnavailable && signingKeys.length === 0 ? (
-          <p className="field-note">No signing keys registered yet.</p>
+          <p className="field-note">
+            No signing keys registered yet. Register your first key below —
+            only the public key is uploaded; the private key stays in your
+            tooling.
+          </p>
         ) : null}
 
         {signingKeys.length > 0 ? (
@@ -931,7 +944,7 @@ export default function ReleasesPage() {
             label="Key label"
             required
             value={keyLabel}
-            error={fieldMessage(keyFields, ["label"])}
+            error={fieldMessage(keyFields, ["label"]) ?? keyLabelFieldError}
             onChange={(event) => setKeyLabel(event.target.value)}
           />
           <TextArea
@@ -942,7 +955,10 @@ export default function ReleasesPage() {
             className="json-textarea"
             hint="Paste the PEM public key (Ed25519), for example the -----BEGIN PUBLIC KEY----- block from your tooling."
             value={keyPem}
-            error={fieldMessage(keyFields, ["publicKeyPem", "publicKey"])}
+            error={
+              fieldMessage(keyFields, ["publicKeyPem", "publicKey"]) ??
+              keyPemFieldError
+            }
             onChange={(event) => setKeyPem(event.target.value)}
           />
           <div className="release-actions-row">
@@ -997,7 +1013,11 @@ export default function ReleasesPage() {
           ) : null}
 
           {uploadStatusText ? (
-            <p role="status" aria-live="polite" className="save-status">
+            <p
+              role="status"
+              aria-live="polite"
+              className="save-status editor-save-status"
+            >
               {uploadStatusText}
             </p>
           ) : null}
@@ -1222,7 +1242,7 @@ export default function ReleasesPage() {
           </p>
         ) : (
           <>
-            <p>
+            <p className="studio-selected-agent">
               {selectedRelease ? (
                 <>
                   <code>{selectedRelease.slug}</code> version{" "}
@@ -1238,7 +1258,11 @@ export default function ReleasesPage() {
               )}
             </p>
 
-            <p role="status" aria-live="polite" className="save-status">
+            <p
+              role="status"
+              aria-live="polite"
+              className="save-status editor-save-status"
+            >
               {streamStatus === "connecting"
                 ? "Connecting to the live status stream…"
                 : streamStatus === "live"

@@ -205,8 +205,8 @@ export default function TeamsPage() {
                   )}
                   <div className="catalog-meta">
                     {typeof team.costPerRunMinor === "number"
-                      ? `${team.costPerRunMinor.toLocaleString()} minor units per run`
-                      : "Cost per run not reported"}
+                      ? `Price per run: ${team.costPerRunMinor.toLocaleString()} minor units`
+                      : "Price per run not reported"}
                     {" · "}
                     {team.members.length}{" "}
                     {team.members.length === 1 ? "member agent" : "member agents"}

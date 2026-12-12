@@ -11,7 +11,8 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, TextArea } from "@agentstore/ui";
+import { Badge, Button, TextArea } from "@agentstore/ui";
+import type { StatusTone } from "@agentstore/ui";
 import {
   DevApiError,
   isUnavailableError,
@@ -33,6 +34,31 @@ function formatDateTime(value?: string | null): string {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function statusLabel(status?: string | null): string {
+  if (!status) return "—";
+  const spaced = status.replace(/[_-]+/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function statusTone(status?: string | null): StatusTone {
+  switch ((status ?? "").trim().toLowerCase()) {
+    case "open":
+    case "pending":
+    case "in_progress":
+    case "waiting":
+      return "warning";
+    case "closed":
+    case "resolved":
+    case "completed":
+      return "success";
+    case "rejected":
+    case "failed":
+      return "danger";
+    default:
+      return "neutral";
+  }
 }
 
 function authorLabel(authorKind?: string): string {
@@ -218,6 +244,11 @@ export default function SupportPage() {
   }
 
   const selectedThread = threads.find((thread) => thread.id === selectedThreadId);
+  /* Client-side empty-reply message renders inline on the field
+     (draft preserved); server refusals still use the banner above. */
+  const replyFieldError = replyError?.startsWith("Write a reply first")
+    ? replyError
+    : undefined;
 
   return (
     <>
@@ -284,7 +315,15 @@ export default function SupportPage() {
                   <tr key={thread.id} aria-current={thread.id === selectedThreadId ? "true" : undefined}>
                     <td data-label="Subject">{thread.subject ?? "—"}</td>
                     <td data-label="Agent">{thread.agentSlug ? <code>{thread.agentSlug}</code> : "—"}</td>
-                    <td data-label="Status">{thread.status ?? "—"}</td>
+                    <td data-label="Status">
+                      {thread.status ? (
+                        <Badge tone={statusTone(thread.status)}>
+                          {statusLabel(thread.status)}
+                        </Badge>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td data-label="Created">{formatDateTime(thread.createdAt)}</td>
                     <td data-label="Conversation">
                       <Button
@@ -313,7 +352,14 @@ export default function SupportPage() {
           </h2>
           <p className="field-note">
             {selectedThread.agentSlug ? <>Agent <code>{selectedThread.agentSlug}</code> · </> : null}
-            Status {selectedThread.status ?? "—"} · Created {formatDateTime(selectedThread.createdAt)}
+            {selectedThread.status ? (
+              <Badge tone={statusTone(selectedThread.status)}>
+                {statusLabel(selectedThread.status)}
+              </Badge>
+            ) : (
+              "No status reported"
+            )}{" "}
+            · Created {formatDateTime(selectedThread.createdAt)}
           </p>
 
           {messagesUnavailable ? (
@@ -372,7 +418,7 @@ export default function SupportPage() {
             <p className="notice notice-success" role="status">{replySuccess}</p>
           ) : null}
 
-          {replyError ? (
+          {replyError && !replyFieldError ? (
             <div className="banner banner-danger" role="alert">
               <p className="banner-title">Reply was not sent</p>
               <p>{replyError}</p>
@@ -391,6 +437,7 @@ export default function SupportPage() {
               rows={4}
               value={replyBody}
               hint="Your reply is sent as your organization and shown in this conversation."
+              error={replyFieldError}
               onChange={(event) => setReplyBody(event.target.value)}
             />
             <div className="release-actions-row">

@@ -157,13 +157,13 @@ export default function EarningsPage() {
                     <tr>
                       <th scope="col">Period</th>
                       <th scope="col" className="finance-money">
-                        Gross
+                        Gross amount
                       </th>
                       <th scope="col" className="finance-money">
-                        Fee
+                        Platform fee
                       </th>
                       <th scope="col" className="finance-money">
-                        Net
+                        Net amount
                       </th>
                     </tr>
                   </thead>
@@ -171,19 +171,19 @@ export default function EarningsPage() {
                     {sortedPeriods.map((row) => (
                       <tr key={row.period}>
                         <td data-label="Period">{row.period}</td>
-                        <td data-label="Gross" className="finance-money">
+                        <td data-label="Gross amount" className="finance-money">
                           {formatMoneyMinor(
                             row.grossMinor,
                             row.currency ?? currency,
                           )}
                         </td>
-                        <td data-label="Fee" className="finance-money">
+                        <td data-label="Platform fee" className="finance-money">
                           {formatMoneyMinor(
                             row.feeMinor,
                             row.currency ?? currency,
                           )}
                         </td>
-                        <td data-label="Net" className="finance-money">
+                        <td data-label="Net amount" className="finance-money">
                           {formatMoneyMinor(
                             row.netMinor,
                             row.currency ?? currency,
@@ -209,13 +209,13 @@ export default function EarningsPage() {
                       <th scope="col">Agent</th>
                       <th scope="col">Period</th>
                       <th scope="col" className="finance-money">
-                        Gross
+                        Gross amount
                       </th>
                       <th scope="col" className="finance-money">
-                        Fee
+                        Platform fee
                       </th>
                       <th scope="col" className="finance-money">
-                        Net
+                        Net amount
                       </th>
                     </tr>
                   </thead>
@@ -224,19 +224,19 @@ export default function EarningsPage() {
                       <tr key={`${agentLabel(agent)}-${agent.period ?? index}`}>
                         <td data-label="Agent">{agentLabel(agent)}</td>
                         <td data-label="Period">{agent.period ?? "—"}</td>
-                        <td data-label="Gross" className="finance-money">
+                        <td data-label="Gross amount" className="finance-money">
                           {formatMoneyMinor(
                             agent.grossMinor,
                             agent.currency ?? currency,
                           )}
                         </td>
-                        <td data-label="Fee" className="finance-money">
+                        <td data-label="Platform fee" className="finance-money">
                           {formatMoneyMinor(
                             agent.feeMinor,
                             agent.currency ?? currency,
                           )}
                         </td>
-                        <td data-label="Net" className="finance-money">
+                        <td data-label="Net amount" className="finance-money">
                           {formatMoneyMinor(
                             agent.netMinor,
                             agent.currency ?? currency,

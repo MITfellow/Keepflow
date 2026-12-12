@@ -340,6 +340,13 @@ export default function SubmissionsPage() {
   const latestDecision = decisions.length > 0 ? decisions[decisions.length - 1] : null;
   const needsChanges =
     latestDecision?.decision === "changes_requested";
+  /* Client-side empty-version message renders inline on the field;
+     server refusals still use the banner in the form. */
+  const newVersionFieldError = versionError?.startsWith(
+    "Enter a version number",
+  )
+    ? versionError
+    : undefined;
 
   return (
     <>
@@ -376,6 +383,14 @@ export default function SubmissionsPage() {
           <div className="banner banner-danger" role="alert">
             <p className="banner-title">Agents could not be loaded</p>
             <p>{agentsError}</p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="large"
+              onClick={() => void loadAgents(orgId)}
+            >
+              Try again
+            </Button>
           </div>
         ) : null}
 
@@ -428,6 +443,16 @@ export default function SubmissionsPage() {
               <div className="banner banner-danger" role="alert">
                 <p className="banner-title">Versions could not be loaded</p>
                 <p>{detailError}</p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="large"
+                  onClick={() =>
+                    void loadAgentThread(orgId, selectedSlug)
+                  }
+                >
+                  Try again
+                </Button>
               </div>
             ) : null}
 
@@ -492,6 +517,16 @@ export default function SubmissionsPage() {
               <div className="banner banner-danger" role="alert">
                 <p className="banner-title">Review decisions could not be loaded</p>
                 <p>{decisionsError}</p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="large"
+                  onClick={() =>
+                    void loadAgentThread(orgId, selectedSlug)
+                  }
+                >
+                  Try again
+                </Button>
               </div>
             ) : null}
 
@@ -631,9 +666,10 @@ export default function SubmissionsPage() {
                     required
                     hint="For example 1.2.0. This creates a new draft version for this agent."
                     value={newVersion}
+                    error={newVersionFieldError}
                     onChange={(event) => setNewVersion(event.target.value)}
                   />
-                  {versionError ? (
+                  {versionError && !newVersionFieldError ? (
                     <div className="banner banner-danger" role="alert">
                       <p className="banner-title">Version was not created</p>
                       <p>{versionError}</p>

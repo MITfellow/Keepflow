@@ -319,6 +319,11 @@ export default function FinancePage() {
   const confirmingStatement = confirmingStatementId
     ? (statements.find((s) => s.id === confirmingStatementId) ?? null)
     : null;
+  /* Client-side month-format message renders inline on the field;
+     server refusals still use the banner in the form. */
+  const generatePeriodFieldError = generateError?.startsWith("Choose a month")
+    ? generateError
+    : undefined;
 
   return (
     <>
@@ -406,13 +411,13 @@ export default function FinancePage() {
                   <tr>
                     <th scope="col">Period</th>
                     <th scope="col" className="finance-money">
-                      Gross
+                      Gross amount
                     </th>
                     <th scope="col" className="finance-money">
-                      Fee
+                      Platform fee
                     </th>
                     <th scope="col" className="finance-money">
-                      Net
+                      Net amount
                     </th>
                   </tr>
                 </thead>
@@ -420,19 +425,19 @@ export default function FinancePage() {
                   {latestPeriods.map((row) => (
                     <tr key={row.period}>
                       <td data-label="Period">{row.period}</td>
-                      <td data-label="Gross" className="finance-money">
+                      <td data-label="Gross amount" className="finance-money">
                         {formatMoneyMinor(
                           row.grossMinor,
                           row.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td data-label="Fee" className="finance-money">
+                      <td data-label="Platform fee" className="finance-money">
                         {formatMoneyMinor(
                           row.feeMinor,
                           row.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td data-label="Net" className="finance-money">
+                      <td data-label="Net amount" className="finance-money">
                         {formatMoneyMinor(
                           row.netMinor,
                           row.currency ?? earningsCurrency,
@@ -528,13 +533,13 @@ export default function FinancePage() {
                   <tr>
                     <th scope="col">Period</th>
                     <th scope="col" className="finance-money">
-                      Gross
+                      Gross amount
                     </th>
                     <th scope="col" className="finance-money">
-                      Fee
+                      Platform fee
                     </th>
                     <th scope="col" className="finance-money">
-                      Net
+                      Net amount
                     </th>
                     <th scope="col">Status</th>
                     <th scope="col">Created</th>
@@ -546,19 +551,19 @@ export default function FinancePage() {
                   {statements.map((statement) => (
                     <tr key={statement.id}>
                       <td data-label="Period">{statement.period}</td>
-                      <td data-label="Gross" className="finance-money">
+                      <td data-label="Gross amount" className="finance-money">
                         {formatMoneyMinor(
                           statement.grossMinor,
                           statement.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td data-label="Fee" className="finance-money">
+                      <td data-label="Platform fee" className="finance-money">
                         {formatMoneyMinor(
                           statement.feeMinor,
                           statement.currency ?? earningsCurrency,
                         )}
                       </td>
-                      <td data-label="Net" className="finance-money">
+                      <td data-label="Net amount" className="finance-money">
                         {formatMoneyMinor(
                           statement.netMinor,
                           statement.currency ?? earningsCurrency,
@@ -652,9 +657,10 @@ export default function FinancePage() {
             required
             value={generatePeriod}
             hint="The month to total, in YYYY-MM form. Generating the same month twice returns the existing statement."
+            error={generatePeriodFieldError}
             onChange={(event) => setGeneratePeriod(event.target.value)}
           />
-          {generateError ? (
+          {generateError && !generatePeriodFieldError ? (
             <div className="banner banner-danger" role="alert">
               <p className="banner-title">Statement could not be generated</p>
               <p>{generateError}</p>

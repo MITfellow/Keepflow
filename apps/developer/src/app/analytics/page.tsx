@@ -51,18 +51,18 @@ const METRIC_ROWS: Array<{
   { key: "runsFailed", label: "Runs failed", format: (v) => v.toLocaleString() },
   {
     key: "successRate",
-    label: "Success rate (basis points ÷ 100)",
+    label: "Success rate",
     format: (v) => `${(v / 100).toFixed(1)}%`,
   },
   {
     key: "costMinorTotal",
-    label: "Cost total (minor units)",
+    label: "Total cost (minor units)",
     format: (v) => v.toLocaleString(),
   },
   { key: "installations", label: "Installations", format: (v) => v.toLocaleString() },
   {
     key: "evalScore",
-    label: "Eval score (basis points ÷ 100)",
+    label: "Eval score",
     format: (v) => `${(v / 100).toFixed(1)}%`,
   },
 ];
@@ -429,6 +429,11 @@ export default function AnalyticsPage() {
             <span className="field-note">Select an agent above first.</span>
           ) : null}
         </div>
+        <p className="field-note">
+          Percentages are converted from the service&apos;s basis-point values
+          (for example 9,800 basis points shows as 98.0%). Total cost stays in
+          minor units because no currency is reported with it.
+        </p>
         <p className="field-note">
           The JSON export is the same metrics payload the service returns at{" "}
           <code>…/agents/{selectedSlug || ":slug"}/analytics/export?format=json</code>{" "}
