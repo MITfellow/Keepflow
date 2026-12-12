@@ -2,6 +2,14 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-12 — Production gate checkpoint: full verify exit 0; security wave complete incl. D-06; Desktop live spawn-mode
+
+- **D-06 device credentials** (`9373f5d`): register requires Ed25519 PoP (SPKI hash == fingerprint, ±5min signature), device token issued once (SHA-256 at rest), policy auth by device token (id-only → 401), core persists/sends token; migration 0036 journal idx36. API flows 35/35, core 89/89. **Live proof:** minted-token pair → device registered (no credential fields in list response) → task completed → session revoke 200 → next task **403 device_revoked**.
+- **Re-review Highs fixed** (`17d0dc2`): N-01 sync bearer scope+org resolution (sync flow 14/14); N-02 Electron injects token only for self-spawned core (attached = paste prompt). Desktop 46/46.
+- **Full verify exit 0** (`root-verify-d06.log`) after D-06. All servers restarted + probed 200: API, web (fresh dev after orphan kill + .next clear), developer, review, core (spawned by Desktop, `core token loaded: true`), marketing, docs (rebuilt export after killing stray preview holders).
+- **Production verdicts (re-review, unchanged):** local-dev use justified with residuals; **shipped desktop not yet** — blockers: ADR-0023 signed-bundle implementation, FIFO binding when wire lacks approval_id, edit-mode wire-risk trust, D-06 token-loss window (death between register response and token write = re-pair), darwin data-dir CLI/core split, no installer/signing, PyPI 0.3.0 upload pending owner token, Render owner actions open.
+- Next slices in order: (1) signed policy bundles per ADR-0023 (6 owner decisions inside), (2) FIFO/approval-id hardening in runtime-host+SDK, (3) packaging/signing pipeline, (4) C-3 storefront badge wiring.
+
 ## 2026-12-12 — Security wave landed: core token gate + CLI trust/approvals + API device auth; Desktop relaunched token-bridged
 
 - **Core (D-01/D-02+mediums):** per-install `core-token.txt` (generated pre-listen) gates all `/v1/*` except health (timingSafe; health gets loopback-only CORS echo — unblocks Portal card); execution endpoints fail-closed on policy + paired-only (`LOCAL_CORE_ALLOW_UNPAIRED_TASKS=1` dev escape); entry allowlist w/ realpath containment; tree-kill + 64KiB line caps; https-or-loopback cloud URLs. Suite 84/84.
