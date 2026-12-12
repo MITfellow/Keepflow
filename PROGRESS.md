@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-12 — C-3 manifest local block + Portal/Review UI polish landed
+
+- **C-3 (ADR-0021 vocabulary enforced):** contracts gain `runtimeLocations` + strict `local` block (OS/arch, projectAccess, commands, network destinations, tools, installers) + `manifestRunsLocally` helper; API validator Layer-2 codes (`manifest_local_block_required`, traversal/secret-like/command/network rules — secrets rejected in public block); preserved verbatim through import/store/summary incl. search summaries (coordinator pass-through fix). Contracts 24/24, validator pure 53/53, catalog live-DB 11/11, codegen snapshot still in sync. Tier-3 review mapping intentionally not enforced in validation (review lane).
+- **Developer Portal polish** (`f533472`): dot+text badges, inline field errors preserving input, plain finance/metric labels, autosave conflict copy — APIs/auth/autosave semantics unchanged.
+- **Review Console polish** (`dcd00ba`): queue summary chips, focus/selected-row management, reports overdue wording + retry states, sign-in status badges; `reviewApi.ts` zero-diff (assertions untouched), build + HTTP smoke green.
+- Still running: core chat UI builder, Portal Desktop-detection card, Web Devices page, marketing/docs UI. Security fix wave follows their landings per-file.
+
 ## 2026-12-12 — Sync v1 + Python 0.3.0 + harness-server protocol landed
 
 - **C-6 Sync v1** (`bb24cb2`, ADR-0024): migration 0035 client ids; `POST /v1/sync/push` (LWW threads, immutable messages, conflict reasons), `GET /v1/sync/pull` (since-cursor, client-preferred refs); sync flow 13/13. Client-side sync (Local Core offline queue) is next slice; tombstones deferred.

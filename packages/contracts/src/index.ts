@@ -59,6 +59,94 @@ export const PermissionScopeSchema = z.object({
 });
 export type PermissionScope = z.infer<typeof PermissionScopeSchema>;
 
+/* ------------------------------------------------------------------ */
+/* Manifest runtime locations + local block (P2 C-3, ADR-0021).        */
+/* Optional and additive: absent `runtimeLocations` means cloud-only   */
+/* (existing manifests unchanged). The `local` block is PUBLIC         */
+/* publisher-declared information — it must never carry secrets;       */
+/* shape here is length/control/host-shape only, semantic safety       */
+/* rules (cross-field, traversal, secret-like) live in the API         */
+/* package validator Layer 2.                                          */
+/* ------------------------------------------------------------------ */
+
+export const RUNTIME_LOCATIONS = ["cloud", "local"] as const;
+export const RuntimeLocationSchema = z.enum(RUNTIME_LOCATIONS);
+export type RuntimeLocation = z.infer<typeof RuntimeLocationSchema>;
+
+export const LOCAL_OPERATING_SYSTEMS = ["darwin", "linux", "win32"] as const;
+export const LocalOperatingSystemSchema = z.enum(LOCAL_OPERATING_SYSTEMS);
+export type LocalOperatingSystem = z.infer<typeof LocalOperatingSystemSchema>;
+
+export const LOCAL_ARCHITECTURES = ["arm64", "x64", "universal"] as const;
+export const LocalArchitectureSchema = z.enum(LOCAL_ARCHITECTURES);
+export type LocalArchitecture = z.infer<typeof LocalArchitectureSchema>;
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+function hasUniqueValues(values: readonly unknown[]): boolean {
+  return new Set(values).size === values.length;
+}
+
+/** Bounded, non-empty, single-line local-manifest string. */
+function localText(max: number) {
+  return z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((v) => !CONTROL_CHARS_RE.test(v), {
+      message: "Local manifest strings must not contain control characters.",
+    });
+}
+
+/** host[:port] with DNS-label host (or IPv4), port 1-65535 when present. */
+function isValidNetworkDestination(value: string): boolean {
+  const match = /^([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?$/.exec(value);
+  if (!match) return false;
+  const host = match[1] as string;
+  if (host.length === 0 || host.length > 253) return false;
+  if (match[2] !== undefined) {
+    const port = Number(match[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  }
+  return host.split(".").every(
+    (label) =>
+      label.length >= 1 &&
+      label.length <= 63 &&
+      /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
+  );
+}
+
+const NetworkDestinationSchema = localText(253).refine(isValidNetworkDestination, {
+  message: "Network destinations must use host[:port] shape with a valid port.",
+});
+
+export const ManifestLocalProjectAccessSchema = z.strictObject({
+  reads: z.array(localText(300)).max(20).optional(),
+  writes: z.array(localText(300)).max(20).optional(),
+});
+export type ManifestLocalProjectAccess = z.infer<typeof ManifestLocalProjectAccessSchema>;
+
+export const ManifestLocalSchema = z.strictObject({
+  operatingSystems: z
+    .array(LocalOperatingSystemSchema)
+    .min(1)
+    .max(3)
+    .refine(hasUniqueValues, { message: "Operating systems must be unique." })
+    .optional(),
+  architectures: z
+    .array(LocalArchitectureSchema)
+    .min(1)
+    .max(3)
+    .refine(hasUniqueValues, { message: "Architectures must be unique." })
+    .optional(),
+  projectAccess: ManifestLocalProjectAccessSchema.optional(),
+  commands: z.array(localText(120)).max(50).optional(),
+  networkDestinations: z.array(NetworkDestinationSchema).max(20).optional(),
+  localTools: z.array(localText(80)).max(20).optional(),
+  installers: z.array(localText(120)).max(10).optional(),
+});
+export type ManifestLocal = z.infer<typeof ManifestLocalSchema>;
+
 export const AgentSummarySchema = z.object({
   id: IdSchema,
   slug: z.string(),
@@ -85,6 +173,15 @@ export const AgentSummarySchema = z.object({
   includedWithPlus: z.boolean().optional(),
   runtimeKind: z.enum(["declarative", "code"]).optional(),
   toolsUsed: z.array(z.string()).optional(),
+  // P2 C-3 (ADR-0021): optional runtime locations + public local block.
+  // Absent = cloud-only default; AgentDetail inherits via extend.
+  runtimeLocations: z
+    .array(RuntimeLocationSchema)
+    .min(1)
+    .max(2)
+    .refine(hasUniqueValues, { message: "Runtime locations must be unique." })
+    .optional(),
+  local: ManifestLocalSchema.optional(),
 });
 export type AgentSummary = z.infer<typeof AgentSummarySchema>;
 
@@ -136,6 +233,18 @@ export const AgentDetailSchema = AgentSummarySchema.extend({
   }).optional(),
 });
 export type AgentDetail = z.infer<typeof AgentDetailSchema>;
+
+/**
+ * True when a manifest declares local execution (P2 C-3). Absent
+ * `runtimeLocations` means cloud-only. Purely derived from the public
+ * publisher declaration — it grants nothing; enforcement is the
+ * Local Kernel (L2).
+ */
+export function manifestRunsLocally(
+  manifest: { runtimeLocations?: readonly RuntimeLocation[] | null } | null | undefined,
+): boolean {
+  return manifest?.runtimeLocations?.includes("local") ?? false;
+}
 
 export const TeamMemberSchema = z.object({
   agentSlug: z.string(),

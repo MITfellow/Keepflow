@@ -368,6 +368,12 @@ function toSummary(row: PublishedRow, m: AgentDetail): AgentSummary {
     version: row.version,
     runtimeKind: m.runtimeKind,
     toolsUsed: m.toolsUsed,
+    // P2 C-3: pass the public runtimeLocations/local declaration
+    // through verbatim (already validated by validatePackage at
+    // import); omitted entirely when absent so cloud-only summaries
+    // keep their exact prior shape.
+    ...(m.runtimeLocations !== undefined ? { runtimeLocations: m.runtimeLocations } : {}),
+    ...(m.local !== undefined ? { local: m.local } : {}),
   };
 }
 

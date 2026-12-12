@@ -35,6 +35,12 @@ const CURRENCY_RE = /^[A-Z]{3}$/;
 const MARKUP_RE = /<\s*\/?(script|iframe|img|svg|a|div|span|html|body|style)\b/i;
 const JS_URL_RE = /javascript\s*:|data\s*:\s*text\/html/i;
 const HANDLER_RE = /\bon[a-z]+\s*=/i;
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+// The local block is PUBLIC publisher-declared info (P2 C-3): reject
+// obvious credential material so secrets are never published in it.
+const SECRET_LIKE_RE =
+  /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\b\s*[:=]|Bearer\s+[A-Za-z0-9._-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bsk-[A-Za-z0-9_-]{16,}\b|\bghp_[A-Za-z0-9]{20,}\b|:\/\/[^/\s:@]+:[^/\s@]+@/i;
+const NETWORK_DESTINATION_RE = /^([A-Za-z0-9.-]+)(?::([0-9]+))?$/;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -64,6 +70,157 @@ function checkText(value: string, path: string, issues: ValidationIssue[], max: 
   if (MARKUP_RE.test(value) || JS_URL_RE.test(value) || HANDLER_RE.test(value)) {
     issues.push({ code: "markup_detected", path, message: "Publisher text is plain text — markup and script URLs are rejected." });
   }
+}
+
+type LocalBlock = NonNullable<AgentDetail["local"]>;
+
+/** A local block with no entries anywhere counts as no block (C-3). */
+function isEmptyLocalBlock(local: LocalBlock): boolean {
+  return (
+    !local.operatingSystems?.length &&
+    !local.architectures?.length &&
+    !local.projectAccess?.reads?.length &&
+    !local.projectAccess?.writes?.length &&
+    !local.commands?.length &&
+    !local.networkDestinations?.length &&
+    !local.localTools?.length &&
+    !local.installers?.length
+  );
+}
+
+/**
+ * Project-access patterns are project-relative globs, never absolute:
+ * reject a leading "/" or "\\" (incl. UNC), Windows drive prefixes
+ * ("C:\\" / "C:/" / drive-relative "C:foo"), a leading "~" home
+ * segment, and any ".." segment (incl. %2e-encoded) — traversal must
+ * be impossible to declare, not just ungranted at runtime.
+ */
+function isRelativeProjectPattern(value: string): boolean {
+  if (value.startsWith("/") || value.startsWith("\\") || value.startsWith("~")) return false;
+  if (/^[A-Za-z]:/.test(value)) return false;
+  const segments = value.split(/[\\/]+/);
+  return segments.every((segment) => {
+    const decoded = segment.replace(/%2e/gi, ".");
+    return decoded !== "..";
+  });
+}
+
+function checkLocalString(
+  value: string,
+  path: string,
+  issues: ValidationIssue[],
+  invalidCode: string,
+  invalidMessage: string,
+): void {
+  if (value.trim().length === 0 || CONTROL_RE.test(value)) {
+    issues.push({ code: invalidCode, path, message: invalidMessage });
+  }
+  if (SECRET_LIKE_RE.test(value)) {
+    issues.push({
+      code: "manifest_local_secret_like",
+      path,
+      message: "The local block is public — it must not contain credentials or secret-looking values.",
+    });
+  }
+}
+
+function checkNetworkDestination(value: string, path: string, issues: ValidationIssue[]): void {
+  const invalid = (): void => {
+    issues.push({
+      code: "manifest_local_network_destination_invalid",
+      path,
+      message: "Network destinations must be host[:port] with a port between 1 and 65535.",
+    });
+  };
+  if (value.trim().length === 0 || CONTROL_RE.test(value) || /\s/.test(value) || value.includes("*")) {
+    invalid();
+    return;
+  }
+  if (SECRET_LIKE_RE.test(value)) {
+    issues.push({
+      code: "manifest_local_secret_like",
+      path,
+      message: "The local block is public — it must not contain credentials or secret-looking values.",
+    });
+  }
+  const match = NETWORK_DESTINATION_RE.exec(value);
+  if (!match) {
+    invalid();
+    return;
+  }
+  const host = match[1] as string;
+  if (match[2] !== undefined) {
+    const port = Number(match[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      invalid();
+      return;
+    }
+  }
+  const hostOk = host.split(".").every(
+    (label) =>
+      label.length >= 1 &&
+      label.length <= 63 &&
+      /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
+  );
+  if (!hostOk) invalid();
+}
+
+/**
+ * Layer-2 checks for the public local block (P2 C-3). Runs whenever a
+ * block is present — even for cloud-only listings — so a declared
+ * block is always shape-checked. Command *prefix* semantics (parsing
+ * and allowlisting) are enforced by the Local Kernel (L2, ADR-0021);
+ * here commands are bounded by length/control/secret shape only.
+ */
+function checkLocalBlock(m: AgentDetail, issues: ValidationIssue[]): void {
+  if (m.runtimeLocations?.includes("local") && (!m.local || isEmptyLocalBlock(m.local))) {
+    issues.push({
+      code: "manifest_local_block_required",
+      path: "local",
+      message: "Agents that run locally must declare a non-empty local block.",
+    });
+  }
+  const local = m.local;
+  if (!local) return;
+
+  const projectAccess = local.projectAccess;
+  if (projectAccess) {
+    projectAccess.reads?.forEach((v, i) => {
+      checkLocalString(v, `local.projectAccess.reads.${i}`, issues, "manifest_local_project_access_invalid", "Project access patterns must be project-relative.");
+      if (!isRelativeProjectPattern(v)) {
+        issues.push({
+          code: "manifest_local_project_access_invalid",
+          path: `local.projectAccess.reads.${i}`,
+          message: "Project access patterns must be project-relative — no absolute paths, drive prefixes, home segments, or \"..\" traversal.",
+        });
+      }
+    });
+    projectAccess.writes?.forEach((v, i) => {
+      checkLocalString(v, `local.projectAccess.writes.${i}`, issues, "manifest_local_project_access_invalid", "Project access patterns must be project-relative.");
+      if (!isRelativeProjectPattern(v)) {
+        issues.push({
+          code: "manifest_local_project_access_invalid",
+          path: `local.projectAccess.writes.${i}`,
+          message: "Project access patterns must be project-relative — no absolute paths, drive prefixes, home segments, or \"..\" traversal.",
+        });
+      }
+    });
+  }
+
+  // Length + control (incl. newline) + secret shape only; prefix
+  // semantics are kernel L2 (see checkLocalBlock doc comment).
+  local.commands?.forEach((v, i) => {
+    checkLocalString(v, `local.commands.${i}`, issues, "manifest_local_command_invalid", "Commands must be single-line text without control characters.");
+  });
+  local.networkDestinations?.forEach((v, i) => {
+    checkNetworkDestination(v, `local.networkDestinations.${i}`, issues);
+  });
+  local.localTools?.forEach((v, i) => {
+    checkLocalString(v, `local.localTools.${i}`, issues, "manifest_local_text_invalid", "Local tool names must be single-line text without control characters.");
+  });
+  local.installers?.forEach((v, i) => {
+    checkLocalString(v, `local.installers.${i}`, issues, "manifest_local_text_invalid", "Installer names must be single-line text without control characters.");
+  });
 }
 
 export function validatePackage(input: unknown): AgentDetail {
@@ -207,6 +364,9 @@ export function validatePackage(input: unknown): AgentDetail {
       message: "Autonomous mode contradicts permissions that always require approval.",
     });
   }
+
+  // --- Local runtime block (P2 C-3; checked whenever present) ---
+  checkLocalBlock(m, issues);
 
   // --- Evals & versions ---
   m.evalSuites.forEach((s, i) => {

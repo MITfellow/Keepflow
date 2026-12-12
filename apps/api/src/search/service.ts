@@ -73,6 +73,9 @@ function toSummary(row: SearchRow): AgentSummary | null {
     version: m.version,
     runtimeKind: m.runtimeKind,
     toolsUsed: m.toolsUsed,
+    // C-3: preserve declared execution locations + local block (only when present).
+    ...(m.runtimeLocations ? { runtimeLocations: m.runtimeLocations } : {}),
+    ...(m.local ? { local: m.local } : {}),
   };
 }
 

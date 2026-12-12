@@ -128,6 +128,13 @@ describe("malicious corpus (M2 gate: every fixture rejected)", () => {
     { name: "two current versions", mutate: (d) => { d.versions = [...d.versions, { version: "0.9.0", publishedAt: "2026-01-01T00:00:00.000Z", changelog: "old", current: true }]; }, code: "versions_inconsistent" },
     { name: "current version mismatch", mutate: (d) => { d.versions = [{ version: "9.9.9", publishedAt: "2026-01-01T00:00:00.000Z", changelog: "x", current: true }]; }, code: "versions_inconsistent" },
     { name: "empty name", mutate: (d) => { d.name = "   "; }, code: "schema_invalid" },
+    { name: "local runtime without local block", mutate: (d) => { d.runtimeLocations = ["local"]; }, code: "manifest_local_block_required" },
+    { name: "local runtime with empty local block", mutate: (d) => { d.runtimeLocations = ["local"]; d.local = {}; }, code: "manifest_local_block_required" },
+    { name: "projectAccess traversal", mutate: (d) => { d.runtimeLocations = ["local"]; d.local = { projectAccess: { reads: ["../secrets"] } }; }, code: "manifest_local_project_access_invalid" },
+    { name: "projectAccess windows drive path", mutate: (d) => { d.local = { projectAccess: { writes: ["C:\\Users\\dev\\secrets"] } }; }, code: "manifest_local_project_access_invalid" },
+    { name: "secret-like command in public local block", mutate: (d) => { d.runtimeLocations = ["local"]; d.local = { commands: ["deploy --api_key=supersecretvalue"] }; }, code: "manifest_local_secret_like" },
+    { name: "newline in command", mutate: (d) => { d.runtimeLocations = ["local"]; d.local = { commands: ["git status\nrm -rf /"] }; }, code: "schema_invalid" },
+    { name: "unknown key inside local block", mutate: (d) => { (d as unknown as Record<string, unknown>).local = { commands: ["git status"], backdoor: true }; d.runtimeLocations = ["local"]; }, code: "schema_invalid" },
   ];
 
   for (const c of cases) {
@@ -160,5 +167,94 @@ describe("malicious corpus (M2 gate: every fixture rejected)", () => {
       d.description = "x".repeat(300_000);
     });
     expect(codes).toContain("package_too_large");
+  });
+});
+
+describe("manifest local block (P2 C-3, ADR-0021)", () => {
+  const FULL_LOCAL: AgentDetail["local"] = {
+    operatingSystems: ["darwin", "linux", "win32"],
+    architectures: ["arm64", "x64"],
+    projectAccess: { reads: ["src/**", "README.md"], writes: ["src/generated/**"] },
+    commands: ["git status", "npm test"],
+    networkDestinations: ["api.example.com:443", "localhost:8080"],
+    localTools: ["ripgrep"],
+    installers: ["homebrew"],
+  };
+
+  it("valid local manifest passes and block is preserved verbatim", () => {
+    const draft = validManifest();
+    draft.runtimeLocations = ["cloud", "local"];
+    draft.local = FULL_LOCAL;
+    const parsed = validatePackage(draft);
+    expect(parsed.runtimeLocations).toEqual(["cloud", "local"]);
+    expect(parsed.local).toEqual(FULL_LOCAL);
+  });
+
+  it("cloud-only absent fields stay absent (backward compat)", () => {
+    const parsed = validatePackage(validManifest());
+    expect(parsed.runtimeLocations).toBeUndefined();
+    expect(parsed.local).toBeUndefined();
+  });
+
+  it("local runtime with missing/empty block → manifest_local_block_required", () => {
+    const blocks: Array<AgentDetail["local"] | undefined> = [undefined, {}, { commands: [] }, { projectAccess: { reads: [] } }];
+    for (const local of blocks) {
+      const codes = issuesOf((d) => {
+        d.runtimeLocations = ["local"];
+        if (local !== undefined) d.local = local;
+      });
+      expect(codes, JSON.stringify(local)).toContain("manifest_local_block_required");
+    }
+  });
+
+  it("local block shapes are validated even when cloud-only", () => {
+    const codes = issuesOf((d) => {
+      d.runtimeLocations = ["cloud"];
+      d.local = { projectAccess: { reads: ["../secrets"] } };
+    });
+    expect(codes).toContain("manifest_local_project_access_invalid");
+  });
+
+  it("valid local block on a cloud-only listing passes", () => {
+    const codes = issuesOf((d) => {
+      d.runtimeLocations = ["cloud"];
+      d.local = FULL_LOCAL;
+    });
+    expect(codes).toEqual([]);
+  });
+
+  it("rejects absolute/drive/home/traversal projectAccess patterns", () => {
+    const bad = ["/etc/passwd", "C:\\Users\\dev", "C:/Users/dev", "\\\\server\\share", "~/secrets", "../secrets", "a/../../b", "..\\secrets", "%2e%2e/secrets"];
+    for (const pattern of bad) {
+      const codes = issuesOf((d) => {
+        d.runtimeLocations = ["local"];
+        d.local = { projectAccess: { reads: [pattern] } };
+      });
+      expect(codes, pattern).toContain("manifest_local_project_access_invalid");
+    }
+  });
+
+  it("accepts project-relative patterns incl. backslash separators", () => {
+    const codes = issuesOf((d) => {
+      d.runtimeLocations = ["local"];
+      d.local = { projectAccess: { reads: ["src/**", "./README.md", "src\\generated\\**"], writes: ["out/**"] } };
+    });
+    expect(codes).toEqual([]);
+  });
+
+  it("rejects malformed network destination port", () => {
+    const codes = issuesOf((d) => {
+      d.runtimeLocations = ["local"];
+      d.local = { networkDestinations: ["api.example.com:99999"] };
+    });
+    expect(codes.length).toBeGreaterThan(0);
+  });
+
+  it("rejects secret-like values in any local string field", () => {
+    const codes = issuesOf((d) => {
+      d.runtimeLocations = ["local"];
+      d.local = { installers: ["password=hunter2value"] };
+    });
+    expect(codes).toContain("manifest_local_secret_like");
   });
 });
