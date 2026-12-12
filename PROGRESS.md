@@ -2,6 +2,12 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-12 — Security review (desktop surface): 0 Critical / 6 High — fix wave queued after fleet lands
+
+- **Review:** `docs/security-review-desktop.md` (18 findings D-01…; tree was moving mid-review, chat provisional). Verified strong: argv spawner, env scrub, loopback+Host guards, Electron sandbox/nav pinning, sanitizeTerminal, textContent-only UI, `pnpm audit --prod` clean.
+- **Highs:** D-01 loopback task/chat execution gated only by public header + arbitrary agentEntry (unsandboxed spawn); D-02 policy fall-through extended to execution endpoints + unpaired skips gate; D-03 approval risk/scope/preview is request-supplied + FIFO-matched (auto trusts `risk:"low"`); D-04 planted in-repo `.agentstore/trust.json` pre-trusts/pre-approves; D-05 device routes lack token-scope checks + bearer resolves creator's newest workspace ignoring token org; D-06 revocation self-asserted header, no proof-of-possession at register.
+- **Fix wave (after owning builders land, per-file):** core per-install token gate for mutating+read routes (Electron bridge/paste prompt for browser shell; entry allowlist roots) · execution endpoints fail-closed on policy + paired-only (dev escape env) · auto mode never trusts request risk · trust moved out of repo (home-keyed by project hash, planted file ignored) · device/policy bearer scoped to token org + agents:read/write scopes · device-token credential upgrade (migration after 0035) · mediums: plan/restricted beats remembered scopes, tree-kill + line caps, https-loopback-only cloud URLs, Electron minimal spawn env. Re-review required before production claim.
+
 ## 2026-12-11 — TS CLI dist packaging fixed (plain-Node harness runs); full verify exit 0
 
 - **Packaging:** runtime-host + sdk-ts gained `tsc` dist builds (`tsconfig.build.json`; runtime-host needs `"paths": {}` override — its dev paths pull arp-spec sources outside rootDir, TS6059); CLI loader prefers built dist entries when running from dist, unchanged src order under tsx/vitest. `pnpm --filter @agentstore/cli build` now chains all three. Verified: clean rebuild → `node packages/cli/dist/cli.js -p …` exit 0 completed + approval exit 3; src-fallback tests green with dists deleted.
