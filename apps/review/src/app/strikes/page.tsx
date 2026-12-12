@@ -170,9 +170,31 @@ export default function StrikesPage() {
             and in the publisher&apos;s own strike list.
           </p>
         ) : listState === "error" ? (
-          <p role="alert">{listMessage}</p>
+          <>
+            <p role="alert">{listMessage}</p>
+            <p>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void loadStrikes()}
+              >
+                Try again
+              </button>
+            </p>
+          </>
         ) : strikes.length === 0 ? (
-          <p>No strikes are listed for reviewers in this deployment.</p>
+          <>
+            <p>No strikes are listed for reviewers in this deployment.</p>
+            <p>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void loadStrikes()}
+              >
+                Refresh strikes
+              </button>
+            </p>
+          </>
         ) : (
           <table className="queue-table">
             <caption>Strikes issued by reviewers</caption>

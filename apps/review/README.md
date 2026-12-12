@@ -7,20 +7,31 @@
 > Reviewers must never see consumer data or publisher secrets; evidence
 > is shown sandboxed and redacted (brief §12.7).
 
-## What this is (D0 shell)
+## What this is
 
-A server-rendered Next.js shell with honest gates and **no fake data**:
+A Next.js review console shell with honest gates and **no fake data**.
+Live data comes from the session-cookie `/dev/v1/review/...` API
+(`src/lib/reviewApi.ts`); when the service is unreachable or a deployment
+has not connected an endpoint, the page says so instead of showing an
+empty list.
 
-- `/` — review queue: states plainly that no queue is connected yet.
-- `/sign-in` — gate page: SSO + hardware-key sign-in is not configured;
-  the button is disabled. D6 wires the IdP and enrollment, checked
-  server-side on every `/dev/v1` review call. There is deliberately no
-  admin-flag or password-only shortcut (roadmap D6 entry gate).
-- `/decisions`, `/appeals`, `/strikes`, `/reports` — placeholder pages
-  with honest empty states; each links back to the queue.
+- `/` — review queue: submitted versions with age, widening and
+  missing-eval flags, and eval scores. Opening a case shows its manifest
+  summary and the decision form; every mutation first prompts for a
+  hardware key (WebAuthn step-up) and server refusals are shown verbatim.
+- `/sign-in` — reviewer session state derived from the service's own
+  refusals. Hardware-key registration opens a plain-language explainer
+  panel first; the browser prompt runs only from its Continue button.
+  There is deliberately no admin-flag or password-only shortcut.
+- `/decisions` — explains that decision history is per-case in the queue
+  (no global list endpoint in this deployment) and links back to it.
+- `/appeals`, `/strikes`, `/reports` — triage lists with honest
+  empty / not-connected / error states. Reports show due dates with an
+  Overdue badge (worded, not color-only) and never show reporter
+  identity.
 
-No cases, counts, SLA figures, or decisions are shown, because none are
-connected. Anything that would imply live data is intentionally absent.
+Counts shown on these pages are derived from the items loaded on that
+page only; nothing implies a live global total.
 
 ## Run
 

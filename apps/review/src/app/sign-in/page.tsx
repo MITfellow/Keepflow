@@ -137,15 +137,22 @@ export default function SignInPage() {
         Use your hardware key
       </h3>
       <p>
-        Your browser will now ask for your security key. Tap yours or
-        choose Windows Hello / Touch ID — AgentStore never sees your key;
-        only its public credential is registered.
+        Nothing happens until you tap <strong>Continue — use hardware
+        key</strong> below. Your browser will then ask for your security
+        key. Tap yours or choose Windows Hello / Touch ID — AgentStore
+        never sees your key; only its public credential is registered.
       </p>
       <ol className="auth-steps">
         <li>Tap your security key, or choose Windows Hello / Touch ID</li>
         <li>Follow your browser&apos;s prompt to finish</li>
         <li>Come back here — we will check your session</li>
       </ol>
+      <p className="hint">
+        Why a hardware key: the service checks this proof server-side on
+        every review mutation, so a stolen password alone is never enough.
+        You can cancel at any point — cancelling enrolls nothing, and you
+        can try again.
+      </p>
       {registerAlert}
       <div className="actions-row">
         <button
@@ -185,7 +192,7 @@ export default function SignInPage() {
   );
 
   return (
-    <div className="page">
+    <div className="page" aria-busy={state === "checking"}>
       <h1>Sign in</h1>
       <p role="status" aria-live="polite">
         {state === "checking" ? "Checking reviewer session…" : ""}
@@ -198,6 +205,31 @@ export default function SignInPage() {
 
       <section className="panel" aria-labelledby="session-heading">
         <h2 id="session-heading">Reviewer session</h2>
+        <p>
+          {state === "checking" ? (
+            <span className="badge">Status: checking your session</span>
+          ) : state === "enrolled" ? (
+            <span className="badge">Status: enrolled — can read the queue</span>
+          ) : state === "not_enrolled" ? (
+            <span className="badge badge-warn">
+              Status: signed in — action needed, hardware key not enrolled
+            </span>
+          ) : state === "sso_required" ? (
+            <span className="badge badge-warn">
+              Status: not a reviewer SSO session
+            </span>
+          ) : state === "hardware_invalid" ? (
+            <span className="badge badge-danger">
+              Status: hardware key rejected — action needed
+            </span>
+          ) : state === "unavailable" ? (
+            <span className="badge badge-warn">Status: unknown — not checked</span>
+          ) : (
+            <span className="badge badge-danger">
+              Status: session check failed
+            </span>
+          )}
+        </p>
         {state === "enrolled" ? (
           <>
             <p>
@@ -207,7 +239,9 @@ export default function SignInPage() {
               server-side per case (for example, widening submissions).
             </p>
             <p>
-              <Link href="/">Go to the review queue</Link>
+              <Link className="btn btn-primary" href="/">
+                Go to the review queue
+              </Link>
             </p>
           </>
         ) : null}

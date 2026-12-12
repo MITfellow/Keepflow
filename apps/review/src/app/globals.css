@@ -596,6 +596,15 @@ a:hover {
   html {
     scroll-behavior: auto;
   }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Auth coherence: one-account note + hardware-key explainer (token-only) */
@@ -651,4 +660,50 @@ a:hover {
   gap: var(--space-2);
   margin: 0;
   padding-left: var(--space-6);
+}
+
+/* UI polish pass — scannability cues. Text-first: every state below is
+   also spelled out in words in the markup, never carried by color alone.
+   Token references only; no new colors. */
+
+/* Derived-at-a-glance counts above a list (badges inside carry the words). */
+.summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+}
+
+/* Page intro that explains the screen's one job before the data. */
+.page-intro {
+  max-width: 65ch;
+  color: var(--text-2);
+  margin: 0 0 var(--space-4);
+}
+
+/* The row whose case is open in the panel below the table. */
+.queue-table tr.is-selected {
+  background: var(--bg-grouped);
+}
+
+/* Overdue report row: edge marker plus the word "Overdue" in the cell. */
+.queue-table tr.is-overdue {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+/* Case heading receives focus when a case is opened from the table. */
+.case-panel h2:focus-visible {
+  outline-offset: 4px;
+}
+
+/* Screen-reader-only clarification appended to visible controls. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

@@ -26,6 +26,13 @@ import {
 
 const STATUSES = ["open", "triaged", "resolved", "dismissed"] as const;
 
+const STATUS_LABELS: Record<(typeof STATUSES)[number], string> = {
+  open: "Open",
+  triaged: "Triaged",
+  resolved: "Resolved",
+  dismissed: "Dismissed",
+};
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Due-cell content: server-computed overdue wins; date is always shown. */
@@ -41,7 +48,7 @@ function reportDueInfo(
   const stillOpen = status === "open" || status === "triaged";
   const overdue =
     report.overdue ?? (stillOpen && due.getTime() < now);
-  if (overdue) return { label: dateLabel, overdue: true };
+  if (overdue) return { label: `Was due ${dateLabel}`, overdue: true };
   if (!stillOpen) return { label: dateLabel, overdue: false };
   const days = Math.max(0, Math.ceil((due.getTime() - now) / DAY_MS));
   return { label: `${dateLabel} · Due in ${days}d`, overdue: false };
@@ -137,12 +144,37 @@ export default function ReportsPage() {
     }
   }
 
+  const now = Date.now();
+  const openCount = items.filter((item) => {
+    const status = item.status ?? "open";
+    return status === "open" || status === "triaged";
+  }).length;
+  const overdueCount = items.filter(
+    (item) => reportDueInfo(item, now).overdue,
+  ).length;
+
   return (
-    <div className="page page-wide">
+    <div className="page page-wide" aria-busy={loading}>
       <h1>Reports</h1>
+      <p className="page-intro">
+        Consumer reports waiting for triage, oldest due dates first in the
+        Due column. Reporter identity is not shown on this page. Saving a
+        status first prompts for your hardware key; cancellations and
+        service refusals are reported plainly and nothing changes.
+      </p>
       <p role="status" aria-live="polite">
         {loading ? "Loading reports…" : ""}
       </p>
+
+      {loading ? (
+        <section className="panel" aria-labelledby="reports-loading-heading">
+          <h2 id="reports-loading-heading">Loading reports</h2>
+          <p className="hint">
+            Nothing is listed until the service responds. A failed load is
+            reported as such — never as an empty list.
+          </p>
+        </section>
+      ) : null}
 
       {notConnected ? (
         <section className="panel" aria-labelledby="reports-404-heading">
@@ -181,6 +213,13 @@ export default function ReportsPage() {
       {error ? (
         <div className="alert" role="alert">
           <p>{error}</p>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void load()}
+          >
+            Try again
+          </button>
         </div>
       ) : null}
 
@@ -192,6 +231,15 @@ export default function ReportsPage() {
               The reports list loaded successfully and no consumer reports
               are waiting for triage.
             </p>
+            <p>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void load()}
+              >
+                Refresh reports
+              </button>
+            </p>
           </section>
         ) : (
           <>
@@ -201,6 +249,18 @@ export default function ReportsPage() {
               </div>
             ) : null}
             {saveMessage ? <p role="status">{saveMessage}</p> : null}
+            <ul className="summary-strip" aria-label="Reports summary">
+              <li>
+                <span className="badge">{openCount} still open</span>
+              </li>
+              {overdueCount > 0 ? (
+                <li>
+                  <span className="badge badge-danger">
+                    {overdueCount} overdue
+                  </span>
+                </li>
+              ) : null}
+            </ul>
             <table className="queue-table">
               <caption>Consumer reports awaiting triage</caption>
               <thead>
@@ -220,7 +280,7 @@ export default function ReportsPage() {
                   const draft = draftStatuses[report.id] ?? current;
                   const due = reportDueInfo(report, Date.now());
                   return (
-                    <tr key={report.id}>
+                    <tr key={report.id} className={due.overdue ? "is-overdue" : undefined}>
                       <td data-label="Agent">{report.agentSlug ?? report.slug ?? "—"}</td>
                       <td data-label="Reason">{report.reason ?? "—"}</td>
                       <td data-label="Details">{report.details ?? "—"}</td>
@@ -241,10 +301,13 @@ export default function ReportsPage() {
                         >
                           {STATUSES.map((status) => (
                             <option key={status} value={status}>
-                              {status}
+                              {STATUS_LABELS[status]}
                             </option>
                           ))}
                         </select>
+                        {draft !== current ? (
+                          <p className="hint">Unsaved change</p>
+                        ) : null}
                       </td>
                       <td data-label="Reported">
                         {report.createdAt
@@ -261,6 +324,7 @@ export default function ReportsPage() {
                         <button
                           type="button"
                           className="btn btn-secondary"
+                          aria-label={`Save status for report on ${report.agentSlug ?? report.slug ?? "this agent"}`}
                           disabled={busyId === report.id}
                           onClick={() => void handleSave(report)}
                         >

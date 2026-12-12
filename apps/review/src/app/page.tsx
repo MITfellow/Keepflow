@@ -10,7 +10,7 @@
  * rollout / guardrail / agent actions.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   HardwareKeyError,
   ReviewApiError,
@@ -90,6 +90,7 @@ export default function QueuePage() {
   const [agentBusy, setAgentBusy] = useState<string | null>(null);
   const [agentResult, setAgentResult] = useState<string | null>(null);
   const [agentError, setAgentError] = useState<string | null>(null);
+  const caseHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -304,14 +305,34 @@ export default function QueuePage() {
     missingEvals.length > 0
       ? `Approve is blocked until mandatory evals run: ${missingEvals.join(", ")}.`
       : null;
+  const wideningCount = items.filter((item) => item.widening).length;
+  const missingEvalCount = items.filter(
+    (item) => (item.missingMandatoryEvals ?? []).length > 0,
+  ).length;
 
   return (
-    <div className="page page-wide">
+    <div className="page page-wide" aria-busy={loading}>
       <h1>Review queue</h1>
+      <p className="page-intro">
+        Submitted agent versions waiting for a reviewer decision. Open a case
+        to read its evidence, then record one decision — every mutation first
+        prompts for your hardware key, and service refusals are shown
+        verbatim.
+      </p>
 
       <p role="status" aria-live="polite">
         {loading ? "Loading the review queue…" : ""}
       </p>
+
+      {loading ? (
+        <section className="panel" aria-labelledby="queue-loading-heading">
+          <h2 id="queue-loading-heading">Loading the review queue</h2>
+          <p className="hint">
+            Nothing is listed until the service responds. A slow or failed
+            load is reported as such — never as an empty queue.
+          </p>
+        </section>
+      ) : null}
 
       {unavailable ? (
         <section className="panel" aria-labelledby="queue-unavailable-heading">
@@ -351,6 +372,11 @@ export default function QueuePage() {
                 ? "Hardware key rejected"
                 : "Hardware key not enrolled"}
           </h2>
+          <p>
+            <span className="badge badge-warn">
+              Action needed before you can review
+            </span>
+          </p>
           <p>
             {gate === "sso_required"
               ? "Your session is not a reviewer SSO session. Sign in through your organization identity provider as a reviewer, then retry. A password-only or admin-flag session is never accepted here."
@@ -396,10 +422,39 @@ export default function QueuePage() {
                 The queue loaded successfully and no agent versions are
                 waiting for review right now.
               </p>
+              <p>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void loadQueue()}
+                >
+                  Refresh queue
+                </button>
+              </p>
             </section>
           ) : (
-            <table className="queue-table">
-              <caption>Submitted agent versions awaiting review</caption>
+            <>
+              <ul className="summary-strip" aria-label="Queue summary">
+                <li>
+                  <span className="badge">{items.length} waiting</span>
+                </li>
+                {wideningCount > 0 ? (
+                  <li>
+                    <span className="badge badge-danger">
+                      {wideningCount} widening — senior tier required
+                    </span>
+                  </li>
+                ) : null}
+                {missingEvalCount > 0 ? (
+                  <li>
+                    <span className="badge badge-warn">
+                      {missingEvalCount} missing mandatory evals
+                    </span>
+                  </li>
+                ) : null}
+              </ul>
+              <table className="queue-table">
+                <caption>Submitted agent versions awaiting review</caption>
               <thead>
                 <tr>
                   <th scope="col">Agent</th>
@@ -413,9 +468,22 @@ export default function QueuePage() {
               </thead>
               <tbody>
                 {items.map((item) => (
-                  <tr key={item.versionId}>
+                  <tr
+                    key={item.versionId}
+                    className={
+                      item.versionId === selectedVersionId
+                        ? "is-selected"
+                        : undefined
+                    }
+                  >
                     <td data-label="Agent">
                       <code>{item.slug}</code>
+                      {item.manifest?.name ?? item.name ? (
+                        <span className="hint">
+                          {" "}
+                          — {item.manifest?.name ?? item.name}
+                        </span>
+                      ) : null}
                     </td>
                     <td data-label="Version">{item.version}</td>
                     <td data-label="Publisher">{item.publisherSlug ?? "—"}</td>
@@ -451,6 +519,11 @@ export default function QueuePage() {
                             ? true
                             : undefined
                         }
+                        aria-label={
+                          item.versionId === selectedVersionId
+                            ? `Open case for ${item.slug} version ${item.version} (currently open below)`
+                            : `Open case for ${item.slug} version ${item.version}`
+                        }
                         onClick={() => {
                           setSelectedVersionId(item.versionId);
                           setDecisionResult(null);
@@ -459,6 +532,9 @@ export default function QueuePage() {
                           setRolloutError(null);
                           setAgentResult(null);
                           setAgentError(null);
+                          requestAnimationFrame(() =>
+                            caseHeadingRef.current?.focus(),
+                          );
                         }}
                       >
                         Open case
@@ -467,7 +543,8 @@ export default function QueuePage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </>
           )}
 
           {selected ? (
@@ -475,7 +552,7 @@ export default function QueuePage() {
               className="panel case-panel"
               aria-labelledby="case-heading"
             >
-              <h2 id="case-heading">
+              <h2 id="case-heading" ref={caseHeadingRef} tabIndex={-1}>
                 Case: <code>{selected.slug}</code> v{selected.version}
               </h2>
               <p className="case-meta">
@@ -538,11 +615,29 @@ export default function QueuePage() {
                 </dd>
               </dl>
 
+              <h3>Version changes</h3>
+              <p className="hint">
+                No diff against the previous version is included with this
+                queue item in this deployment. Judge this version from the
+                manifest summary and eval scores above; nothing is listed
+                here rather than invented.
+              </p>
+
+              <h3>Publisher history</h3>
+              <p className="hint">
+                No publisher history is included with this queue item in this
+                deployment, so none is shown. The publisher for this case is{" "}
+                {selected.publisherSlug ?? "not named in this queue item"}.
+              </p>
+
               <h3>Decision</h3>
               <p className="hint">
                 Every decision first prompts for your hardware key
                 (step-up), then posts to the service. Refusals are shown
-                verbatim.
+                verbatim. If you cancel the hardware-key prompt, nothing is
+                sent and you can try again. The exact action you choose is
+                the button you press below: Approve, Request changes, Reject,
+                or Suspend.
               </p>
               <form
                 className="form-stack"
@@ -603,7 +698,9 @@ export default function QueuePage() {
               ) : null}
 
               {approveDisabledReason ? (
-                <p className="hint">{approveDisabledReason}</p>
+                <p className="hint" id="approve-blocked-reason">
+                  {approveDisabledReason}
+                </p>
               ) : null}
 
               <div className="actions-row">

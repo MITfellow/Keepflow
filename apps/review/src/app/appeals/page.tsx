@@ -83,11 +83,26 @@ export default function AppealsPage() {
   }
 
   return (
-    <div className="page page-wide">
+    <div className="page page-wide" aria-busy={loading}>
       <h1>Appeals</h1>
+      <p className="page-intro">
+        Publisher appeals against strikes. Deciding an appeal first prompts
+        for your hardware key; the reviewer who issued the strike cannot
+        decide it, and the service enforces that server-side.
+      </p>
       <p role="status" aria-live="polite">
         {loading ? "Loading appeals…" : ""}
       </p>
+
+      {loading ? (
+        <section className="panel" aria-labelledby="appeals-loading-heading">
+          <h2 id="appeals-loading-heading">Loading appeals</h2>
+          <p className="hint">
+            Nothing is listed until the service responds. A failed load is
+            reported as such — never as an empty queue.
+          </p>
+        </section>
+      ) : null}
 
       {unavailable ? (
         <section className="panel" aria-labelledby="appeals-unavailable-heading">
@@ -102,6 +117,9 @@ export default function AppealsPage() {
       {error ? (
         <div className="alert" role="alert">
           <p>{error}</p>
+          <button type="button" className="btn btn-secondary" onClick={() => void load()}>
+            Try again
+          </button>
         </div>
       ) : null}
 
@@ -111,6 +129,11 @@ export default function AppealsPage() {
           <p>
             The appeals queue loaded successfully and no publisher appeals are
             waiting for a decision.
+          </p>
+          <p>
+            <button type="button" className="btn btn-secondary" onClick={() => void load()}>
+              Refresh appeals
+            </button>
           </p>
         </section>
       ) : null}
@@ -130,7 +153,7 @@ export default function AppealsPage() {
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item.id}>
+                <tr key={item.id} className={item.id === selectedId ? "is-selected" : undefined}>
                   <td data-label="Agent">{item.agentSlug ?? "—"}</td>
                   <td data-label="Organization">{item.orgId ?? "—"}</td>
                   <td data-label="Appeal">{item.body ?? item.reason ?? "—"}</td>
@@ -143,6 +166,7 @@ export default function AppealsPage() {
                     <button
                       type="button"
                       className="btn btn-secondary"
+                      aria-label={`Decide appeal for ${item.agentSlug ?? "this agent"}${item.id === selectedId ? " (currently open below)" : ""}`}
                       aria-current={item.id === selectedId ? true : undefined}
                       onClick={() => {
                         setSelectedId(item.id);
