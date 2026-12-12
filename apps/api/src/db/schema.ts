@@ -1624,7 +1624,9 @@ export const messages = pgTable(
  * one row per (workspace, public-key fingerprint) — re-registering the
  * same Local Core install upserts the same row. `status` is
  * active | revoked; a revoked row stays revoked on re-register.
- * Only the public-key fingerprint is stored, never any private key.
+ * Only the public-key fingerprint, its SPKI encoding, and the
+ * SHA-256 of the issued device token are stored — never any
+ * private key or plaintext token (D-06, migration 0036).
  */
 export const devices = pgTable(
   "devices",
@@ -1639,11 +1641,20 @@ export const devices = pgTable(
     coreVersion: text("core_version"),
     publicKeyFingerprint: text("public_key_fingerprint").notNull(),
     status: text("status").notNull().default("active"), // active | revoked
+    // D-06 device credentials (migration 0036): SHA-256 hex of the
+    // PoP-issued device token (token itself shown once at register)
+    // and the base64 DER SPKI that proved possession. NULL on legacy
+    // pre-0036 rows until a valid-PoP re-register adopts both.
+    tokenHash: text("token_hash"),
+    publicKeySpki: text("public_key_spki"),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
     unique("devices_workspace_fingerprint_unique").on(table.workspaceId, table.publicKeyFingerprint),
     index("devices_workspace_created_idx").on(table.workspaceId, table.createdAt.desc()),
+    uniqueIndex("devices_token_hash_idx")
+      .on(table.tokenHash)
+      .where(sql`${table.tokenHash} IS NOT NULL`),
   ],
 );

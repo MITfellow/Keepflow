@@ -4,7 +4,8 @@
  * OS temp dir. No network beyond 127.0.0.1, no sleeps, no shared state
  * between tests (each test starts its own core unless noted).
  */
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +18,9 @@ import {
   DeviceIdentityError,
   ensureDeviceIdentity,
   persistDeviceId,
+  publicKeySpkiBase64,
+  readDeviceToken,
+  signRegisterChallenge,
 } from "../src/identity.js";
 import { createLocalCoreServer } from "../src/server.js";
 import {
@@ -104,7 +108,11 @@ interface RecordedCloudRequest {
   authorization: string | undefined;
   body?: string;
   deviceIdHeader?: string;
+  deviceTokenHeader?: string;
 }
+
+/** Fixed D-06 device token the stub cloud issues in dedicated tests. */
+const STUB_DEVICE_TOKEN = "cd".repeat(32);
 
 /** Fixed device id the stub cloud hands back on every register (upsert echo). */
 const STUB_DEVICE_ID = "12345678-1234-4234-8234-123456789abc";
@@ -154,6 +162,9 @@ async function startStubCloud(): Promise<StubCloud> {
         ...(bodyText.length > 0 ? { body: bodyText } : {}),
         ...(typeof req.headers["x-agentstore-device-id"] === "string"
           ? { deviceIdHeader: req.headers["x-agentstore-device-id"] }
+          : {}),
+        ...(typeof req.headers["x-agentstore-device-token"] === "string"
+          ? { deviceTokenHeader: req.headers["x-agentstore-device-token"] }
           : {}),
       });
       const pathname = (req.url ?? "").split("?")[0];
@@ -1258,6 +1269,35 @@ describe("device identity (C-2 v1)", () => {
     expect((err as DeviceIdentityError).code).toBe("device_identity_failed");
     expect(String((err as Error).message)).not.toContain("not-a-real-key-sentinel");
   });
+
+  it("D-06: signRegisterChallenge verifies against the exported SPKI (roundtrip)", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "as-device-pop-"));
+    trackCleanup(async () => {
+      await rm(rootDir, { recursive: true, force: true });
+    });
+    const dataDir = path.join(rootDir, "data");
+    const identity = await ensureDeviceIdentity(dataDir);
+
+    const spkiBase64 = publicKeySpkiBase64(identity);
+    const der = Buffer.from(spkiBase64, "base64");
+    // The exported SPKI hashes to the identity fingerprint…
+    expect(createHash("sha256").update(der).digest("hex")).toBe(identity.fingerprint);
+    // …and a signature over the register challenge verifies with it,
+    // while a tampered challenge does not.
+    const issuedAt = "2026-12-12T00:00:00.000Z";
+    const signature = signRegisterChallenge(identity, identity.fingerprint, issuedAt);
+    const publicKey = createPublicKey({ key: der, format: "der", type: "spki" });
+    const payload = Buffer.from(
+      `agentstore-device-register:${identity.fingerprint}:${issuedAt}`,
+      "utf8",
+    );
+    expect(verify(null, payload, publicKey, Buffer.from(signature, "base64"))).toBe(true);
+    const tampered = Buffer.from(
+      `agentstore-device-register:${identity.fingerprint}:2026-12-12T00:01:00.000Z`,
+      "utf8",
+    );
+    expect(verify(null, tampered, publicKey, Buffer.from(signature, "base64"))).toBe(false);
+  });
 });
 
 describe("device registration + revocation gate (C-2 v1)", () => {
@@ -1310,6 +1350,99 @@ describe("device registration + revocation gate (C-2 v1)", () => {
     expect(device["state"]).toBe("registration_failed");
     expect(device["deviceId"]).toBeUndefined();
     expect(device["fingerprint"]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("D-06: register 409 fingerprint_key_mismatch: pair still 200, status device.state is registration_failed", async () => {
+    const stub = await startStubCloud();
+    stub.setRegisterResponse(409, {
+      error: { code: "fingerprint_key_mismatch", message: "This device fingerprint is already registered with a different key." },
+    });
+    const core = await startCore();
+    const pairRes = await pairOk(core, "mismatch-token", stub.baseUrl);
+    expect(pairRes.status).toBe(200);
+    expect(stub.registerRequests()).toHaveLength(1);
+
+    const device = await statusDevice(core);
+    expect(device["state"]).toBe("registration_failed");
+    expect(device["deviceId"]).toBeUndefined();
+  });
+
+  it("D-06: register sends SPKI + issuedAt + a signature that verifies against that SPKI", async () => {
+    const stub = await startStubCloud();
+    const core = await startCore();
+    expect((await pairOk(core, "pop-token", stub.baseUrl)).status).toBe(200);
+
+    const registers = stub.registerRequests();
+    expect(registers).toHaveLength(1);
+    const body = JSON.parse(registers[0]?.body ?? "{}") as Record<string, unknown>;
+    const spki = body["publicKeySpki"];
+    const issuedAt = body["issuedAt"];
+    const signature = body["signature"];
+    const fingerprint = body["publicKeyFingerprint"];
+    expect(typeof spki).toBe("string");
+    expect((spki as string).length).toBeLessThanOrEqual(600);
+    expect(typeof issuedAt).toBe("string");
+    expect(Number.isNaN(Date.parse(issuedAt as string))).toBe(false);
+    expect(typeof signature).toBe("string");
+
+    const der = Buffer.from(spki as string, "base64");
+    expect(createHash("sha256").update(der).digest("hex")).toBe(fingerprint);
+    const publicKey = createPublicKey({ key: der, format: "der", type: "spki" });
+    const payload = Buffer.from(
+      `agentstore-device-register:${fingerprint as string}:${issuedAt as string}`,
+      "utf8",
+    );
+    expect(verify(null, payload, publicKey, Buffer.from(signature as string, "base64"))).toBe(true);
+  });
+
+  it("D-06: a stub-issued deviceToken is persisted to device-token.txt (0600 where POSIX) and read back", async () => {
+    const stub = await startStubCloud();
+    stub.setRegisterResponse(201, {
+      deviceId: STUB_DEVICE_ID,
+      status: "active",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      lastSeenAt: new Date().toISOString(),
+      deviceToken: STUB_DEVICE_TOKEN,
+    });
+    const core = await startCore();
+    expect((await pairOk(core, "device-token-token", stub.baseUrl)).status).toBe(200);
+
+    const onDisk = await readFile(path.join(core.dataDir, "device-token.txt"), "utf8");
+    expect(onDisk.trim()).toBe(STUB_DEVICE_TOKEN);
+    expect(await readDeviceToken(core.dataDir)).toBe(STUB_DEVICE_TOKEN);
+    if (process.platform !== "win32") {
+      const info = await stat(path.join(core.dataDir, "device-token.txt"));
+      expect(info.mode & 0o777).toBe(0o600);
+    }
+    // …and never leaks into status.
+    const device = await statusDevice(core);
+    expect(device["state"]).toBe("registered");
+    const statusRes = await rawRequest(core.port, { path: "/v1/status" });
+    expect(statusRes.text).not.toContain(STUB_DEVICE_TOKEN);
+  });
+
+  it("D-06: policy fetch sends x-agentstore-device-token from the persisted file (plus the device id)", async () => {
+    const stub = await startStubCloud();
+    stub.setRegisterResponse(201, {
+      deviceId: STUB_DEVICE_ID,
+      status: "active",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      lastSeenAt: new Date().toISOString(),
+      deviceToken: STUB_DEVICE_TOKEN,
+    });
+    const core = await startCore();
+    expect((await pairOk(core, "policy-header-token", stub.baseUrl)).status).toBe(200);
+
+    // The agents proxy refreshes policy before proxying — that fetch
+    // (after registration persisted the token) must carry both headers.
+    const res = await rawRequest(core.port, { path: "/v1/agents" });
+    expect(res.status).toBe(200);
+    const policyReqs = stub.requests.filter((r) => r.url.split("?")[0] === "/v1/devices/policy");
+    const last = policyReqs.at(-1);
+    expect(last?.deviceTokenHeader).toBe(STUB_DEVICE_TOKEN);
+    expect(last?.deviceIdHeader).toBe(STUB_DEVICE_ID);
   });
 
   it("policy deviceStatus revoked: GET /v1/agents is 403 device_revoked and status passes deviceStatus through", async () => {

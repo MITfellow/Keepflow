@@ -28,7 +28,15 @@ import { hostname } from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 
-import { ensureDeviceIdentity, persistDeviceId, type DeviceIdentity } from "./identity.js";
+import {
+  ensureDeviceIdentity,
+  persistDeviceId,
+  persistDeviceToken,
+  publicKeySpkiBase64,
+  readDeviceToken,
+  signRegisterChallenge,
+  type DeviceIdentity,
+} from "./identity.js";
 
 import type { LocalCoreConfig } from "./config.js";
 import { normalizeCloudBaseUrl } from "./config.js";
@@ -310,6 +318,12 @@ async function fetchDevicePolicyState(
   cloudBaseUrl: string,
   deviceId?: string,
 ): Promise<DevicePolicyGateState> {
+  // D-06: the PoP-issued device token (when this install has one
+  // persisted) authenticates the device to the cloud; the device id
+  // header rides along as before. Missing token file (pre-upgrade
+  // install) → no device-token header; the next register call on
+  // the pair/startup path issues one automatically.
+  const deviceToken = await readDeviceToken(store.dataDir).catch(() => null);
   let response: Response;
   try {
     response = await fetch(`${cloudBaseUrl}/v1/devices/policy`, {
@@ -320,6 +334,7 @@ async function fetchDevicePolicyState(
         // C-2 v1: when this install has a registered device id, the
         // cloud answers with its status (and touches last-seen).
         ...(deviceId !== undefined ? { "x-agentstore-device-id": deviceId } : {}),
+        ...(deviceToken !== null ? { "x-agentstore-device-token": deviceToken } : {}),
       },
       signal: AbortSignal.timeout(POLICY_FETCH_TIMEOUT_MS),
       redirect: "manual",
@@ -500,7 +515,9 @@ export function createLocalCoreServer(
    * (identity load, network, non-2xx, malformed body, persist error)
    * lands in `device.state = "registration_failed"` and is retried on
    * the next pair/startup. The private key never leaves this machine;
-   * only its public fingerprint is sent. Pairing already succeeded
+   * D-06 sends the public SPKI + a proof-of-possession signature,
+   * and persists the returned device token (0600, never logged).
+   * Pairing already succeeded
    * by the time this runs on the pair path, so a registration failure
    * cannot refuse a pairing the policy gate allowed.
    */
@@ -515,6 +532,13 @@ export function createLocalCoreServer(
           .replace(/\s+/g, " ")
           .trim()
           .slice(0, 120) || "local-core";
+      // D-06 proof of possession: canonical SPKI + a signature over
+      // `agentstore-device-register:<fingerprint>:<issuedAt>` made
+      // with the stored private key (which never leaves this
+      // machine). Throws DeviceIdentityError → registration_failed.
+      const issuedAt = new Date().toISOString();
+      const publicKeySpki = publicKeySpkiBase64(deviceIdentity);
+      const signature = signRegisterChallenge(deviceIdentity, deviceIdentity.fingerprint, issuedAt);
       let response: Response;
       try {
         response = await fetch(`${cloudBaseUrl}/v1/devices/register`, {
@@ -530,6 +554,9 @@ export function createLocalCoreServer(
             arch: process.arch,
             coreVersion: LOCAL_CORE_VERSION,
             publicKeyFingerprint: deviceIdentity.fingerprint,
+            publicKeySpki,
+            issuedAt,
+            signature,
           }),
           signal: AbortSignal.timeout(DEVICE_REGISTER_TIMEOUT_MS),
           redirect: "manual",
@@ -558,6 +585,15 @@ export function createLocalCoreServer(
       if (typeof newDeviceId !== "string" || newDeviceId.length === 0) {
         deviceRegistrationState = "registration_failed";
         return;
+      }
+      // D-06: on a first issuance the cloud returns the plaintext
+      // device token exactly once — persist it (0600) BEFORE the
+      // device-id write, since a lost token can never be re-shown
+      // (later registers answer deviceToken:null). The token itself
+      // is never logged.
+      const issuedDeviceToken = (parsed as Record<string, unknown>)["deviceToken"];
+      if (typeof issuedDeviceToken === "string" && issuedDeviceToken.length > 0) {
+        await persistDeviceToken(config.dataDir, issuedDeviceToken);
       }
       deviceIdentity = await persistDeviceId(config.dataDir, newDeviceId);
       await store.setDeviceId(newDeviceId);

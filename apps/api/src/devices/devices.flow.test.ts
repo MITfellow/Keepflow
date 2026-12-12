@@ -1,3 +1,4 @@
+import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { buildApp, configFromEnv } from "../index.js";
@@ -27,12 +28,61 @@ import { mintToken } from "../orgs/tokens.js";
  * organizationId to the org-linked workspace (two workspaces, two
  * orgs), read-only tokens cannot register, unlinked-org tokens are
  * 403 token_workspace_mismatch. Session flows unchanged.
+ *
+ * D-06 proof of possession: registration now requires a real
+ * Ed25519 SPKI + signature (missing/bad/stale proof → 422,
+ * fingerprint≠SPKI hash → 422, different key bound to an existing
+ * fingerprint → 409 fingerprint_key_mismatch); a valid first
+ * registration issues a device token once (only its SHA-256 is
+ * stored) and a same-key re-register returns deviceToken null.
+ * Legacy rows (SPKI/token null) adopt key+token on a valid-PoP
+ * re-register. Policy device auth follows the device token: an
+ * `x-agentstore-device-id` header WITHOUT the token is now 401
+ * device_token_invalid (intentional pin change from the pre-D-06
+ * "unknown" answer), and a revoked device's valid-PoP re-register
+ * is 200 {status:"revoked", deviceToken:null} (intentional pin
+ * change from the pre-D-06 201). Test keys are throwaway in-memory
+ * Ed25519 keypairs generated per run — never persisted or committed.
+ *
  * Skipped honestly when DATABASE_URL is unset.
  */
 const url = process.env.DATABASE_URL;
 const describeDb = url ? describe : describe.skip;
 
-const FP_A = "a".repeat(64);
+interface TestDeviceKey {
+  privateKey: KeyObject;
+  publicKeySpki: string;
+  fingerprint: string;
+}
+
+function makeDeviceKey(): TestDeviceKey {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const der = publicKey.export({ type: "spki", format: "der" });
+  return {
+    privateKey,
+    publicKeySpki: der.toString("base64"),
+    fingerprint: createHash("sha256").update(der).digest("hex"),
+  };
+}
+
+/** D-06 PoP fields for a key, correctly signed over fingerprint+issuedAt. */
+function popFields(key: TestDeviceKey, issuedAt: string = new Date().toISOString()) {
+  const signature = sign(
+    null,
+    Buffer.from(`agentstore-device-register:${key.fingerprint}:${issuedAt}`, "utf8"),
+    key.privateKey,
+  ).toString("base64");
+  return { publicKeySpki: key.publicKeySpki, issuedAt, signature };
+}
+
+const keyA = makeDeviceKey();
+const keyCA = makeDeviceKey();
+const keyCB = makeDeviceKey();
+const keyD = makeDeviceKey();
+const keyMismatch = makeDeviceKey();
+const keyLegacy = makeDeviceKey();
+
+const FP_A = keyA.fingerprint;
 const FP_UNKNOWN_UUID = "99999999-9999-4999-8999-999999999999";
 
 describeDb("devices (live DB)", () => {
@@ -43,6 +93,7 @@ describeDb("devices (live DB)", () => {
   let cookieB = "";
   let workspaceA = "";
   let deviceId = "";
+  let issuedTokenA = "";
   // D-05 bearer fixtures (user C, two workspaces / two orgs).
   const orgIds: string[] = [];
   let bearerEmailC = "";
@@ -55,12 +106,13 @@ describeDb("devices (live DB)", () => {
   let deviceIdC_A = "";
   let deviceIdC_B = "";
 
-  const registerPayload = (overrides: Record<string, unknown> = {}) => ({
+  const registerPayload = (key: TestDeviceKey = keyA, overrides: Record<string, unknown> = {}) => ({
     name: "Test Laptop",
     os: "win32",
     arch: "x64",
     coreVersion: "0.1.0",
-    publicKeyFingerprint: FP_A,
+    publicKeyFingerprint: key.fingerprint,
+    ...popFields(key),
     ...overrides,
   });
 
@@ -140,7 +192,75 @@ describeDb("devices (live DB)", () => {
     const res = await app.inject({
       method: "POST",
       url: "/v1/devices/register",
-      payload: registerPayload({ publicKeyFingerprint: "not-hex-zzzz" }),
+      payload: registerPayload(keyA, { publicKeyFingerprint: "not-hex-zzzz" }),
+      headers: { cookie: cookieA },
+    });
+    expect(res.statusCode).toBe(422);
+    expect((res.json() as { error: { code: string } }).error.code).toBe("validation_error");
+  });
+
+  it("D-06: register without signature fields is 422 validation_error", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: {
+        name: "Test Laptop",
+        os: "win32",
+        arch: "x64",
+        coreVersion: "0.1.0",
+        publicKeyFingerprint: FP_A,
+      },
+      headers: { cookie: cookieA },
+    });
+    expect(res.statusCode).toBe(422);
+    expect((res.json() as { error: { code: string } }).error.code).toBe("validation_error");
+  });
+
+  it("D-06: register with a bad signature is 422 validation_error", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: registerPayload(keyA, { signature: Buffer.alloc(64, 7).toString("base64") }),
+      headers: { cookie: cookieA },
+    });
+    expect(res.statusCode).toBe(422);
+    expect((res.json() as { error: { code: string } }).error.code).toBe("validation_error");
+  });
+
+  it("D-06: fingerprint that is not the SHA-256 of the presented SPKI is 422", async () => {
+    const issuedAt = new Date().toISOString();
+    // Sign correctly over the OTHER fingerprint with keyA, but present
+    // keyA's SPKI: only the hash-equality check can reject this.
+    const signature = sign(
+      null,
+      Buffer.from(`agentstore-device-register:${keyCA.fingerprint}:${issuedAt}`, "utf8"),
+      keyA.privateKey,
+    ).toString("base64");
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: {
+        name: "Test Laptop",
+        os: "win32",
+        arch: "x64",
+        coreVersion: "0.1.0",
+        publicKeyFingerprint: keyCA.fingerprint,
+        publicKeySpki: keyA.publicKeySpki,
+        issuedAt,
+        signature,
+      },
+      headers: { cookie: cookieA },
+    });
+    expect(res.statusCode).toBe(422);
+    expect((res.json() as { error: { code: string } }).error.code).toBe("validation_error");
+  });
+
+  it("D-06: stale issuedAt (>5min) is 422 even with a valid signature", async () => {
+    const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: registerPayload(keyA, popFields(keyA, stale)),
       headers: { cookie: cookieA },
     });
     expect(res.statusCode).toBe(422);
@@ -157,6 +277,7 @@ describeDb("devices (live DB)", () => {
     expect(res.statusCode).toBe(201);
     const body = res.json() as {
       deviceId: string; status: string; createdAt: string; updatedAt: string; lastSeenAt: string | null;
+      deviceToken: string | null;
     };
     expect(body.deviceId).toBeTruthy();
     deviceId = body.deviceId;
@@ -164,6 +285,17 @@ describeDb("devices (live DB)", () => {
     expect(body.createdAt).toBeTruthy();
     expect(body.updatedAt).toBeTruthy();
     expect(body.lastSeenAt).toBeTruthy();
+    // D-06: first registration issues the device token exactly once…
+    expect(body.deviceToken).toMatch(/^[0-9a-f]{64}$/);
+    issuedTokenA = body.deviceToken as string;
+    // …and only its SHA-256 (never the plaintext) plus the proven
+    // SPKI are stored.
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    const [row] = await db.select().from(devices).where(eq(devices.id, deviceId));
+    expect(row?.tokenHash).toBe(createHash("sha256").update(issuedTokenA, "utf8").digest("hex"));
+    expect(row?.tokenHash).not.toBe(issuedTokenA);
+    expect(row?.publicKeySpki).toBe(keyA.publicKeySpki);
   });
 
   it("re-register same fingerprint: same deviceId, refreshed fields, lastSeen advances, total still 1", async () => {
@@ -173,12 +305,14 @@ describeDb("devices (live DB)", () => {
     const res = await app.inject({
       method: "POST",
       url: "/v1/devices/register",
-      payload: registerPayload({ name: "Renamed Laptop", coreVersion: "0.2.0" }),
+      payload: registerPayload(keyA, { name: "Renamed Laptop", coreVersion: "0.2.0" }),
       headers: { cookie: cookieA },
     });
     expect(res.statusCode).toBe(201);
-    const body = res.json() as { deviceId: string; lastSeenAt: string | null };
+    const body = res.json() as { deviceId: string; lastSeenAt: string | null; deviceToken: string | null };
     expect(body.deviceId).toBe(deviceId);
+    // D-06: same-key re-register never re-issues the token.
+    expect(body.deviceToken).toBeNull();
     expect(body.lastSeenAt).not.toBeNull();
     expect(Date.parse(body.lastSeenAt as string)).toBeGreaterThan(past.getTime());
 
@@ -209,14 +343,14 @@ describeDb("devices (live DB)", () => {
     expect(res.json()).not.toHaveProperty("deviceStatus");
   });
 
-  it("policy with an unknown device header answers deviceStatus unknown (no error)", async () => {
+  it("D-06: policy with a device-id header but NO device token is 401 device_token_invalid (pin change)", async () => {
     const res = await app.inject({
       method: "GET",
       url: "/v1/devices/policy",
       headers: { cookie: cookieA, "x-agentstore-device-id": FP_UNKNOWN_UUID },
     });
-    expect(res.statusCode).toBe(200);
-    expect((res.json() as { deviceStatus?: string }).deviceStatus).toBe("unknown");
+    expect(res.statusCode).toBe(401);
+    expect((res.json() as { error: { code: string } }).error.code).toBe("device_token_invalid");
   });
 
   it("policy with the known active device answers deviceStatus active and touches last_seen_at", async () => {
@@ -226,7 +360,11 @@ describeDb("devices (live DB)", () => {
     const res = await app.inject({
       method: "GET",
       url: "/v1/devices/policy",
-      headers: { cookie: cookieA, "x-agentstore-device-id": deviceId },
+      headers: {
+        cookie: cookieA,
+        "x-agentstore-device-id": deviceId,
+        "x-agentstore-device-token": issuedTokenA,
+      },
     });
     expect(res.statusCode).toBe(200);
     expect((res.json() as { deviceStatus?: string }).deviceStatus).toBe("active");
@@ -282,7 +420,11 @@ describeDb("devices (live DB)", () => {
     const res = await app.inject({
       method: "GET",
       url: "/v1/devices/policy",
-      headers: { cookie: cookieA, "x-agentstore-device-id": deviceId },
+      headers: {
+        cookie: cookieA,
+        "x-agentstore-device-id": deviceId,
+        "x-agentstore-device-token": issuedTokenA,
+      },
     });
     expect(res.statusCode).toBe(200);
     expect((res.json() as { deviceStatus?: string }).deviceStatus).toBe("revoked");
@@ -299,10 +441,72 @@ describeDb("devices (live DB)", () => {
       payload: registerPayload(),
       headers: { cookie: cookieA },
     });
-    expect(res.statusCode).toBe(201);
-    const body = res.json() as { deviceId: string; status: string };
+    // D-06 pin change: valid-PoP re-register of a revoked device is
+    // 200 {status:"revoked", deviceToken:null}, never a resurrection.
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { deviceId: string; status: string; deviceToken: string | null };
     expect(body.deviceId).toBe(deviceId);
     expect(body.status).toBe("revoked");
+    expect(body.deviceToken).toBeNull();
+  });
+
+  it("D-06: different key bound to an existing fingerprint is 409 fingerprint_key_mismatch", async () => {
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    // Corrupt/legacy row: fingerprint is keyMismatch's, but the stored
+    // SPKI is keyA's — a valid PoP from keyMismatch must not repoint it.
+    await db.insert(devices).values({
+      workspaceId: workspaceA,
+      name: "Mismatch Laptop",
+      os: "win32",
+      arch: "x64",
+      publicKeyFingerprint: keyMismatch.fingerprint,
+      publicKeySpki: keyA.publicKeySpki,
+      status: "active",
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: registerPayload(keyMismatch),
+      headers: { cookie: cookieA },
+    });
+    expect(res.statusCode).toBe(409);
+    expect((res.json() as { error: { code: string } }).error.code).toBe("fingerprint_key_mismatch");
+  });
+
+  it("D-06: legacy row (SPKI/token null) adopts the proven key and issues a token on valid-PoP re-register", async () => {
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    const [legacy] = await db
+      .insert(devices)
+      .values({
+        workspaceId: workspaceA,
+        name: "Legacy Laptop",
+        os: "win32",
+        arch: "x64",
+        publicKeyFingerprint: keyLegacy.fingerprint,
+        publicKeySpki: null,
+        tokenHash: null,
+        status: "active",
+      })
+      .returning({ id: devices.id });
+    if (!legacy) throw new Error("legacy insert failed");
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: registerPayload(keyLegacy),
+      headers: { cookie: cookieA },
+    });
+    expect(res.statusCode).toBe(201);
+    const body = res.json() as { deviceId: string; deviceToken: string | null };
+    expect(body.deviceId).toBe(legacy.id);
+    expect(body.deviceToken).toMatch(/^[0-9a-f]{64}$/);
+    const [row] = await db.select().from(devices).where(eq(devices.id, legacy.id));
+    expect(row?.publicKeySpki).toBe(keyLegacy.publicKeySpki);
+    expect(row?.tokenHash).toBe(
+      createHash("sha256").update(body.deviceToken as string, "utf8").digest("hex"),
+    );
   });
 
   it("D-05 setup: user C with two workspaces linked to two orgs, plus minted tokens", async () => {
@@ -390,7 +594,7 @@ describeDb("devices (live DB)", () => {
     const regA = await app.inject({
       method: "POST",
       url: "/v1/devices/register",
-      payload: registerPayload({ name: "C Laptop A", publicKeyFingerprint: "c".repeat(64) }),
+      payload: registerPayload(keyCA, { name: "C Laptop A" }),
       headers: { authorization: `Bearer ${tokenCWriteA}` },
     });
     expect(regA.statusCode).toBe(201);
@@ -400,7 +604,7 @@ describeDb("devices (live DB)", () => {
     const regB = await app.inject({
       method: "POST",
       url: "/v1/devices/register",
-      payload: registerPayload({ name: "C Laptop B", publicKeyFingerprint: "b".repeat(64) }),
+      payload: registerPayload(keyCB, { name: "C Laptop B" }),
       headers: { authorization: `Bearer ${tokenCWriteB}` },
     });
     expect(regB.statusCode).toBe(201);
@@ -474,7 +678,7 @@ describeDb("devices (live DB)", () => {
     const reg = await app.inject({
       method: "POST",
       url: "/v1/devices/register",
-      payload: registerPayload({ publicKeyFingerprint: "d".repeat(64) }),
+      payload: registerPayload(keyCB),
       headers: { authorization: `Bearer ${tokenCReadB}` },
     });
     expect(reg.statusCode).toBe(403);
@@ -540,7 +744,7 @@ describeDb("devices (live DB)", () => {
     const reg = await app.inject({
       method: "POST",
       url: "/v1/devices/register",
-      payload: registerPayload({ name: "D Laptop", publicKeyFingerprint: "e".repeat(64) }),
+      payload: registerPayload(keyD, { name: "D Laptop" }),
       headers: { authorization: `Bearer ${tokenD}` },
     });
     expect(reg.statusCode).toBe(201);

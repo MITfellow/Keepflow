@@ -6,7 +6,13 @@ import { workspaceMembers, workspaces } from "../db/schema.js";
 import { requireAuth } from "../auth.js";
 import { extractBearerToken, requiredScopesFor, type DevTokenPrincipal } from "../auth/devTokenAuth.js";
 import { verifyToken } from "../orgs/tokens.js";
-import { listDevices, registerDevice, revokeDevice } from "../devices/service.js";
+import {
+  DeviceProofError,
+  FingerprintKeyMismatchError,
+  listDevices,
+  registerDevice,
+  revokeDevice,
+} from "../devices/service.js";
 import { ErrorBodySchema, errorResponses } from "../openapi.js";
 
 /**
@@ -40,6 +46,14 @@ const RegisterDeviceSchema = z.object({
     .min(16)
     .max(128)
     .regex(/^[0-9a-f]+$/i, "publicKeyFingerprint must be hex"),
+  // D-06 proof of possession: base64 DER SPKI of the install's
+  // Ed25519 public key, the ISO datetime the proof was made at, and
+  // the base64 Ed25519 signature over
+  // `agentstore-device-register:<fingerprint>:<issuedAt>` (verified
+  // in the service). Missing/invalid proof fields are a 422.
+  publicKeySpki: z.string().trim().min(1).max(600),
+  issuedAt: z.string().trim().min(1).max(64),
+  signature: z.string().trim().min(1).max(512),
 });
 
 const DeviceOut = {
@@ -70,13 +84,16 @@ const DeviceOut = {
 
 const RegisterDeviceOut = {
   type: "object",
-  required: ["deviceId", "status", "createdAt", "updatedAt", "lastSeenAt"],
+  required: ["deviceId", "status", "createdAt", "updatedAt", "lastSeenAt", "deviceToken"],
   properties: {
     deviceId: { type: "string" },
     status: { type: "string" },
     createdAt: { type: "string" },
     updatedAt: { type: "string" },
     lastSeenAt: { type: ["string", "null"] },
+    // D-06: plaintext device token, non-null only on the response
+    // that first issues it; null on touch/re-register/revoked.
+    deviceToken: { type: ["string", "null"] },
   },
 } as const;
 
@@ -245,7 +262,9 @@ export function registerDeviceRoutes(app: FastifyInstance, databaseUrl: string |
     "/v1/devices/register",
     {
       preHandler: deviceAuth,
-      schema: { response: { 201: RegisterDeviceOut, 422: ErrorBodySchema, ...errorResponses } },
+      schema: {
+        response: { 200: RegisterDeviceOut, 201: RegisterDeviceOut, 422: ErrorBodySchema, ...errorResponses },
+      },
     },
     async (req, reply) => {
       const ctx = await resolveWorkspace(req, reply);
@@ -254,11 +273,29 @@ export function registerDeviceRoutes(app: FastifyInstance, databaseUrl: string |
       if (!parsed.success) {
         return err(reply, 422, "validation_error", "Check the device registration fields.");
       }
-      const device = await registerDevice(ctx.db, {
-        workspaceId: ctx.workspaceId,
-        ...parsed.data,
-      });
-      return reply.status(201).send(device);
+      try {
+        const device = await registerDevice(ctx.db, {
+          workspaceId: ctx.workspaceId,
+          ...parsed.data,
+        });
+        // D-06: a revoked device re-registering with a valid proof is
+        // 200 {status:"revoked", deviceToken:null} — acknowledged,
+        // never resurrected. Active create/touch stays 201.
+        return reply.status(device.status === "revoked" ? 200 : 201).send(device);
+      } catch (e) {
+        if (e instanceof DeviceProofError) {
+          return err(reply, 422, "validation_error", "Check the device registration proof.");
+        }
+        if (e instanceof FingerprintKeyMismatchError) {
+          return err(
+            reply,
+            409,
+            "fingerprint_key_mismatch",
+            "This device fingerprint is already registered with a different key.",
+          );
+        }
+        throw e;
+      }
     },
   );
 

@@ -6,9 +6,8 @@ import { requireAuth } from "../auth.js";
 import { extractBearerToken, requiredScopesFor, type DevTokenPrincipal } from "../auth/devTokenAuth.js";
 import { verifyToken } from "../orgs/tokens.js";
 import { getWorkspacePolicyState } from "../kernel/policy.js";
-import { getDeviceStatus, touchDeviceLastSeen } from "../devices/service.js";
+import { getDeviceByTokenHash, hashDeviceToken, touchDeviceLastSeen } from "../devices/service.js";
 import { errorResponses } from "../openapi.js";
-import { z } from "zod";
 
 /**
  * Device revocation policy (ADR-0020 v1): `GET /v1/devices/policy`
@@ -49,10 +48,10 @@ const DevicePolicyOut = {
     killSwitchEnabled: { type: "boolean" },
     fetchedAt: { type: "string" },
     ttlSeconds: { type: "integer" },
-    // C-2 (ADR-0020 follow-on): present only when the caller sent
-    // `x-agentstore-device-id` — "active" | "revoked" for a device in
-    // this workspace, "unknown" for any other id (old core / register
-    // race). Omitted entirely for callers without the header.
+    // C-2 + D-06: present only when the caller authenticated a
+    // device with `x-agentstore-device-token` — "active" | "revoked"
+    // for that device. Omitted entirely for callers presenting no
+    // device credential (back-compat pin).
     deviceStatus: { type: "string" },
   },
 } as const;
@@ -201,35 +200,46 @@ export function registerDevicePolicyRoutes(app: FastifyInstance, databaseUrl: st
       if (!ctx) return;
       const state = await getWorkspacePolicyState(ctx.db, ctx.workspaceId);
       if (!state) return err(reply, 404, "not_found", "No workspace found.");
-      // C-2 device status (ADR-0020 follow-on): optional
-      // `x-agentstore-device-id` header. Known device in this
-      // workspace → touch last_seen (awaited so the stamp is durable
+      // D-06 device credential: `x-agentstore-device-token` (the PoP-
+      // issued per-device token) authenticates the device. Its
+      // SHA-256 resolves the device row globally: unknown token →
+      // 401 device_token_invalid; a token from another workspace →
+      // 403 device_token_mismatch; a match → deviceStatus from the
+      // row + last_seen touch (awaited so the stamp is durable
       // before we answer, but ANY touch failure is swallowed — a
-      // stale stamp must never fail a policy read) and report its
-      // status. Unknown/malformed id → "unknown", never an error
-      // (old cores and the self-register race must not break).
-      // Absent header → no deviceStatus field (back-compat).
-      const deviceHeader = req.headers["x-agentstore-device-id"];
-      let deviceStatus: "active" | "revoked" | "unknown" | undefined;
-      if (typeof deviceHeader === "string" && deviceHeader.trim().length > 0) {
-        const deviceId = deviceHeader.trim();
-        if (z.string().uuid().safeParse(deviceId).success) {
-          const known = await getDeviceStatus(ctx.db, {
-            workspaceId: ctx.workspaceId,
-            deviceId,
-          }).catch(() => null);
-          if (known) {
-            deviceStatus = known.status;
-            await touchDeviceLastSeen(ctx.db, {
-              workspaceId: ctx.workspaceId,
-              deviceId,
-            }).catch(() => false);
-          } else {
-            deviceStatus = "unknown";
-          }
-        } else {
-          deviceStatus = "unknown";
+      // stale stamp must never fail a policy read). The legacy
+      // `x-agentstore-device-id` self-assertion alone is no longer
+      // accepted: id present without a token → 401. Neither header →
+      // no deviceStatus field (back-compat pin, unchanged).
+      const stringHeader = (value: string | string[] | undefined): string | undefined => {
+        const raw = Array.isArray(value) ? value[0] : value;
+        return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined;
+      };
+      const deviceIdHeader = stringHeader(req.headers["x-agentstore-device-id"]);
+      const deviceTokenHeader = stringHeader(req.headers["x-agentstore-device-token"]);
+      let deviceStatus: "active" | "revoked" | undefined;
+      if (deviceTokenHeader !== undefined) {
+        const byToken = await getDeviceByTokenHash(ctx.db, hashDeviceToken(deviceTokenHeader)).catch(
+          () => null,
+        );
+        if (!byToken) {
+          return err(reply, 401, "device_token_invalid", "This device credential is not recognized.");
         }
+        if (byToken.workspaceId !== ctx.workspaceId) {
+          return err(
+            reply,
+            403,
+            "device_token_mismatch",
+            "This device credential belongs to a different workspace.",
+          );
+        }
+        deviceStatus = byToken.status;
+        await touchDeviceLastSeen(ctx.db, {
+          workspaceId: ctx.workspaceId,
+          deviceId: byToken.deviceId,
+        }).catch(() => false);
+      } else if (deviceIdHeader !== undefined) {
+        return err(reply, 401, "device_token_invalid", "This device credential is not recognized.");
       }
       return reply.send({
         workspaceId: state.workspaceId,
