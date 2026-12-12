@@ -23,6 +23,7 @@ import {
   parseCoreTokenArgument,
   parseSavedWindowState,
   resolveCoreDataDir,
+  shouldInjectCoreToken,
   resolveCoreSpawn,
   resolveCoreTarget,
   resolveCoreTokenFilePath,
@@ -459,5 +460,10 @@ describe("core token path helpers", () => {
     expect(parseCoreTokenArgument(["--agentstore-core-token="])).toBeNull();
     expect(parseCoreTokenArgument(["--other"])).toBeNull();
     expect(parseCoreTokenArgument([])).toBeNull();
+  });
+
+  it("injects the token only for a self-spawned core (N-02 fake-core guard)", () => {
+    expect(shouldInjectCoreToken(true)).toBe(true);
+    expect(shouldInjectCoreToken(false)).toBe(false);
   });
 });

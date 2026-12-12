@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import { workspaceMembers, workspaces } from "../db/schema.js";
 import { requireAuth } from "../auth.js";
-import { extractBearerToken, type DevTokenPrincipal } from "../auth/devTokenAuth.js";
+import { extractBearerToken, requiredScopesFor, type DevTokenPrincipal } from "../auth/devTokenAuth.js";
 import { verifyToken } from "../orgs/tokens.js";
 import { pullSync, pushSync } from "../sync/service.js";
 import { ErrorBodySchema, errorResponses } from "../openapi.js";
@@ -16,11 +16,13 @@ import { ErrorBodySchema, errorResponses } from "../openapi.js";
  * conflict list (never a partial-write 500 for an item-level
  * problem), and pulls everything changed after a cursor.
  *
- * Auth mirrors routes/devices.ts exactly (verbatim deviceAuth +
- * resolveNewest glue): session-cookie resolution via `requireAuth`,
- * plus bearer API tokens — the credential a paired Local Core
- * holds. The workspace-less alias resolves to the caller's newest
- * workspace, and every service call is scoped to it.
+ * Auth mirrors routes/devices.ts post-D-05 (N-01): session-cookie
+ * resolution via `requireAuth`, plus bearer API tokens (the credential
+ * a paired Local Core holds) scope-checked agents:read (pull) /
+ * agents:write (push) and resolved by token organization to that
+ * org's workspace (null-org signup fallback only when the creator has
+ * no org-linked workspace at all). Every service call is scoped to
+ * the resolved workspace.
  *
  * Validation is zod in the handler (not Fastify schema) so bad
  * input answers 422 validation_error in the house `{error:{code,
@@ -154,6 +156,13 @@ export function registerSyncRoutes(app: FastifyInstance, databaseUrl: string | u
       err(reply, 401, "unauthorized", "Sign in required.");
       return;
     }
+    // N-01 scope enforcement, mirroring routes/devices.ts exactly:
+    // pull agents:read, push agents:write (SCOPE_REQUIREMENTS).
+    const required = requiredScopesFor(req.method, req.url);
+    if (!required || required.some((scope) => !verified.scopes.includes(scope))) {
+      err(reply, 403, "token_scope_insufficient", "This API token does not have the scope required for this operation.");
+      return;
+    }
     const principal: DevTokenPrincipal = {
       kind: "token",
       userId: verified.createdBy,
@@ -172,13 +181,63 @@ export function registerSyncRoutes(app: FastifyInstance, databaseUrl: string | u
     }
   };
 
-  // Verbatim resolveNewest pattern from routes/devices.ts /
-  // routes/threads.ts: the workspace-less alias resolves to the
-  // caller's newest workspace.
-  const resolveNewest = async (req: FastifyRequest, reply: FastifyReply) => {
+  // Workspace resolution (N-01/D-05): session requests keep the verbatim
+  // resolveNewest pattern — the caller's newest workspace. Bearer
+  // requests (req.devToken set by syncAuth) resolve by the token's
+  // organizationId to the workspace linked to that org, requiring the
+  // token creator to still be a member; legacy null-org signup
+  // fallback only when the creator has no org-linked workspace at all.
+  const resolveWorkspace = async (req: FastifyRequest, reply: FastifyReply) => {
     const db = getDb(databaseUrl);
     if (!db || !req.authUser) {
       err(reply, 503, "not_configured", "Database is not configured.");
+      return null;
+    }
+    if (req.devToken) {
+      const organizationId = req.devToken.organizationId;
+      const rows = organizationId
+        ? await db
+            .select({ workspace: workspaces })
+            .from(workspaceMembers)
+            .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+            .where(
+              and(
+                eq(workspaceMembers.userId, req.devToken.userId),
+                eq(workspaces.organizationId, organizationId),
+              ),
+            )
+            .orderBy(desc(workspaces.createdAt))
+            .limit(1)
+        : [];
+      const ws = rows[0]?.workspace;
+      if (ws) {
+        return { db, workspaceId: ws.id };
+      }
+      const linked = await db
+        .select({ id: workspaces.id })
+        .from(workspaceMembers)
+        .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+        .where(
+          and(
+            eq(workspaceMembers.userId, req.devToken.userId),
+            isNotNull(workspaces.organizationId),
+          ),
+        )
+        .limit(1);
+      if (!linked[0]) {
+        const anyRows = await db
+          .select({ workspace: workspaces })
+          .from(workspaceMembers)
+          .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+          .where(eq(workspaceMembers.userId, req.devToken.userId))
+          .orderBy(desc(workspaces.createdAt))
+          .limit(1);
+        const anyWs = anyRows[0]?.workspace;
+        if (anyWs) {
+          return { db, workspaceId: anyWs.id };
+        }
+      }
+      err(reply, 403, "token_workspace_mismatch", "This API token is not linked to a workspace for its organization.");
       return null;
     }
     const rows = await db
@@ -203,7 +262,7 @@ export function registerSyncRoutes(app: FastifyInstance, databaseUrl: string | u
       schema: { response: { 200: PushOut, 422: ErrorBodySchema, ...errorResponses } },
     },
     async (req, reply) => {
-      const ctx = await resolveNewest(req, reply);
+      const ctx = await resolveWorkspace(req, reply);
       if (!ctx) return;
       const parsed = PushSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
@@ -225,7 +284,7 @@ export function registerSyncRoutes(app: FastifyInstance, databaseUrl: string | u
       schema: { response: { 200: PullOut, 422: ErrorBodySchema, ...errorResponses } },
     },
     async (req, reply) => {
-      const ctx = await resolveNewest(req, reply);
+      const ctx = await resolveWorkspace(req, reply);
       if (!ctx) return;
       const query = (req.query ?? {}) as { since?: unknown; limit?: unknown };
       const sinceParsed = IsoDateTime.safeParse(query.since);

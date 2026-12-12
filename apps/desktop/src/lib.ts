@@ -480,3 +480,13 @@ export function parseCoreTokenArgument(argv: readonly string[]): string | null {
   const value = hit.slice(CORE_TOKEN_ARGUMENT.length);
   return value.length > 0 ? value : null;
 }
+
+/**
+ * Inject the real core token into the preload only when this app
+ * spawned the core itself (N-02): an attached core could be a fake
+ * origin harvesting the credential via its served page, so attached
+ * cores use the shell's paste prompt instead.
+ */
+export function shouldInjectCoreToken(spawnedByUs: boolean): boolean {
+  return spawnedByUs;
+}

@@ -187,6 +187,16 @@ export const SCOPE_REQUIREMENTS: readonly ScopeRequirement[] = [
   { method: "PATCH", pattern: new RegExp(String.raw`^/dev/v1/organizations/${ORG}/agents(?:/.*)?$`), scopes: ["agents:write"] },
   { method: "DELETE", pattern: new RegExp(String.raw`^/dev/v1/organizations/${ORG}/agents(?:/.*)?$`), scopes: ["agents:write"] },
 
+  // Device routes (D-05): policy/list reads agents:read (the paired
+  // Local Core credential); register/revoke writes agents:write.
+  // Enforced route-locally in routes/devices.ts / devicePolicy.ts via
+  // requiredScopesFor, like threads below. /policy precedes the
+  // generic /v1/devices list; revoke's id segment is any non-slash id.
+  { method: "GET", pattern: /^\/v1\/devices\/policy$/, scopes: ["agents:read"] },
+  { method: "GET", pattern: /^\/v1\/devices$/, scopes: ["agents:read"] },
+  { method: "POST", pattern: /^\/v1\/devices\/register$/, scopes: ["agents:write"] },
+  { method: "POST", pattern: /^\/v1\/devices\/[^/]+\/revoke$/, scopes: ["agents:write"] },
+
   // Cloud session threads (/v1 workspace-less aliases): reads
   // agents:read, writes (create/append/patch/delete) agents:write.
   // Enforced route-locally in routes/threads.ts via requiredScopesFor
@@ -196,6 +206,12 @@ export const SCOPE_REQUIREMENTS: readonly ScopeRequirement[] = [
   { method: "POST", pattern: /^\/v1\/threads(?:\/.*)?$/, scopes: ["agents:write"] },
   { method: "PATCH", pattern: /^\/v1\/threads(?:\/.*)?$/, scopes: ["agents:write"] },
   { method: "DELETE", pattern: /^\/v1\/threads(?:\/.*)?$/, scopes: ["agents:write"] },
+
+  // Sync (N-01): pull reads agents:read, push writes agents:write.
+  // Enforced route-locally in routes/sync.ts via requiredScopesFor,
+  // like devices/threads above.
+  { method: "GET", pattern: /^\/v1\/sync\/pull$/, scopes: ["agents:read"] },
+  { method: "POST", pattern: /^\/v1\/sync\/push$/, scopes: ["agents:write"] },
 ];
 
 /**

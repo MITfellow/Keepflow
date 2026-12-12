@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { buildApp, configFromEnv } from "../index.js";
 import { closeDb, getDb } from "../db/client.js";
 import {
@@ -158,7 +158,8 @@ describeDb("sync (live DB)", () => {
       actorId: userA,
       actorEmail: emailA,
       name: "sync-test",
-      scopes: ["agents:read"],
+      // N-01: push requires agents:write (bearer test below pushes).
+      scopes: ["agents:read", "agents:write"],
     });
     tokenA = minted.plaintext;
     expect(tokenA).toBeTruthy();
@@ -324,6 +325,51 @@ describeDb("sync (live DB)", () => {
 
     const pulled = await pullAs({ authorization: `Bearer ${tokenA}` }, EPOCH);
     expect(pulled.threads.some((t) => t.clientId === bearerThreadId)).toBe(true);
+  });
+
+  it("N-01: read-only bearer can pull but push is 403 token_scope_insufficient", async () => {
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    const userA = userIds[0];
+    const emailA = emails[0];
+    if (!userA || !emailA) throw new Error("setup users missing");
+    const [org] = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.slug, `sync-${stamp}`));
+    if (!org) throw new Error("sync org missing");
+    const readOnly = (
+      await mintToken(db, {
+        orgId: org.id,
+        actorId: userA,
+        actorEmail: emailA,
+        name: "sync-readonly",
+        scopes: ["agents:read"],
+      })
+    ).plaintext;
+
+    const pulled = await pullAs({ authorization: `Bearer ${readOnly}` }, EPOCH);
+    expect(pulled.threads.length).toBeGreaterThan(0);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/sync/push",
+      payload: {
+        threads: [
+          {
+            id: randomUUID(),
+            title: "Must not push",
+            agentSlug: null,
+            status: "active",
+            createdAt: T_CREATE,
+            updatedAt: T_CREATE,
+          },
+        ],
+      },
+      headers: { authorization: `Bearer ${readOnly}` },
+    });
+    expect(res.statusCode).toBe(403);
+    expect((res.json() as { error: { code: string } }).error.code).toBe("token_scope_insufficient");
   });
 
   it("pushing 101 threads exceeds the per-call cap (422)", async () => {

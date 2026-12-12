@@ -55,6 +55,7 @@ import {
   resolveIconPath,
   resolveInitialBounds,
   shouldEnableDevTools,
+  shouldInjectCoreToken,
   type CoreSpawnPlan,
   type DesktopAction,
   type ResolvedWindowBounds,
@@ -446,19 +447,23 @@ async function start(): Promise<void> {
     console.log(`spawned core healthy at ${coreUrl}`);
   }
 
-  // Core token (D-01 gate): the core generates core-token.txt before it
-  // starts listening, so by health-ok it exists; brief retry covers FS
-  // settling. Boolean-only log — the token itself is never printed.
-  const tokenPath = resolveCoreTokenFilePath(process.env, process.platform, homedir());
-  for (let attempt = 0; attempt < 10 && loadedCoreToken === null; attempt += 1) {
-    try {
-      const raw = readFileSync(tokenPath, "utf8").trim();
-      if (raw) loadedCoreToken = raw;
-    } catch {
-      // not written yet — retry below
-    }
-    if (loadedCoreToken === null) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
+  // Core token (D-01 gate): inject ONLY when this app spawned the core
+  // (N-02 fake-core harvest guard). The core generates core-token.txt
+  // before it starts listening, so by health-ok it exists on the spawn
+  // path; brief retry covers FS settling. Attached cores get no token —
+  // the shell prompts the user to paste it instead. Boolean-only log.
+  if (shouldInjectCoreToken(spawnedCore !== null)) {
+    const tokenPath = resolveCoreTokenFilePath(process.env, process.platform, homedir());
+    for (let attempt = 0; attempt < 10 && loadedCoreToken === null; attempt += 1) {
+      try {
+        const raw = readFileSync(tokenPath, "utf8").trim();
+        if (raw) loadedCoreToken = raw;
+      } catch {
+        // not written yet — retry below
+      }
+      if (loadedCoreToken === null) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
     }
   }
   console.log(`core token loaded: ${loadedCoreToken !== null}`);
