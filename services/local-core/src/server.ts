@@ -5,14 +5,23 @@
  * Guards on ALL routes, in order:
  *   1. Host allowlist — `127.0.0.1:<port>` or `localhost:<port>` only,
  *      else 403 `forbidden_host` (DNS-rebinding guard).
- *   2. Mutations (POST) — require `x-agentstore-core: 1` AND
+ *   2. Mutations (POST/DELETE) — require `x-agentstore-core: 1` AND
  *      `Content-Type: application/json`, else 403 `core_header_required`.
- *   3. JSON body cap 64 KiB on POST, else 413 `payload_too_large`.
- * No CORS headers are ever emitted. Errors are flat `{code, message}`
- * JSON with no stack traces. The paired token is used only as the
- * upstream `Authorization: Bearer …` header; it is never returned by any
- * route and never logged.
+ *   3. Per-install core token — every `/v1/*` route except
+ *      `GET /v1/health` requires `x-agentstore-core-token` matching
+ *      `<dataDir>/core-token.txt` (timingSafeEqual): missing → 401
+ *      `core_token_required`, mismatch → 403 `core_token_invalid`
+ *      (security review D-01/D-09). Shell assets (`/`, `/app.js`,
+ *      `/app.css`) stay open; the token is never embedded in them.
+ *   4. JSON body cap 64 KiB on POST, else 413 `payload_too_large`.
+ * CORS is emitted only on `/v1/health` for loopback origins (echoed
+ * `Access-Control-Allow-Origin` + `Vary: Origin`, no credentials);
+ * no other route or origin ever gets CORS headers. Errors are flat
+ * `{code, message}` JSON with no stack traces. The paired token is
+ * used only as the upstream `Authorization: Bearer …` header; neither
+ * token is ever returned by any route or logged.
  */
+import { timingSafeEqual } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import http from "node:http";
 import { hostname } from "node:os";
@@ -28,7 +37,7 @@ import {
   getLocalSession,
   listLocalSessions,
 } from "./sessions.js";
-import type { LocalConfigStore } from "./store.js";
+import { loadCoreToken, type LocalConfigStore } from "./store.js";
 import {
   ChatBusyError,
   ChatLimitError,
@@ -38,12 +47,14 @@ import {
   validateCreateChatInput,
 } from "./chat.js";
 import {
+  AgentEntryNotAllowedError,
   CliUnavailableError,
   TaskLimitError,
   TaskNotFoundError,
   TaskRunner,
   TaskValidationError,
   validateCreateTaskInput,
+  type TreeKillFn,
 } from "./tasks.js";
 import { APP_CSS, APP_JS, SHELL_HTML } from "./ui.js";
 
@@ -157,15 +168,38 @@ export async function scanLocalAgents(agentsDirs: readonly string[]): Promise<Lo
 
 /* ------------------------------ HTTP helpers ------------------------------ */
 
-function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  payload: unknown,
+  extraHeaders: Record<string, string> = {},
+): void {
   if (res.headersSent) return;
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
+    ...extraHeaders,
   });
   res.end(body);
+}
+
+/** Loopback-origin CORS echo, health route only (never credentials). */
+const LOOPBACK_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+function loopbackCorsHeaders(req: http.IncomingMessage): Record<string, string> {
+  const origin = req.headers.origin;
+  const value = Array.isArray(origin) ? origin[0] : origin;
+  if (value === undefined || !LOOPBACK_ORIGIN_RE.test(value)) return {};
+  return { "access-control-allow-origin": value, vary: "Origin" };
+}
+
+function coreTokenMatches(candidate: string, expected: string): boolean {
+  const candidateBytes = Buffer.from(candidate, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+  if (candidateBytes.length !== expectedBytes.length) return false;
+  return timingSafeEqual(candidateBytes, expectedBytes);
 }
 
 function sendError(res: http.ServerResponse, status: number, code: string, message: string): void {
@@ -392,6 +426,10 @@ export interface CreateLocalCoreServerOptions {
   taskRunner?: TaskRunner;
   /** Injectable chat runner (tests inject a fake harness spawner). */
   chatRunner?: ChatRunner;
+  /** Injectable whole-tree kill for the default runners (tests). */
+  killTreeFn?: TreeKillFn;
+  /** Dev escape: allow task/chat creation while unpaired (tests). */
+  allowUnpairedTasks?: boolean;
 }
 
 export function createLocalCoreServer(
@@ -400,10 +438,36 @@ export function createLocalCoreServer(
   options: CreateLocalCoreServerOptions = {},
 ): http.Server {
   const startedAt = Date.now();
-  const taskRunner: TaskRunner = options.taskRunner ?? new TaskRunner();
+  // Per-install core token (D-01/D-09): generated/loaded synchronously
+  // here, before any listen, so health-ok implies the file exists and
+  // the gate below can enforce it. Never logged or returned.
+  const coreToken = loadCoreToken(config.dataDir);
+  const taskRunner: TaskRunner =
+    options.taskRunner ??
+    new TaskRunner({
+      sessionsDir: config.sessionsDir,
+      ...(options.killTreeFn !== undefined ? { killTreeFn: options.killTreeFn } : {}),
+    });
   const chatRunner: ChatRunner =
     options.chatRunner ??
-    new ChatRunner({ cwd: config.taskCwd, sessionsDir: config.sessionsDir });
+    new ChatRunner({
+      cwd: config.taskCwd,
+      sessionsDir: config.sessionsDir,
+      ...(options.killTreeFn !== undefined ? { killTreeFn: options.killTreeFn } : {}),
+    });
+
+  /**
+   * Dev escape for unpaired execution (`LOCAL_CORE_ALLOW_UNPAIRED_TASKS=1`,
+   * also settable via config/options). Default false: task/chat creation
+   * while unpaired is refused `403 not_paired` (D-02 fail-closed).
+   */
+  function unpairedTasksAllowed(): boolean {
+    return (
+      options.allowUnpairedTasks === true ||
+      config.allowUnpairedTasks === true ||
+      process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"] === "1"
+    );
+  }
 
   // C-2 v1 device registration state (in-memory; the durable bits are
   // the keypair + device.json on disk and deviceId in config.json).
@@ -556,8 +620,20 @@ export function createLocalCoreServer(
       return;
     }
 
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch {
+      sendError(res, 400, "validation_error", "The request URL could not be understood.");
+      return;
+    }
+    const pathname = url.pathname;
+    const method = req.method ?? "GET";
+
     // Guard 2: mutations require the core header + JSON content type.
-    // (DELETE counts as a mutation: it closes a chat.)
+    // (DELETE counts as a mutation: it closes a chat.) Kept ahead of
+    // the token gate (defense in depth, and the pre-existing error
+    // contract for header-less mutations).
     if (req.method === "POST" || req.method === "DELETE") {
       const coreHeader = req.headers["x-agentstore-core"];
       const contentType = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
@@ -572,23 +648,49 @@ export function createLocalCoreServer(
       }
     }
 
-    let url: URL;
-    try {
-      url = new URL(req.url ?? "/", "http://127.0.0.1");
-    } catch {
-      sendError(res, 400, "validation_error", "The request URL could not be understood.");
+    // Guard 3: per-install core token on every /v1/* route except
+    // /v1/health (D-01/D-09). Shell assets are not /v1/* and stay open.
+    if (pathname.startsWith("/v1/") && pathname !== "/v1/health") {
+      const tokenHeader = req.headers["x-agentstore-core-token"];
+      const candidate = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+      if (candidate === undefined || candidate === "") {
+        sendError(
+          res,
+          401,
+          "core_token_required",
+          "Missing header x-agentstore-core-token. Find the Local Core token in the core-token.txt file in this machine's Local Core data folder.",
+        );
+        return;
+      }
+      if (!coreTokenMatches(candidate, coreToken)) {
+        sendError(res, 403, "core_token_invalid", "The Local Core token was not accepted. Check the token and try again.");
+        return;
+      }
+    }
+
+    if (method === "OPTIONS" && pathname === "/v1/health") {
+      res.writeHead(204, {
+        ...loopbackCorsHeaders(req),
+        "access-control-allow-methods": "GET",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      res.end();
       return;
     }
-    const pathname = url.pathname;
-    const method = req.method ?? "GET";
 
     if (method === "GET" && pathname === "/v1/health") {
-      sendJson(res, 200, {
-        status: "ok",
-        service: "local-core",
-        version: LOCAL_CORE_VERSION,
-        uptimeMs: Math.max(0, Date.now() - startedAt),
-      });
+      sendJson(
+        res,
+        200,
+        {
+          status: "ok",
+          service: "local-core",
+          version: LOCAL_CORE_VERSION,
+          uptimeMs: Math.max(0, Date.now() - startedAt),
+        },
+        loopbackCorsHeaders(req),
+      );
       return;
     }
 
@@ -603,6 +705,7 @@ export function createLocalCoreServer(
       sendJson(res, 200, {
         version: LOCAL_CORE_VERSION,
         paired: store.isPaired(),
+        unpairedTasksAllowed: unpairedTasksAllowed(),
         cloudBaseUrl,
         cloudReachable,
         localAgents: projects.length,
@@ -631,8 +734,9 @@ export function createLocalCoreServer(
     }
 
     // Read-only threads view over the CLI session store (ADR-0019).
-    // GETs like /v1/local-agents: Host allowlist above applies, no
-    // core header needed, and nothing here ever writes to the store.
+    // Like /v1/local-agents: Host allowlist + core-token guard above
+    // apply (no x-agentstore-core header needed on GETs), and nothing
+    // here ever writes to the store.
     if (method === "GET" && pathname === "/v1/sessions") {
       const rawLimit = url.searchParams.get("limit");
       const limit = rawLimit === null ? undefined : Number(rawLimit);
@@ -661,9 +765,8 @@ export function createLocalCoreServer(
 
     // Local tasks (CLI harness on this device): creation is a guarded
     // mutation after the Host allowlist above; reads and the SSE
-    // stream are Host-guarded GETs like /v1/sessions (the shell's
-    // EventSource cannot set the core header, and needs none — the
-    // same-origin loopback Host check is the guard).
+    // stream are GETs gated by the core-token guard above (the shell
+    // streams via fetch + ReadableStream so it can send the token).
     if (method === "POST" && pathname === "/v1/tasks") {
       await handleCreateTask(req, res);
       return;
@@ -720,8 +823,8 @@ export function createLocalCoreServer(
     // Local chat sessions (harness-server children on this device):
     // creation/messages/approve/stop/undo/close are guarded mutations
     // after the Host allowlist above; reads and the SSE stream are
-    // Host-guarded GETs like /v1/tasks (the shell's EventSource cannot
-    // set the core header, and needs none).
+    // GETs gated by the core-token guard above, streamed by the shell
+    // via fetch + ReadableStream so it can send the token.
     if (method === "POST" && pathname === "/v1/chat") {
       await handleCreateChat(req, res);
       return;
@@ -843,6 +946,64 @@ export function createLocalCoreServer(
     sendError(res, 404, "not_found", "Not found.");
   }
 
+  /**
+   * Fail-closed execution gate for task/chat CREATION only (D-02;
+   * pair/proxy keep the ADR-0020 addendum unreachable fall-through).
+   * Paired: a fresh policy fetch in this request (or a still-fresh
+   * cache when the cloud is unreachable) must say ok — kill switch →
+   * 403, revoked → 403, unreachable/expired with no fresh cache →
+   * 503 `policy_expired`. Unpaired: refused `403 not_paired` unless
+   * the documented dev escape is on. Returns true when refused.
+   */
+  async function refuseExecutionIfPolicyBlocked(
+    res: http.ServerResponse,
+    noun: "Tasks" | "Chats",
+  ): Promise<boolean> {
+    const token = store.getToken();
+    if (token === undefined) {
+      if (unpairedTasksAllowed()) return false;
+      sendError(res, 403, "not_paired", "Local Core is not paired. Pair it with a portal token first.");
+      return true;
+    }
+    const policyState = await fetchDevicePolicyState(
+      store,
+      token,
+      effectiveCloudBaseUrl(config, store),
+      currentDeviceId(),
+    );
+    if (policyState === "device_revoked") {
+      sendError(
+        res,
+        403,
+        "device_revoked",
+        `This device was revoked by its owner. ${noun} are refused for a revoked device.`,
+      );
+      return true;
+    }
+    if (policyState === "kill_switch") {
+      sendError(
+        res,
+        403,
+        "kill_switch_active",
+        `Workspace kill switch is on. ${noun} are refused until it is turned off.`,
+      );
+      return true;
+    }
+    if (policyState === "expired" || policyState === "unreachable") {
+      // "unreachable" here means the fetch threw AND no fresh cache
+      // vouched (fetchDevicePolicyState returns the cached gate state
+      // when fresh), so there is no current policy to execute under.
+      sendError(
+        res,
+        503,
+        "policy_expired",
+        "Could not confirm the latest device policy. Reconnect to continue.",
+      );
+      return true;
+    }
+    return false;
+  }
+
   async function handleCreateTask(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     let body: Buffer;
     try {
@@ -872,56 +1033,20 @@ export function createLocalCoreServer(
       throw err;
     }
 
-    // ADR-0020 policy gate, mirroring pair/agents — but only when
-    // paired: an unpaired install holds no token to fetch policy
-    // with, so it falls through exactly like the unreachable case
-    // (local tasks need no cloud; the cloud answering bad/expired
-    // policy still fails closed, and a revoked/killed workspace is
-    // refused whether the answer is fresh or fetched now).
-    const token = store.getToken();
-    if (token !== undefined) {
-      const policyState = await fetchDevicePolicyState(
-        store,
-        token,
-        effectiveCloudBaseUrl(config, store),
-        currentDeviceId(),
-      );
-      if (policyState === "device_revoked") {
-        sendError(
-          res,
-          403,
-          "device_revoked",
-          "This device was revoked by its owner. Tasks are refused for a revoked device.",
-        );
-        return;
-      }
-      if (policyState === "kill_switch") {
-        sendError(
-          res,
-          403,
-          "kill_switch_active",
-          "Workspace kill switch is on. Tasks are refused until it is turned off.",
-        );
-        return;
-      }
-      if (policyState === "expired") {
-        sendError(
-          res,
-          503,
-          "policy_expired",
-          "Could not confirm the latest device policy. Reconnect to continue.",
-        );
-        return;
-      }
-      // "ok" and network-level "unreachable" (no fresh cache) fall
-      // through: tasks are local, and a fully-down cloud cannot be
-      // consulted either way (ADR-0020 unreachable addendum).
-    }
+    // D-02 fail-closed execution gate (see helper): paired needs a
+    // fresh policy verdict; unpaired is refused unless the dev
+    // escape is on. Unlike pair/proxy, execution never falls through
+    // on an unreachable cloud with no fresh cache.
+    if (await refuseExecutionIfPolicyBlocked(res, "Tasks")) return;
 
     let record: ReturnType<TaskRunner["createTask"]>;
     try {
       record = taskRunner.createTask(validated);
     } catch (err) {
+      if (err instanceof AgentEntryNotAllowedError) {
+        sendError(res, 400, "entry_not_allowed", err.message);
+        return;
+      }
       if (err instanceof TaskValidationError) {
         sendError(res, 400, "validation_error", err.message);
         return;
@@ -1046,6 +1171,10 @@ export function createLocalCoreServer(
 
   /** Map ChatRunner errors to HTTP responses; false = not a runner error (rethrow). */
   function sendChatRunnerError(res: http.ServerResponse, err: unknown): boolean {
+    if (err instanceof AgentEntryNotAllowedError) {
+      sendError(res, 400, "entry_not_allowed", err.message);
+      return true;
+    }
     if (err instanceof ChatNotFoundError) {
       sendError(res, 404, "chat_not_found", err.message);
       return true;
@@ -1110,49 +1239,13 @@ export function createLocalCoreServer(
   }
 
   /**
-   * ADR-0020 policy gate for chat creation, exactly like task creation:
-   * only when paired (an unpaired install holds no token to fetch policy
-   * with). Kill switch → 403, revoked device → 403, answered-but-unusable
-   * → 503; "ok" and network-level "unreachable" fall through.
-   * Returns true when the request was refused (response already sent).
+   * D-02 fail-closed execution gate for chat creation, exactly like
+   * task creation (shared helper above): paired needs a fresh policy
+   * verdict (unreachable + no fresh cache → 503); unpaired → 403
+   * `not_paired` unless the dev escape is on.
    */
   async function refuseChatIfPolicyBlocked(res: http.ServerResponse): Promise<boolean> {
-    const token = store.getToken();
-    if (token === undefined) return false;
-    const policyState = await fetchDevicePolicyState(
-      store,
-      token,
-      effectiveCloudBaseUrl(config, store),
-      currentDeviceId(),
-    );
-    if (policyState === "device_revoked") {
-      sendError(
-        res,
-        403,
-        "device_revoked",
-        "This device was revoked by its owner. Chats are refused for a revoked device.",
-      );
-      return true;
-    }
-    if (policyState === "kill_switch") {
-      sendError(
-        res,
-        403,
-        "kill_switch_active",
-        "Workspace kill switch is on. Chats are refused until it is turned off.",
-      );
-      return true;
-    }
-    if (policyState === "expired") {
-      sendError(
-        res,
-        503,
-        "policy_expired",
-        "Could not confirm the latest device policy. Reconnect to continue.",
-      );
-      return true;
-    }
-    return false;
+    return refuseExecutionIfPolicyBlocked(res, "Chats");
   }
 
   async function handleCreateChat(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -1370,13 +1463,13 @@ export function createLocalCoreServer(
     const cloudRaw = record["cloudBaseUrl"];
     if (cloudRaw !== undefined) {
       if (typeof cloudRaw !== "string" || cloudRaw.trim().length === 0) {
-        sendError(res, 400, "validation_error", "cloudBaseUrl must be a valid http(s) URL without credentials.");
+        sendError(res, 400, "validation_error", "cloudBaseUrl must be an https URL (or http on loopback) without credentials.");
         return;
       }
       try {
         normalizedCloud = normalizeCloudBaseUrl(cloudRaw.trim());
       } catch {
-        sendError(res, 400, "validation_error", "cloudBaseUrl must be a valid http(s) URL without credentials.");
+        sendError(res, 400, "validation_error", "cloudBaseUrl must be an https URL (or http on loopback) without credentials.");
         return;
       }
     }

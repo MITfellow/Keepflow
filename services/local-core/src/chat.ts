@@ -46,16 +46,24 @@ import { StringDecoder } from "node:string_decoder";
 import { randomUUID } from "node:crypto";
 
 import {
+  AgentEntryNotAllowedError,
   CliUnavailableError,
   TASK_MODES,
   MAX_AGENT_ENTRY_LENGTH,
+  MAX_STDOUT_LINE_BYTES,
+  STDOUT_LINE_TRUNCATED_NOTE,
+  assertAgentEntryAllowed,
+  defaultKillTree,
   resolveCliDistPath,
   scrubbedEnv,
+  truncateLineToBytes,
   type SpawnOptions,
   type TaskMode,
+  type TreeKillFn,
 } from "./tasks.js";
 
-export { CliUnavailableError } from "./tasks.js";
+export { AgentEntryNotAllowedError, CliUnavailableError } from "./tasks.js";
+export type { TreeKillFn } from "./tasks.js";
 
 export type ChatMode = TaskMode;
 export const CHAT_MODES = TASK_MODES;
@@ -141,6 +149,8 @@ export interface ChatChildLike {
   stderr?: AsyncIterable<string | Buffer | Uint8Array> | null;
   kill(signal?: string): unknown;
   exit: Promise<{ code: number | null }>;
+  /** OS pid when spawned for real; absent/null for injected fakes. */
+  pid?: number | null;
 }
 
 export type ChatSpawnFn = (argv: readonly string[], opts: SpawnOptions) => ChatChildLike;
@@ -151,6 +161,9 @@ export function defaultChatSpawnFn(argv: readonly string[], opts: SpawnOptions):
     cwd: opts.cwd,
     env: opts.env,
     stdio: ["pipe", "pipe", "pipe"],
+    // POSIX: own process group for tree-kill; Windows uses taskkill /T
+    // (detached there would open a new console window).
+    detached: process.platform !== "win32",
   });
   let resolveExit!: (value: { code: number | null }) => void;
   const exit = new Promise<{ code: number | null }>((resolve) => {
@@ -170,6 +183,7 @@ export function defaultChatSpawnFn(argv: readonly string[], opts: SpawnOptions):
       }
     },
     exit,
+    pid: child.pid ?? null,
   };
 }
 
@@ -332,6 +346,8 @@ export interface ChatRunnerOptions {
   spawnFn?: ChatSpawnFn;
   /** Injectable CLI dist resolver returning a path or null. */
   resolveCliDist?: () => string | null;
+  /** Injectable whole-tree kill seam (tests). Defaults to defaultKillTree. */
+  killTreeFn?: TreeKillFn;
   /** Environment source for scrubbing, CLI dist, and default cwd. */
   env?: NodeJS.ProcessEnv;
   /** Explicit default cwd; wins over $LOCAL_CORE_TASK_CWD and process.cwd(). */
@@ -360,6 +376,7 @@ interface ChatEntry {
   busy: boolean;
   closed: boolean;
   exited: boolean;
+  lineNoteEmitted: boolean;
   stderrBuffer: string;
   killTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -372,6 +389,7 @@ export class ChatRunner {
   private readonly spawnFn: ChatSpawnFn;
   private readonly isDefaultSpawn: boolean;
   private readonly resolveCliDistFn: () => string | null;
+  private readonly killTreeFn: TreeKillFn;
   private readonly env: NodeJS.ProcessEnv;
   private readonly explicitCwd: string | undefined;
   private readonly sessionsDir: string | undefined;
@@ -384,6 +402,7 @@ export class ChatRunner {
     this.isDefaultSpawn = opts.spawnFn === undefined;
     this.spawnFn = opts.spawnFn ?? defaultChatSpawnFn;
     this.resolveCliDistFn = opts.resolveCliDist ?? ((): string | null => resolveCliDistPath(this.env));
+    this.killTreeFn = opts.killTreeFn ?? defaultKillTree;
     this.explicitCwd = opts.cwd !== undefined ? nonEmpty(opts.cwd) : undefined;
     this.sessionsDir = opts.sessionsDir !== undefined ? nonEmpty(opts.sessionsDir) : undefined;
     this.killGraceMs = opts.killGraceMs ?? DEFAULT_CHAT_KILL_GRACE_MS;
@@ -440,6 +459,17 @@ export class ChatRunner {
     }
     const cwd =
       validated.cwd ?? this.explicitCwd ?? nonEmpty(this.env["LOCAL_CORE_TASK_CWD"]) ?? process.cwd();
+    // D-01: an explicit entry must be an existing file under an allowed
+    // root (blank = flagship default resolved below, always allowed).
+    // Throws AgentEntryNotAllowedError -> HTTP 400 entry_not_allowed.
+    if (validated.agentEntry !== "") {
+      assertAgentEntryAllowed(validated.agentEntry, {
+        cwd,
+        cliDist,
+        env: this.env,
+        ...(this.sessionsDir !== undefined ? { sessionsDir: this.sessionsDir } : {}),
+      });
+    }
     const argv: string[] = [cliDist, "harness-server"];
     let child: ChatChildLike;
     try {
@@ -454,11 +484,7 @@ export class ChatRunner {
       child.stdin === null ||
       child.stdin === undefined
     ) {
-      try {
-        child?.kill?.("SIGKILL");
-      } catch {
-        // Nothing to clean up beyond the failed creation.
-      }
+      this.killTreeOrChild(child, "SIGKILL");
       throw new CliUnavailableError();
     }
 
@@ -482,6 +508,7 @@ export class ChatRunner {
       busy: false,
       closed: false,
       exited: false,
+      lineNoteEmitted: false,
       stderrBuffer: "",
       killTimer: null,
     };
@@ -501,11 +528,7 @@ export class ChatRunner {
       });
     } catch {
       this.entries.delete(record.id);
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Child teardown is best-effort on an already-failed creation.
-      }
+      this.killTreeOrChild(child, "SIGKILL");
       throw new CliUnavailableError();
     }
     void this.run(entry, child).catch(() => undefined);
@@ -580,11 +603,7 @@ export class ChatRunner {
     this.entries.delete(id);
     if (entry.killTimer !== null) clearTimeout(entry.killTimer);
     entry.killTimer = setTimeout(() => {
-      try {
-        entry.child?.kill("SIGKILL");
-      } catch {
-        // Child already gone.
-      }
+      this.killTreeOrChild(entry.child, "SIGKILL");
     }, this.killGraceMs);
     entry.killTimer.unref?.();
   }
@@ -598,11 +617,8 @@ export class ChatRunner {
       } catch {
         // Already closed by a racing caller; nothing left to do.
       }
-      try {
-        child?.kill("SIGTERM");
-      } catch {
-        // SIGKILL fallback from closeChat still applies.
-      }
+      // SIGKILL fallback from closeChat still applies.
+      this.killTreeOrChild(child, "SIGTERM");
     }
   }
 
@@ -658,6 +674,30 @@ export class ChatRunner {
       env["AGENTSTORE_HOME"] = home;
     }
     return env;
+  }
+
+  /**
+   * Kill the whole process tree (D-08), falling back to the direct
+   * child when no pid is known (injected fakes) or the tree kill is
+   * refused. Windows: `taskkill /T /F`; POSIX: group signal.
+   */
+  private killTreeOrChild(child: ChatChildLike | null | undefined, signal: string): void {
+    if (child === null || child === undefined) return;
+    const pid = child.pid;
+    if (typeof pid === "number" && pid > 0) {
+      let delivered = false;
+      try {
+        delivered = this.killTreeFn(pid, signal);
+      } catch {
+        delivered = false;
+      }
+      if (delivered) return;
+    }
+    try {
+      child.kill(signal);
+    } catch {
+      // Child already gone.
+    }
   }
 
   private requireEntry(id: string): ChatEntry {
@@ -776,30 +816,67 @@ export class ChatRunner {
     // (and its pending approval) still in flight.
   }
 
+  private emitLineCapNote(entry: ChatEntry): void {
+    if (entry.lineNoteEmitted) return;
+    entry.lineNoteEmitted = true;
+    this.emit(entry, { type: "line", text: STDOUT_LINE_TRUNCATED_NOTE });
+  }
+
+  /** Process one complete line, truncating past the 64 KiB cap (+ one synth note). */
+  private processCappedLine(entry: ChatEntry, rawLine: string): void {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (Buffer.byteLength(line, "utf8") > MAX_STDOUT_LINE_BYTES) {
+      this.processLine(entry, truncateLineToBytes(line));
+      this.emitLineCapNote(entry);
+      return;
+    }
+    this.processLine(entry, line);
+  }
+
   private async consumeStdout(
     entry: ChatEntry,
     stream: AsyncIterable<string | Buffer | Uint8Array>,
   ): Promise<void> {
     const decoder = new StringDecoder("utf8");
     let buffer = "";
+    // D-08: once an unterminated line passes the cap, hold only its
+    // first cap bytes and discard to its newline (bounded memory).
+    let discarding = false;
     try {
       for await (const chunk of stream) {
-        const text = typeof chunk === "string" ? chunk : decoder.write(Buffer.from(chunk as Uint8Array));
+        let text =
+          typeof chunk === "string" ? chunk : decoder.write(Buffer.from(chunk as Uint8Array));
+        if (discarding) {
+          const newlineIndex = text.indexOf("\n");
+          if (newlineIndex < 0) continue;
+          this.processLine(entry, buffer);
+          this.emitLineCapNote(entry);
+          buffer = "";
+          discarding = false;
+          text = text.slice(newlineIndex + 1);
+        }
         buffer += text;
         let newlineIndex = buffer.indexOf("\n");
         while (newlineIndex >= 0) {
-          this.processLine(entry, buffer.slice(0, newlineIndex));
+          this.processCappedLine(entry, buffer.slice(0, newlineIndex));
           buffer = buffer.slice(newlineIndex + 1);
           newlineIndex = buffer.indexOf("\n");
+        }
+        if (Buffer.byteLength(buffer, "utf8") > MAX_STDOUT_LINE_BYTES) {
+          buffer = truncateLineToBytes(buffer);
+          discarding = true;
         }
       }
     } catch {
       // A broken stdout stream ends line collection; exit settles status.
     }
     buffer += decoder.end();
-    if (buffer !== "") {
+    if (discarding) {
+      this.processLine(entry, buffer);
+      this.emitLineCapNote(entry);
+    } else if (buffer !== "") {
       for (const part of buffer.split("\n")) {
-        this.processLine(entry, part);
+        this.processCappedLine(entry, part);
       }
     }
   }

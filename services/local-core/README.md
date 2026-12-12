@@ -7,6 +7,11 @@ device (see "Local tasks" below). Cloud catalog agents still run in the
 cloud sandbox. This package has zero runtime dependencies (Node stdlib
 only).
 
+Every `/v1/*` route except `GET /v1/health` requires the per-install
+core token (`x-agentstore-core-token`, see "Core token" below) — any
+local process on this machine is not trusted by default (security
+review D-01/D-09).
+
 ## Run
 
 ```powershell
@@ -33,10 +38,37 @@ agentstore local pair --token-env AGENTSTORE_TOKEN
 | `AGENTSTORE_HOME` | `~/.agentstore` (shared with the CLI; threads are read from `<home>/sessions`) |
 | `AGENTSTORE_CLI_DIST` | repo-relative `packages/cli/dist/cli.js` (task spawning; missing dist = `503 cli_unavailable`, never a silent fallback) |
 | `LOCAL_CORE_TASK_CWD` | core process cwd (working directory for spawned CLI tasks) |
+| `LOCAL_CORE_ALLOW_UNPAIRED_TASKS` | unset (dev escape only: `1` allows task/chat creation while unpaired; `GET /v1/status` reports `unpairedTasksAllowed`) |
+| `LOCAL_CORE_AGENT_ROOTS` | unset (extra allowlist roots for explicit `agentEntry` paths; `;` on Windows / `:` on POSIX) |
+
+`LOCAL_CORE_CLOUD_URL` must be `https://…`, or `http://` on loopback
+(`127.0.0.1` / `localhost` / `[::1]`) — plain http to a remote host
+would send the paired bearer token in cleartext, so startup refuses
+it (D-10). The same rule applies to `cloudBaseUrl` at pair time
+(`400 validation_error`).
 
 The paired token lives in `<dataDir>/config.json` (mode `0600`
 best-effort, atomic tmp+rename write). It is never returned by a read
 API and never logged.
+
+### Core token (per-install loopback API credential)
+
+`<dataDir>/core-token.txt` holds 32 random bytes hex-encoded, mode
+`0600` best-effort, generated before the server listens (`loadCoreToken`
+in `src/store.ts`). All `/v1/*` routes except `GET /v1/health` require
+header `x-agentstore-core-token: <token>` (compared with
+`timingSafeEqual`): missing → `401 core_token_required`, mismatch →
+`403 core_token_invalid`. Mutations additionally keep the pre-existing
+`x-agentstore-core: 1` header requirement (checked first). Shell
+assets (`/`, `/app.js`, `/app.css`) stay open and never embed the
+token; the shell acquires it from the desktop bridge when present,
+else sessionStorage, else a prompt panel, and sends it on every fetch
+(including the fetch-based event streams). The token is never logged
+and never returned by any API. `GET /v1/health` is the one CORS
+exception: a loopback `Origin` (`http://localhost[:port]` /
+`http://127.0.0.1[:port]`) is echoed as
+`Access-Control-Allow-Origin` with `Vary: Origin` (no credentials);
+every other route/origin gets no CORS headers.
 
 ## Contract
 
@@ -73,8 +105,8 @@ Local Core only reads that store; it never writes to it.
   status stays cheap; a missing directory counts as 0.
 
 Like the other GET routes these sit behind the Host allowlist and
-need no `x-agentstore-core` header; responses carry
-`Cache-Control: no-store`. The shell's "Threads on this device"
+the core-token gate (no `x-agentstore-core` header needed on GETs);
+responses carry `Cache-Control: no-store`. The shell's "Threads on this device"
 section lists title (or "(untitled)"), project folder, updated date,
 and message count per thread, and shows a transcript (textContent
 only) when a row is opened.
@@ -83,26 +115,37 @@ only) when a row is opened.
 
 Local Core can start a headless task with the agentstore CLI on this
 machine: `node <cliDist> -p "<task>" --output stream-json [--agent
-<entry>] --mode <mode>`. A disconnected cloud never blocks this (policy
-fall-through below); the CLI's own session store under
+<entry>] --mode <mode>`. The CLI's own session store under
 `$AGENTSTORE_HOME/sessions` remains the durable record.
 
-- `POST /v1/tasks` `{task, agentEntry?, mode?}` (Host + `x-agentstore-core`
-  guarded like `POST /v1/pair`) → `201 {taskId, status: "running"}`.
-  `task` is 1–10000 chars, `mode` is `plan|ask|edit|auto|restricted`
-  (default `ask`), `agentEntry` is an optional ≤500-char pass-through the
-  CLI validates. Errors: `400 validation_error`, `429 task_limit` (at
-  most 4 running), `503 cli_unavailable` (CLI dist missing — build
-  `packages/cli/dist` first). When paired, the ADR-0020 device policy
-  gate runs first: kill switch → `403 kill_switch_active`, revoked
-  device → `403 device_revoked`, answered-but-unusable policy →
-  `503 policy_expired`; an unreachable cloud (or no pairing) falls
-  through, exactly like `/v1/agents`.
+- `POST /v1/tasks` `{task, agentEntry?, mode?}` (Host + core-header +
+  core-token guarded like `POST /v1/pair`) → `201 {taskId, status:
+  "running"}`. `task` is 1–10000 chars, `mode` is
+  `plan|ask|edit|auto|restricted` (default `ask`). A blank
+  `agentEntry` means the flagship default and is always allowed; an
+  explicit entry (≤500 chars) must exist as a file under an allowed
+  root — the task cwd subtree, `$AGENTSTORE_HOME` (sessions home
+  parent), the repo `agents/flagship` / `agents/studio-interpreter`,
+  or `$LOCAL_CORE_AGENT_ROOTS` — with symlinks resolved before the
+  containment check, else `400 entry_not_allowed` (D-01). Errors:
+  `400 validation_error`, `429 task_limit` (at most 4 running),
+  `503 cli_unavailable` (CLI dist missing — build
+  `packages/cli/dist` first). Execution fails closed (D-02): when
+  paired, a fresh policy verdict is required — kill switch →
+  `403 kill_switch_active`, revoked device → `403 device_revoked`,
+  unreachable cloud with no fresh cache (or unusable policy) →
+  `503 policy_expired`; an unreachable cloud with a still-fresh cache
+  enforces that cached verdict. When unpaired, creation is
+  `403 not_paired` unless `LOCAL_CORE_ALLOW_UNPAIRED_TASKS=1` (dev
+  escape; reported as `unpairedTasksAllowed` on `/v1/status`). Pair
+  and `/v1/agents` keep the ADR-0020 addendum unreachable
+  fall-through — only execution is fail-closed.
 - `GET /v1/tasks` → `{tasks}` (newest first; in-memory ring: running
   tasks plus the last 20 completed). `GET /v1/tasks/:id` → the record
   or `404 task_not_found`. `POST /v1/tasks/:id/stop` → `200` record
-  (SIGTERM, then SIGKILL after 2 s; already-ended tasks return
-  unchanged). Records are `{id, status, exitCode, startedAt, endedAt,
+  (whole process tree killed — `taskkill /T /F` on Windows, process
+  group on POSIX — SIGTERM first, SIGKILL after 2 s; already-ended
+  tasks return unchanged). Records are `{id, status, exitCode, startedAt, endedAt,
   task (200 chars), agentEntry, mode, sessionId?, journalChanged?,
   eventsTruncated}` with status `running|completed|failed|
   approval_blocked|error|stopped` (CLI exit 3 → `approval_blocked`).
@@ -111,7 +154,9 @@ fall-through below); the CLI's own session store under
   `:ok`, then buffered stdout lines replayed as `data:` frames, then
   live lines, `: heartbeat` every 15 s, stream ends when the task ends.
   Per-task buffer caps at 500 lines (oldest dropped,
-  `eventsTruncated: true`).
+  `eventsTruncated: true`); individual stdout lines cap at 64 KiB —
+  longer lines are truncated with one synthesized note per task and
+  the rest discarded to the newline (D-08).
 - The spawned child gets a scrubbed environment only: `PATH`,
   `SystemRoot`/`windir`, `HOME`/`USERPROFILE`, `AGENTSTORE_HOME` (when
   set), `LOCALAPPDATA`. Cloud tokens from the daemon's environment are
@@ -123,8 +168,8 @@ fall-through below); the CLI's own session store under
   session still lands in the shared store and shows under Threads /
   `GET /v1/sessions`.
 - The shell's always-visible "New task" section posts here, streams
-  output via `EventSource` (same-origin GET; Host guard applies),
-  offers Stop, and lists recent tasks with status chips. Headless
+  output via fetch + `ReadableStream` (so the core token header is
+  sent), offers Stop, and lists recent tasks with status chips. Headless
   approvals are denied unless low-risk in Auto mode (CLI policy v1);
   file changes are journaled by the CLI (`/undo` there).
 
@@ -160,14 +205,17 @@ harness threads land in the store the Threads view reads. CLI discovery
 is the tasks resolver (`$AGENTSTORE_CLI_DIST`, else repo-relative
 `packages/cli/dist/cli.js`); a missing dist is `503 cli_unavailable`.
 
-- `POST /v1/chat` `{agentEntry?, cwd?, mode?}` (Host + `x-agentstore-core`
-  guarded) → `201` record. `agentEntry` defaults to `""` (resolved to
-  the flagship entry for `cwd` as described above), `cwd` defaults to
-  `$LOCAL_CORE_TASK_CWD` / the core process cwd, `mode` defaults to `ask`. Errors: `400
-  validation_error`, `429 chat_limit` (at most 3 retained chats),
-  `503 cli_unavailable`, plus the ADR-0020 policy gate exactly like
-  tasks when paired (`403 kill_switch_active` / `403 device_revoked` /
-  `503 policy_expired`; unreachable cloud falls through).
+- `POST /v1/chat` `{agentEntry?, cwd?, mode?}` (Host + core-header +
+  core-token guarded) → `201` record. `agentEntry` defaults to `""`
+  (resolved to the flagship entry for `cwd` as described above; blank
+  is always allowed — an explicit entry must pass the same allowlist
+  as tasks, else `400 entry_not_allowed`), `cwd` defaults to
+  `$LOCAL_CORE_TASK_CWD` / the core process cwd, `mode` defaults to
+  `ask`. Errors: `400 validation_error`, `429 chat_limit` (at most 3
+  retained chats), `503 cli_unavailable`, plus the fail-closed
+  execution gate exactly like tasks (`403 kill_switch_active` /
+  `403 device_revoked` / `503 policy_expired` / unpaired
+  `403 not_paired`).
 - `GET /v1/chat` → `{chats}` (newest first). `GET /v1/chat/:id` → the
   record or `404 chat_not_found`. Records are `{id, status:
   starting|ready|running|error, agentEntry, cwd, mode, sessionId,
@@ -180,13 +228,14 @@ is the tasks resolver (`$AGENTSTORE_CLI_DIST`, else repo-relative
   {accepted:true}`. `POST /v1/chat/:id/stop` → `200` record (stops the
   run; the chat stays alive). `POST /v1/chat/:id/undo` → `200
   {accepted:true}`. `DELETE /v1/chat/:id` → `200 {closed:true}` (writes
-  `shutdown`, SIGKILL after 2 s if the child ignores it; subscribers get
+  `shutdown`, whole-tree SIGKILL after 2 s if the child ignores it; subscribers get
   a final event, then the stream ends and the record is removed).
 - `GET /v1/chat/:id/events` → SSE like tasks: `:ok`, replay of the
   per-chat buffer (≤1000 events, oldest dropped), live events, `: heartbeat`
   every 15 s, ends when the chat closes or the harness exits. Malformed
   stdout lines surface as synthesized `{type:"line",text}` events
-  (sanitized and length-capped). An unexpected harness exit while a
+  (sanitized and length-capped); lines over 64 KiB are truncated with
+  one synthesized note per chat (D-08). An unexpected harness exit while a
   chat is starting/ready/running marks the record `error` and emits a
   synthesized `{type:"error",code:"harness_exited",message}` carrying
   the sanitized stderr tail (≤500 chars) when there is one. Errored

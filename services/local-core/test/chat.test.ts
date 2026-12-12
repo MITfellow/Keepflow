@@ -4,7 +4,7 @@
  * captured command lines). No real CLI process runs here (the live smoke
  * covers that), no sleeps, and each test starts its own core.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,11 +16,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { LocalCoreConfig } from "../src/config.js";
 import { ChatRunner, type ChatChildLike, type ChatSpawnFn } from "../src/chat.js";
 import { createLocalCoreServer } from "../src/server.js";
-import { LocalConfigStore } from "../src/store.js";
+import { loadCoreToken, LocalConfigStore } from "../src/store.js";
 
 /* ------------------------------ harness ------------------------------ */
 
 const cleanups: Array<() => Promise<void>> = [];
+
+/** Per-port core tokens: rawRequest attaches the right one unless a test overrides it. */
+const coreTokensByPort = new Map<number, string>();
 
 function trackCleanup(fn: () => Promise<void>): void {
   cleanups.push(fn);
@@ -47,10 +50,11 @@ interface CoreHandle {
   config: LocalCoreConfig;
   store: LocalConfigStore;
   port: number;
+  coreToken: string;
 }
 
 async function startCore(
-  overrides: { cloudBaseUrl?: string; chatRunner?: ChatRunner } = {},
+  overrides: { cloudBaseUrl?: string; chatRunner?: ChatRunner; allowUnpairedTasks?: boolean } = {},
 ): Promise<CoreHandle> {
   const rootDir = await mkdtemp(path.join(tmpdir(), "as-local-core-chat-"));
   const dataDir = path.join(rootDir, "data");
@@ -62,6 +66,9 @@ async function startCore(
     dataDir,
     agentsDirs: [agentsDir],
     sessionsDir: path.join(rootDir, "agentstore-home", "sessions"),
+    // Pre-existing fake-spawner tests exercise execution while
+    // unpaired; the D-02 gate tests below opt out explicitly.
+    allowUnpairedTasks: overrides.allowUnpairedTasks ?? true,
   };
   const store = new LocalConfigStore(dataDir);
   await store.load();
@@ -71,12 +78,14 @@ async function startCore(
       : createLocalCoreServer(config, store);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
+  const coreToken = loadCoreToken(dataDir);
+  coreTokensByPort.set(port, coreToken);
   trackCleanup(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(rootDir, { recursive: true, force: true });
   });
-  return { rootDir, dataDir, config, store, port };
+  return { rootDir, dataDir, config, store, port, coreToken };
 }
 
 function policyBody(killSwitchEnabled: boolean, ttlSeconds = 300): Record<string, unknown> {
@@ -91,6 +100,7 @@ function policyBody(killSwitchEnabled: boolean, ttlSeconds = 300): Record<string
 async function startStubCloud(): Promise<{
   baseUrl: string;
   setPolicyResponse(status: number, body: unknown): void;
+  close(): Promise<void>;
 }> {
   let policyStatus = 200;
   let policyBodyText = JSON.stringify(policyBody(false));
@@ -132,11 +142,18 @@ async function startStubCloud(): Promise<{
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
+  let closed = false;
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     setPolicyResponse(status: number, body: unknown): void {
       policyStatus = status;
       policyBodyText = JSON.stringify(body);
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
 }
@@ -155,8 +172,15 @@ function rawRequest(
     path: string;
     headers?: Record<string, string>;
     body?: string;
+    /** null = send no core token; string = send it verbatim; undefined = the port's token. */
+    coreToken?: string | null;
   },
 ): Promise<RawResponse> {
+  const headers: Record<string, string> = {};
+  const tokenForPort =
+    options.coreToken === undefined ? coreTokensByPort.get(port) : options.coreToken;
+  if (tokenForPort) headers["x-agentstore-core-token"] = tokenForPort;
+  Object.assign(headers, options.headers ?? {});
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -164,7 +188,7 @@ function rawRequest(
         port,
         method: options.method ?? "GET",
         path: options.path,
-        headers: options.headers ?? {},
+        headers,
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -276,6 +300,7 @@ class LineQueue implements AsyncIterable<string> {
 }
 
 class FakeChatChild implements ChatChildLike {
+  pid: number | null = null;
   readonly stdinLines: string[] = [];
   readonly signals: string[] = [];
   autoExitOnKill = false;
@@ -359,6 +384,7 @@ function fakeRunner(
     cwd?: string;
     sessionsDir?: string;
     killGraceMs?: number;
+    killTreeFn?: (pid: number, signal?: string) => boolean;
   } = {},
 ): ChatRunner {
   return new ChatRunner({
@@ -368,6 +394,7 @@ function fakeRunner(
     ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
     ...(opts.sessionsDir !== undefined ? { sessionsDir: opts.sessionsDir } : {}),
     ...(opts.killGraceMs !== undefined ? { killGraceMs: opts.killGraceMs } : {}),
+    ...(opts.killTreeFn !== undefined ? { killTreeFn: opts.killTreeFn } : {}),
   });
 }
 
@@ -410,7 +437,9 @@ async function readSseUntil(
   chatId: string,
   ...needles: string[]
 ): Promise<string> {
-  const res = await fetch(`http://127.0.0.1:${core.port}/v1/chat/${encodeURIComponent(chatId)}/events`);
+  const res = await fetch(`http://127.0.0.1:${core.port}/v1/chat/${encodeURIComponent(chatId)}/events`, {
+    headers: { "x-agentstore-core-token": core.coreToken },
+  });
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toContain("text/event-stream");
   expect(res.headers.get("cache-control")).toBe("no-store");
@@ -446,17 +475,19 @@ describe("local chat sessions (ChatRunner over HTTP)", () => {
       sessionsDir: "/sess-home/sessions",
     });
     const core = await startCore({ chatRunner: runner });
+    // D-01 allowlist: the entry must be a real file under the chat cwd.
+    await writeFile(path.join(core.rootDir, "entry.ts"), "// fixture entry\n", "utf8");
 
     const created = await postChat(core, {
       agentEntry: "entry.ts",
-      cwd: "/work/chat-cwd",
+      cwd: core.rootDir,
       mode: "plan",
     });
     expect(created.status).toBe(201);
     const record = jsonRecord(created.json);
     expect(record["status"]).toBe("starting");
     expect(record["agentEntry"]).toBe("entry.ts");
-    expect(record["cwd"]).toBe("/work/chat-cwd");
+    expect(record["cwd"]).toBe(core.rootDir);
     expect(record["mode"]).toBe("plan");
     expect(record["sessionId"]).toBeNull();
     expect(typeof record["createdAt"]).toBe("string");
@@ -465,7 +496,7 @@ describe("local chat sessions (ChatRunner over HTTP)", () => {
 
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0]?.argv).toEqual([EXISTING_FILE, "harness-server"]);
-    expect(fake.calls[0]?.cwd).toBe("/work/chat-cwd");
+    expect(fake.calls[0]?.cwd).toBe(core.rootDir);
     const env = fake.calls[0]?.env ?? {};
     expect(env["AGENTSTORE_HOME"]).toBe(path.dirname(path.resolve("/sess-home/sessions")));
     expect(env).not.toHaveProperty("AGENTSTORE_TOKEN");
@@ -477,7 +508,7 @@ describe("local chat sessions (ChatRunner over HTTP)", () => {
       cmd: "start",
       type: "start",
       entry: "entry.ts",
-      cwd: "/work/chat-cwd",
+      cwd: core.rootDir,
       mode: "plan",
       home: path.dirname(path.resolve("/sess-home/sessions")),
     });
@@ -502,7 +533,11 @@ describe("local chat sessions (ChatRunner over HTTP)", () => {
   it("message writes the task cmd; SSE replays buffered events then streams live ones", async () => {
     const fake = fakeSpawner();
     const core = await startCore({ chatRunner: fakeRunner(fake) });
-    const chatId = await createReadyChat(core, fake, { agentEntry: "entry.ts" });
+    await writeFile(path.join(core.rootDir, "entry.ts"), "// fixture entry\n", "utf8");
+    const chatId = await createReadyChat(core, fake, {
+      agentEntry: "entry.ts",
+      cwd: core.rootDir,
+    });
     const child = fake.children[0];
     expect(child).toBeDefined();
 
@@ -855,5 +890,175 @@ describe("local chat sessions (ChatRunner over HTTP)", () => {
     expect(errorCode(noHeaderDelete.json)).toBe("core_header_required");
     expect(fake.calls).toHaveLength(1);
     fake.children[0]?.finish(0);
+  });
+
+  /* ---------------- D-01/D-02 + D-08 security slice ---------------- */
+
+  it("core token gate on chat creation: missing 401, wrong 403, nothing spawns", async () => {
+    const fake = fakeSpawner();
+    const core = await startCore({ chatRunner: fakeRunner(fake) });
+    const body = JSON.stringify({});
+
+    const missing = await rawRequest(core.port, {
+      method: "POST",
+      path: "/v1/chat",
+      headers: CORE_HEADERS,
+      coreToken: null,
+      body,
+    });
+    expect(missing.status).toBe(401);
+    expect(errorCode(missing.json)).toBe("core_token_required");
+
+    const wrong = await rawRequest(core.port, {
+      method: "POST",
+      path: "/v1/chat",
+      headers: CORE_HEADERS,
+      coreToken: "b".repeat(64),
+      body,
+    });
+    expect(wrong.status).toBe(403);
+    expect(errorCode(wrong.json)).toBe("core_token_invalid");
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("unpaired chat: 403 not_paired, allowed only with LOCAL_CORE_ALLOW_UNPAIRED_TASKS=1", async () => {
+    const fake = fakeSpawner();
+    const core = await startCore({ chatRunner: fakeRunner(fake), allowUnpairedTasks: false });
+
+    const refused = await postChat(core, {});
+    expect(refused.status).toBe(403);
+    expect(errorCode(refused.json)).toBe("not_paired");
+    expect(fake.calls).toHaveLength(0);
+
+    const saved = process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"];
+    process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"] = "1";
+    try {
+      const allowed = await postChat(core, {});
+      expect(allowed.status).toBe(201);
+      expect(fake.calls).toHaveLength(1);
+    } finally {
+      if (saved === undefined) delete process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"];
+      else process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"] = saved;
+      fake.children[0]?.finish(0);
+    }
+  });
+
+  it("paired + unreachable cloud with no fresh cache: 503 policy_expired, nothing spawns", async () => {
+    const stub = await startStubCloud();
+    stub.setPolicyResponse(200, policyBody(false, 0));
+    const fake = fakeSpawner();
+    const core = await startCore({ cloudBaseUrl: stub.baseUrl, chatRunner: fakeRunner(fake) });
+    expect((await pairOk(core, "unreachable-chat-token", stub.baseUrl)).status).toBe(200);
+
+    await stub.close();
+    const refused = await postChat(core, {});
+    expect(refused.status).toBe(503);
+    expect(errorCode(refused.json)).toBe("policy_expired");
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("entry allowlist: inside cwd ok, outside/missing/symlink-escape 400 entry_not_allowed, blank ok", async () => {
+    const fake = fakeSpawner();
+    const core = await startCore({ chatRunner: fakeRunner(fake) });
+    const taskCwd = path.join(core.rootDir, "work");
+    const outsideDir = path.join(core.rootDir, "outside");
+    await mkdir(taskCwd, { recursive: true });
+    await mkdir(outsideDir, { recursive: true });
+    await writeFile(path.join(taskCwd, "entry.ts"), "// inside\n", "utf8");
+    await writeFile(path.join(outsideDir, "evil.ts"), "// outside\n", "utf8");
+
+    const inside = await postChat(core, { agentEntry: "entry.ts", cwd: taskCwd });
+    expect(inside.status).toBe(201);
+    expect(fake.children[0]?.lastCommand()).toMatchObject({ entry: "entry.ts", cwd: taskCwd });
+    fake.children[0]?.finish(0);
+
+    const outside = await postChat(core, {
+      agentEntry: path.join(outsideDir, "evil.ts"),
+      cwd: taskCwd,
+    });
+    expect(outside.status).toBe(400);
+    expect(errorCode(outside.json)).toBe("entry_not_allowed");
+
+    const missing = await postChat(core, { agentEntry: "missing.ts", cwd: taskCwd });
+    expect(missing.status).toBe(400);
+    expect(errorCode(missing.json)).toBe("entry_not_allowed");
+
+    const blank = await postChat(core, { cwd: taskCwd });
+    expect(blank.status).toBe(201);
+    fake.children.at(-1)?.finish(0);
+
+    let symlinkCreated = false;
+    try {
+      await symlink(path.join(outsideDir, "evil.ts"), path.join(taskCwd, "link.ts"), "file");
+      symlinkCreated = true;
+    } catch {
+      symlinkCreated = false;
+    }
+    if (symlinkCreated) {
+      const escaped = await postChat(core, { agentEntry: "link.ts", cwd: taskCwd });
+      expect(escaped.status).toBe(400);
+      expect(errorCode(escaped.json)).toBe("entry_not_allowed");
+    }
+    expect(fake.calls).toHaveLength(2);
+  });
+
+  it("tree kill on close: SIGKILL goes through the injectable kill fn with the child pid", async () => {
+    const fake = fakeSpawner();
+    const killCalls: Array<{ pid: number; signal?: string }> = [];
+    const runner = fakeRunner(fake, {
+      killGraceMs: 30,
+      killTreeFn: (pid, signal) => {
+        killCalls.push({ pid, signal });
+        return true;
+      },
+    });
+    const core = await startCore({ chatRunner: runner });
+    const chatId = await createReadyChat(core, fake);
+    const child = fake.children[0];
+    expect(child).toBeDefined();
+    if (child) child.pid = 515001;
+
+    const closed = await rawRequest(core.port, {
+      method: "DELETE",
+      path: `/v1/chat/${encodeURIComponent(chatId)}`,
+      headers: CORE_HEADERS,
+    });
+    expect(closed.status).toBe(200);
+
+    await expect
+      .poll(() => killCalls.some((c) => c.pid === 515001 && c.signal === "SIGKILL"))
+      .toBe(true);
+    expect(child?.signals).not.toContain("SIGKILL");
+    child?.finish(0);
+  });
+
+  it("line cap: a >64 KiB stdout line is truncated with exactly one synth note", async () => {
+    const fake = fakeSpawner();
+    const runner = fakeRunner(fake);
+    const core = await startCore({ chatRunner: runner });
+    const chatId = await createReadyChat(core, fake);
+    const child = fake.children[0];
+    expect(child).toBeDefined();
+
+    child?.pushStdout("x".repeat(70_000));
+    await expect
+      .poll(() =>
+        (runner.getEvents(chatId)?.events ?? []).some(
+          (e) => typeof e["text"] === "string" && (e["text"] as string).includes("64 KiB"),
+        ),
+      )
+      .toBe(true);
+
+    const events = runner.getEvents(chatId)?.events ?? [];
+    const notes = events.filter(
+      (e) => typeof e["text"] === "string" && (e["text"] as string).includes("64 KiB"),
+    );
+    expect(notes).toHaveLength(1);
+    for (const event of events) {
+      if (typeof event["text"] === "string") {
+        expect((event["text"] as string).length).toBeLessThanOrEqual(4000 + 64);
+      }
+    }
+    child?.finish(0);
   });
 });

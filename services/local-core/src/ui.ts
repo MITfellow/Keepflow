@@ -14,7 +14,13 @@
  * textContent (never innerHTML), so untrusted names, transcript bodies,
  * and harness events cannot inject markup. All local fetch calls carry
  * the `x-agentstore-core: 1` header the daemon requires on mutations
- * (harmless on GETs). The page also listens for desktop menu actions
+ * (harmless on GETs) plus the per-install `x-agentstore-core-token`
+ * when one is known. The token is acquired at load from the desktop
+ * bridge (`window.agentstoreDesktop.getCoreToken()`), else
+ * sessionStorage, else a prompt panel; it is stored in sessionStorage
+ * only and is never embedded in this served JS. Event streams use
+ * fetch + ReadableStream (not EventSource) so the token header can be
+ * sent. The page also listens for desktop menu actions
  * forwarded by the Electron preload as
  * `window.postMessage({type:"agentstore-desktop", action})` messages
  * (`new-chat`, `focus-composer`, `reload`).
@@ -46,6 +52,19 @@ export const SHELL_HTML = `<!doctype html>
 <main class="shell">
   <h1>Your machine, connected to AgentStore</h1>
   <p class="honest-note">Local Core companion — cloud agents run in the cloud sandbox; chats and tasks run on this device through the agentstore harness.</p>
+
+  <section class="panel" id="core-token-panel" aria-labelledby="core-token-heading" hidden>
+    <h2 id="core-token-heading">Local Core token</h2>
+    <p>Local Core token — find it with <code>agentstore local token</code> or in the Desktop app. It never leaves this machine.</p>
+    <form id="core-token-form">
+      <div class="field">
+        <label for="core-token-input">Local Core token</label>
+        <input id="core-token-input" type="password" autocomplete="off" maxlength="256">
+      </div>
+      <p><button type="submit" id="core-token-save" class="button button--primary">Save</button></p>
+    </form>
+    <p id="core-token-state" role="status" aria-live="polite"></p>
+  </section>
 
   <section class="tab-panel" id="tab-chat" aria-labelledby="chat-heading">
     <h2 id="chat-heading">Chat</h2>
@@ -524,12 +543,98 @@ function setText(id, text) {
   if (el) el.textContent = text;
 }
 
+/* ------------------------- core token acquisition ------------------------- */
+
+var CORE_TOKEN_STORAGE_KEY = "agentstore-core-token";
+var coreToken = "";
+
+function storeCoreTokenInSession(token) {
+  try { window.sessionStorage.setItem(CORE_TOKEN_STORAGE_KEY, token); } catch (err) { /* storage unavailable */ }
+}
+
+function sessionCoreToken() {
+  try {
+    var value = window.sessionStorage.getItem(CORE_TOKEN_STORAGE_KEY);
+    return typeof value === "string" ? value : "";
+  } catch (err) {
+    return "";
+  }
+}
+
+function hideCoreTokenPrompt() {
+  var panel = byId("core-token-panel");
+  if (panel) panel.hidden = true;
+  setText("core-token-state", "");
+}
+
+function showCoreTokenPrompt() {
+  var panel = byId("core-token-panel");
+  if (panel) panel.hidden = false;
+  var input = byId("core-token-input");
+  if (input && typeof input.focus === "function") input.focus();
+}
+
+function bridgeCoreToken() {
+  try {
+    var bridge = window.agentstoreDesktop;
+    if (bridge && typeof bridge.getCoreToken === "function") {
+      var value = bridge.getCoreToken();
+      if (typeof value === "string" && value.length > 0) return value;
+      if (value && typeof value.then === "function") {
+        value.then(function (resolved) {
+          if (typeof resolved === "string" && resolved.length > 0) {
+            coreToken = resolved;
+            storeCoreTokenInSession(resolved);
+            hideCoreTokenPrompt();
+            loadStatus();
+          }
+        });
+      }
+    }
+  } catch (err) { /* bridge unavailable; fall back below */ }
+  return "";
+}
+
+function initCoreToken() {
+  var bridged = bridgeCoreToken();
+  if (bridged.length > 0) {
+    coreToken = bridged;
+    storeCoreTokenInSession(bridged);
+    return;
+  }
+  coreToken = sessionCoreToken();
+  if (!coreToken) showCoreTokenPrompt();
+}
+
+function withCoreToken(headers) {
+  var out = {};
+  var source = headers || HEADERS;
+  Object.keys(source).forEach(function (key) { out[key] = source[key]; });
+  if (coreToken) out["x-agentstore-core-token"] = coreToken;
+  return out;
+}
+
+function noteTokenError(payload, status) {
+  var code = payload && typeof payload === "object" ? payload.code : null;
+  if (code === "core_token_required" || code === "core_token_invalid" || status === 401) {
+    showCoreTokenPrompt();
+    return true;
+  }
+  return false;
+}
+
 function friendlyErrorMessage(payload) {
   if (payload && typeof payload === "object") {
     if (typeof payload.message === "string") return payload.message;
     if (payload.error && typeof payload.error.message === "string") return payload.error.message;
     if (typeof payload.code === "string" && payload.code === "cloud_unreachable") {
       return "The cloud API could not be reached. Check that it is running, then try again.";
+    }
+    if (typeof payload.code === "string" && payload.code === "core_token_required") {
+      return "Enter the Local Core token to continue.";
+    }
+    if (typeof payload.code === "string" && payload.code === "core_token_invalid") {
+      return "That Local Core token was not accepted. Enter the Local Core token again.";
     }
     if (typeof payload.code === "string" && payload.code === "not_paired") {
       return "Not paired yet. Run the pairing command shown in Settings, then try again.";
@@ -539,13 +644,14 @@ function friendlyErrorMessage(payload) {
 }
 
 async function fetchJson(path) {
-  var response = await fetch(path, { headers: HEADERS });
+  var response = await fetch(path, { headers: withCoreToken(HEADERS) });
   var text = await response.text();
   var payload = null;
   if (text.length > 0) {
     try { payload = JSON.parse(text); } catch (err) { payload = null; }
   }
   if (!response.ok) {
+    noteTokenError(payload, response.status);
     var message = friendlyErrorMessage(payload) || "Request failed (" + response.status + ").";
     var error = new Error(message);
     error.status = response.status;
@@ -826,7 +932,7 @@ async function loadSessions() {
 async function postJson(path, payload) {
   var response = await fetch(path, {
     method: "POST",
-    headers: { "x-agentstore-core": "1", "content-type": "application/json", accept: "application/json" },
+    headers: withCoreToken({ "x-agentstore-core": "1", "content-type": "application/json", accept: "application/json" }),
     body: JSON.stringify(payload || {}),
   });
   var text = await response.text();
@@ -835,6 +941,7 @@ async function postJson(path, payload) {
     try { parsed = JSON.parse(text); } catch (err) { parsed = null; }
   }
   if (!response.ok) {
+    noteTokenError(parsed, response.status);
     var error = new Error(friendlyErrorMessage(parsed) || "Request failed (" + response.status + ").");
     error.status = response.status;
     throw error;
@@ -845,7 +952,7 @@ async function postJson(path, payload) {
 async function deleteJson(path) {
   var response = await fetch(path, {
     method: "DELETE",
-    headers: { "x-agentstore-core": "1", "content-type": "application/json", accept: "application/json" },
+    headers: withCoreToken({ "x-agentstore-core": "1", "content-type": "application/json", accept: "application/json" }),
   });
   var text = await response.text();
   var parsed = null;
@@ -853,11 +960,92 @@ async function deleteJson(path) {
     try { parsed = JSON.parse(text); } catch (err) { parsed = null; }
   }
   if (!response.ok) {
+    noteTokenError(parsed, response.status);
     var error = new Error(friendlyErrorMessage(parsed) || "Request failed (" + response.status + ").");
     error.status = response.status;
     throw error;
   }
   return parsed;
+}
+
+/* ------------------------------ SSE over fetch ------------------------------ */
+
+// EventSource cannot send headers, so event streams go through fetch +
+// a ReadableStream reader with the core token attached. The server
+// replays its buffered lines/events on subscribe, then streams live
+// ones; the stream ends when the task ends / chat closes. A 401
+// surfaces the token prompt via noteTokenError.
+function openSse(path, handlers) {
+  var onData = handlers && typeof handlers.onData === "function" ? handlers.onData : function () {};
+  var onDone = handlers && typeof handlers.onDone === "function" ? handlers.onDone : function () {};
+  var onError = handlers && typeof handlers.onError === "function" ? handlers.onError : function () {};
+  var controller = null;
+  if (typeof AbortController !== "undefined") {
+    try { controller = new AbortController(); } catch (err) { controller = null; }
+  }
+  var closed = false;
+  var source = {
+    close: function () {
+      closed = true;
+      if (controller) {
+        try { controller.abort(); } catch (err) { /* already aborted */ }
+      }
+    },
+  };
+  var CR = String.fromCharCode(13);
+  (async function () {
+    try {
+      var options = { headers: withCoreToken({ accept: "text/event-stream" }) };
+      if (controller) options.signal = controller.signal;
+      var response = await fetch(path, options);
+      if (!response.ok) {
+        var payload = null;
+        try {
+          var errorText = await response.text();
+          if (errorText.length > 0) payload = JSON.parse(errorText);
+        } catch (err) { payload = null; }
+        noteTokenError(payload, response.status);
+        if (!closed) onError(new Error("Request failed (" + response.status + ")."));
+        return;
+      }
+      if (!response.body || typeof response.body.getReader !== "function") {
+        if (!closed) onError(new Error("Streaming is not supported by this browser."));
+        return;
+      }
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      var handleFrame = function (frame) {
+        var dataLines = [];
+        frame.split(NL).forEach(function (line) {
+          var clean = line.charAt(line.length - 1) === CR ? line.slice(0, -1) : line;
+          if (clean.indexOf("data:") === 0) {
+            var value = clean.slice(5);
+            if (value.charAt(0) === " ") value = value.slice(1);
+            dataLines.push(value);
+          }
+        });
+        if (dataLines.length > 0) onData(dataLines.join(NL));
+      };
+      for (;;) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        var frameEnd = buffer.indexOf(NL + NL);
+        while (frameEnd >= 0) {
+          handleFrame(buffer.slice(0, frameEnd));
+          buffer = buffer.slice(frameEnd + 2);
+          frameEnd = buffer.indexOf(NL + NL);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.length > 0) handleFrame(buffer);
+      if (!closed) onDone();
+    } catch (err) {
+      if (!closed) onError(err);
+    }
+  })();
+  return source;
 }
 
 var currentTaskId = null;
@@ -947,21 +1135,20 @@ function openTaskView(taskId) {
   setText("task-status-line", "Running…");
   var stopButton = byId("task-stop");
   stopButton.disabled = false;
-  // EventSource is a same-origin GET (it cannot set the core header);
-  // the server-side Host allowlist guard still applies to this route.
-  var source = new EventSource("/v1/tasks/" + encodeURIComponent(taskId) + "/events");
-  currentTaskSource = source;
-  source.onmessage = function (event) {
-    renderTaskLine(event.data);
-    var parsed = null;
-    try { parsed = JSON.parse(event.data); } catch (err) { parsed = null; }
-    if (parsed && typeof parsed === "object" && parsed.type === "result") {
-      refreshCurrentTask();
-    }
-  };
-  source.onerror = function () {
-    refreshCurrentTask();
-  };
+  // SSE via fetch + ReadableStream so the core token header is sent;
+  // the server replays buffered lines on subscribe (see openSse).
+  currentTaskSource = openSse("/v1/tasks/" + encodeURIComponent(taskId) + "/events", {
+    onData: function (data) {
+      renderTaskLine(data);
+      var parsed = null;
+      try { parsed = JSON.parse(data); } catch (err) { parsed = null; }
+      if (parsed && typeof parsed === "object" && parsed.type === "result") {
+        refreshCurrentTask();
+      }
+    },
+    onDone: function () { refreshCurrentTask(); },
+    onError: function () { refreshCurrentTask(); },
+  });
   refreshCurrentTask();
   currentTaskPollTimer = setInterval(function () { refreshCurrentTask(); }, 2000);
 }
@@ -1057,7 +1244,6 @@ var MAX_CHAT_TEXT_CHARS = 10000;
 var currentChatId = null;
 var currentChatRecord = null;
 var currentChatSource = null;
-var chatSourceOpened = false;
 var chatBusy = false;
 var queuedChatText = null;
 var pendingAttachments = [];
@@ -1381,33 +1567,22 @@ function setCurrentChat(chatId) {
   setText("chat-form-state", "");
   setText("chat-status-line", "Loading chat…");
   updateChatComposer();
-  chatSourceOpened = false;
-  // EventSource is a same-origin GET (it cannot set the core header);
-  // the server-side Host allowlist guard still applies to this route.
-  // On a reconnect the server replays the event buffer, so the view is
+  // SSE via fetch + ReadableStream so the core token header is sent.
+  // The server replays the event buffer on subscribe, so the view is
   // rebuilt from the replay instead of duplicating lines.
-  var source = new EventSource("/v1/chat/" + encodeURIComponent(chatId) + "/events");
-  currentChatSource = source;
-  source.onopen = function () {
-    if (chatSourceOpened && transcript) {
-      transcript.textContent = "";
-      pendingApprovalCards = [];
-    }
-    chatSourceOpened = true;
-    refreshCurrentChatRecord();
-  };
-  source.onmessage = function (messageEvent) {
-    var parsed = null;
-    try { parsed = JSON.parse(messageEvent.data); } catch (err) { parsed = null; }
-    if (parsed && typeof parsed === "object") {
-      renderChatEvent(parsed);
-    } else {
-      renderLineDetails(messageEvent.data);
-    }
-  };
-  source.onerror = function () {
-    refreshCurrentChatRecord();
-  };
+  currentChatSource = openSse("/v1/chat/" + encodeURIComponent(chatId) + "/events", {
+    onData: function (data) {
+      var parsed = null;
+      try { parsed = JSON.parse(data); } catch (err) { parsed = null; }
+      if (parsed && typeof parsed === "object") {
+        renderChatEvent(parsed);
+      } else {
+        renderLineDetails(data);
+      }
+    },
+    onDone: function () { refreshCurrentChatRecord(); },
+    onError: function () { refreshCurrentChatRecord(); },
+  });
   refreshCurrentChatRecord();
 }
 
@@ -2010,6 +2185,22 @@ document.querySelectorAll(".tab-button").forEach(function (btn) {
   });
 });
 
+byId("core-token-form").addEventListener("submit", function (event) {
+  event.preventDefault();
+  var input = byId("core-token-input");
+  var value = input ? input.value.trim() : "";
+  if (!value) {
+    setText("core-token-state", "Enter the Local Core token first.");
+    return;
+  }
+  coreToken = value;
+  storeCoreTokenInSession(value);
+  if (input) input.value = "";
+  hideCoreTokenPrompt();
+  loadStatus();
+});
+
+initCoreToken();
 updateChatComposer();
 loadStatus();
 `;

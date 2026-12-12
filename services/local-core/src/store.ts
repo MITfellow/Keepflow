@@ -7,8 +7,14 @@
  * returned by any read API (`GET /v1/status` exposes only `paired`), and
  * is never logged. Writes are atomic-ish (temp file + rename in the same
  * directory) so a crash mid-write cannot truncate the previous config.
+ *
+ * The separate per-install core-API token (see `loadCoreToken` below)
+ * lives in `core-token.txt` beside `config.json` and gates every
+ * `/v1/*` route except `/v1/health`; it is likewise never logged or
+ * returned by any API.
  */
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -37,6 +43,55 @@ export interface DevicePolicyCache {
 }
 
 const MAX_STORED_TOKEN_LENGTH = 512;
+
+/* ------------------------- per-install core token ------------------------- */
+
+/** File (inside the data dir) holding the per-install core-API token. */
+export const CORE_TOKEN_FILE_NAME = "core-token.txt";
+
+/** Path of the per-install core token file for a data dir. */
+export function coreTokenPath(dataDir: string): string {
+  return path.join(dataDir, CORE_TOKEN_FILE_NAME);
+}
+
+const CORE_TOKEN_HEX = /^[0-9a-f]{64}$/i;
+
+/**
+ * Load (or generate) the per-install core-API token at
+ * `<dataDir>/core-token.txt`: 32 random bytes hex-encoded (64 chars),
+ * written mode 0600 best-effort via temp+rename. Synchronous on purpose:
+ * the server factory and `startLocalCore` call this before `listen`, so
+ * a 200 from `/v1/health` implies the token file exists and gates work.
+ * An existing well-formed token is reused verbatim; a missing/corrupt
+ * one is regenerated. The token authenticates loopback callers to
+ * `/v1/*` (security review D-01/D-09); it is a local secret like the
+ * paired cloud token — never logged and never returned by any API.
+ */
+export function loadCoreToken(dataDir: string): string {
+  const tokenPath = coreTokenPath(dataDir);
+  try {
+    const existing = readFileSync(tokenPath, "utf8").trim();
+    if (CORE_TOKEN_HEX.test(existing)) return existing;
+  } catch {
+    // Missing/unreadable: generate below.
+  }
+  const token = randomBytes(32).toString("hex");
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const tmpPath = path.join(dataDir, `${CORE_TOKEN_FILE_NAME}.${process.pid}.${randomUUID()}.tmp`);
+  writeFileSync(tmpPath, `${token}\n`, { encoding: "utf8", mode: 0o600 });
+  try {
+    chmodSync(tmpPath, 0o600);
+  } catch {
+    // Best-effort (e.g. filesystems without POSIX modes).
+  }
+  renameSync(tmpPath, tokenPath);
+  try {
+    chmodSync(tokenPath, 0o600);
+  } catch {
+    // Best-effort, see above.
+  }
+  return token;
+}
 
 function parseStoredConfig(raw: string): StoredLocalCoreConfig {
   let parsed: unknown;

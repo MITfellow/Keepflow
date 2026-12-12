@@ -36,8 +36,8 @@
  * carries `sessionId` it is recorded, otherwise the record simply
  * omits it and the session is visible via `/v1/sessions`.
  */
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { randomUUID } from "node:crypto";
@@ -54,6 +54,11 @@ export const MAX_AGENT_ENTRY_LENGTH = 500;
 export const TASK_TEXT_RECORD_LENGTH = 200;
 export const DEFAULT_TASK_TIMEOUT_MS = 10 * 60 * 1000;
 export const DEFAULT_KILL_GRACE_MS = 2000;
+/** Per-line stdout cap (bytes): longer lines are truncated to this and the rest discarded to the newline (D-08). */
+export const MAX_STDOUT_LINE_BYTES = 64 * 1024;
+/** Synthesized note emitted once per task/chat when a stdout line hits the cap. */
+export const STDOUT_LINE_TRUNCATED_NOTE =
+  "[Output line truncated: exceeded the 64 KiB per-line limit]";
 
 export type TaskStatus =
   | "running"
@@ -113,6 +118,16 @@ export class CliUnavailableError extends Error {
   constructor(message = "The agentstore CLI is not available on this machine. Build the CLI (packages/cli/dist) and try again.") {
     super(message);
     this.name = "CliUnavailableError";
+  }
+}
+
+export class AgentEntryNotAllowedError extends Error {
+  readonly code = "entry_not_allowed";
+  constructor(
+    message = "agentEntry is not allowed: it must be an existing file inside the task working directory, the AgentStore home, the repo flagship/studio agents, or a configured agent root.",
+  ) {
+    super(message);
+    this.name = "AgentEntryNotAllowedError";
   }
 }
 
@@ -193,9 +208,44 @@ export interface ChildProcessLike {
   stderr?: AsyncIterable<string | Buffer | Uint8Array> | null;
   kill(signal?: string): unknown;
   exit: Promise<{ code: number | null }>;
+  /** OS pid when spawned for real; absent/null for injected fakes. */
+  pid?: number | null;
 }
 
 export type SpawnFn = (argv: readonly string[], opts: SpawnOptions) => ChildProcessLike;
+
+/** Injectable whole-tree kill seam (tests capture calls instead of killing). */
+export type TreeKillFn = (pid: number, signal?: string) => boolean;
+
+/** `taskkill` argv for a forced tree kill on Windows (D-08). */
+export function taskkillArgv(pid: number): string[] {
+  return ["/PID", String(pid), "/T", "/F"];
+}
+
+/**
+ * Default whole-tree kill (D-08): Windows `taskkill /PID <pid> /T /F`
+ * via spawnSync (failure ignored by callers, who fall back to
+ * `child.kill`); POSIX signals the child's process group (`-pid`, the
+ * child is spawned detached on POSIX so it leads its own group).
+ * Returns true when the kill was delivered.
+ */
+export function defaultKillTree(pid: number, signal?: string): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (process.platform === "win32") {
+    try {
+      const result = spawnSync("taskkill", taskkillArgv(pid), { stdio: "ignore" });
+      return result.status === 0;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    process.kill(-pid, (signal ?? "SIGKILL") as NodeJS.Signals);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Default spawner: `node:child_process` spawn of the current Node. */
 export function defaultSpawnFn(argv: readonly string[], opts: SpawnOptions): ChildProcessLike {
@@ -203,6 +253,10 @@ export function defaultSpawnFn(argv: readonly string[], opts: SpawnOptions): Chi
     cwd: opts.cwd,
     env: opts.env,
     stdio: ["ignore", "pipe", "pipe"],
+    // POSIX: own process group so tree-kill can signal(-pid). Windows
+    // must NOT be detached (that would open a new console window);
+    // taskkill /T handles the tree there instead.
+    detached: process.platform !== "win32",
   });
   let resolveExit!: (value: { code: number | null }) => void;
   const exit = new Promise<{ code: number | null }>((resolve) => {
@@ -221,7 +275,94 @@ export function defaultSpawnFn(argv: readonly string[], opts: SpawnOptions): Chi
       }
     },
     exit,
+    pid: child.pid ?? null,
   };
+}
+
+/* --------------------------- agent entry allowlist --------------------------- */
+
+/** Truncate a line to the byte cap (partial trailing UTF-8 is replaced). */
+export function truncateLineToBytes(line: string, maxBytes: number = MAX_STDOUT_LINE_BYTES): string {
+  if (Buffer.byteLength(line, "utf8") <= maxBytes) return line;
+  return Buffer.from(line, "utf8").subarray(0, maxBytes).toString("utf8");
+}
+
+function isUnderRoot(root: string, candidate: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(candidate));
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function realpathOrResolve(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+/**
+ * Roots an explicit `agentEntry` may live under (D-01): the task/chat
+ * cwd subtree, the sessions home parent ($AGENTSTORE_HOME semantics),
+ * the repo `agents/flagship` + `agents/studio-interpreter` (derived
+ * from the CLI dist path: `packages/cli/dist/cli.js` sits three levels
+ * below the repo root), and `$LOCAL_CORE_AGENT_ROOTS` (platform
+ * path-list). Returned unresolved; containment compares realpaths.
+ */
+export function agentEntryRoots(opts: {
+  cwd: string;
+  cliDist: string;
+  env?: NodeJS.ProcessEnv;
+  sessionsDir?: string;
+}): string[] {
+  const env = opts.env ?? process.env;
+  const roots: string[] = [path.resolve(opts.cwd)];
+  const sessionsHome =
+    opts.sessionsDir !== undefined && opts.sessionsDir.trim() !== ""
+      ? path.dirname(path.resolve(opts.sessionsDir))
+      : nonEmptyEarly(env["AGENTSTORE_HOME"]);
+  if (sessionsHome !== undefined) roots.push(path.resolve(sessionsHome));
+  const repoRoot = path.resolve(path.dirname(path.resolve(opts.cliDist)), "..", "..", "..");
+  roots.push(path.join(repoRoot, "agents", "flagship"));
+  roots.push(path.join(repoRoot, "agents", "studio-interpreter"));
+  const extra = nonEmptyEarly(env["LOCAL_CORE_AGENT_ROOTS"]);
+  if (extra !== undefined) {
+    for (const part of extra.split(path.delimiter)) {
+      const trimmed = part.trim();
+      if (trimmed !== "") roots.push(path.resolve(trimmed));
+    }
+  }
+  return roots;
+}
+
+function nonEmptyEarly(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed !== undefined && trimmed !== "" ? trimmed : undefined;
+}
+
+/**
+ * Assert an explicit agent entry is allowed (D-01): canonicalized
+ * against `cwd`, it must exist as a file and its realpath (symlinks
+ * resolved, so a symlink escape is caught) must sit under one of the
+ * allowlist roots. Throws AgentEntryNotAllowedError (HTTP 400
+ * `entry_not_allowed`). Callers skip this for a blank entry.
+ */
+export function assertAgentEntryAllowed(
+  entry: string,
+  opts: { cwd: string; cliDist: string; env?: NodeJS.ProcessEnv; sessionsDir?: string },
+): void {
+  const resolved = path.resolve(opts.cwd, entry);
+  let isFile = false;
+  try {
+    isFile = statSync(resolved).isFile();
+  } catch {
+    isFile = false;
+  }
+  if (!isFile) throw new AgentEntryNotAllowedError();
+  const realEntry = realpathOrResolve(resolved);
+  const allowed = agentEntryRoots(opts).some((root) =>
+    isUnderRoot(realpathOrResolve(root), realEntry),
+  );
+  if (!allowed) throw new AgentEntryNotAllowedError();
 }
 
 /* ------------------------------ validation ------------------------------ */
@@ -328,6 +469,10 @@ export interface TaskRunnerOptions {
   spawnFn?: SpawnFn;
   /** Injectable CLI dist resolver returning a path or null. */
   resolveCliDist?: () => string | null;
+  /** Injectable whole-tree kill seam (tests). Defaults to defaultKillTree. */
+  killTreeFn?: TreeKillFn;
+  /** Configured sessions dir; its parent counts as an agent-entry root. */
+  sessionsDir?: string;
   /** Environment source for scrubbing, CLI dist, and task cwd. */
   env?: NodeJS.ProcessEnv;
   /** Explicit task cwd; wins over $LOCAL_CORE_TASK_CWD and process.cwd(). */
@@ -347,6 +492,7 @@ interface TaskEntry {
   child: ChildProcessLike | null;
   lines: string[];
   truncated: boolean;
+  lineNoteEmitted: boolean;
   subscribers: Set<Subscriber>;
   stopRequested: boolean;
   timedOut: boolean;
@@ -371,6 +517,8 @@ export class TaskRunner {
   private readonly spawnFn: SpawnFn;
   private readonly isDefaultSpawn: boolean;
   private readonly resolveCliDistFn: () => string | null;
+  private readonly killTreeFn: TreeKillFn;
+  private readonly sessionsDir: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
   private readonly explicitCwd: string | undefined;
   private readonly timeoutMs: number;
@@ -383,6 +531,8 @@ export class TaskRunner {
     this.isDefaultSpawn = opts.spawnFn === undefined;
     this.spawnFn = opts.spawnFn ?? defaultSpawnFn;
     this.resolveCliDistFn = opts.resolveCliDist ?? ((): string | null => resolveCliDistPath(this.env));
+    this.killTreeFn = opts.killTreeFn ?? defaultKillTree;
+    this.sessionsDir = opts.sessionsDir;
     this.explicitCwd = opts.cwd;
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS;
     this.killGraceMs = opts.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
@@ -439,6 +589,17 @@ export class TaskRunner {
       throw new CliUnavailableError();
     }
     const cwd = this.explicitCwd ?? nonEmpty(this.env["LOCAL_CORE_TASK_CWD"]) ?? process.cwd();
+    // D-01: an explicit entry must be an existing file under an allowed
+    // root (blank = flagship default, always allowed). Throws
+    // AgentEntryNotAllowedError -> HTTP 400 entry_not_allowed.
+    if (validated.agentEntry !== undefined) {
+      assertAgentEntryAllowed(validated.agentEntry, {
+        cwd,
+        cliDist,
+        env: this.env,
+        ...(this.sessionsDir !== undefined ? { sessionsDir: this.sessionsDir } : {}),
+      });
+    }
     const argv: string[] = [
       cliDist,
       "-p",
@@ -480,6 +641,7 @@ export class TaskRunner {
       child,
       lines: [],
       truncated: false,
+      lineNoteEmitted: false,
       subscribers: new Set(),
       stopRequested: false,
       timedOut: false,
@@ -567,21 +729,38 @@ export class TaskRunner {
 
   /* ------------------------------ internals ------------------------------ */
 
-  private killChild(entry: TaskEntry): void {
-    if (entry.finalized || entry.child === null) return;
+  /**
+   * Kill the whole process tree (D-08), falling back to the direct
+   * child when no pid is known (injected fakes) or the tree kill is
+   * refused. First stage signals SIGTERM... on Windows the tree kill
+   * is already `taskkill /T /F` (forced); the grace timer escalates
+   * to SIGKILL.
+   */
+  private killTreeOrChild(child: ChildProcessLike, signal: string): void {
+    const pid = child.pid;
+    if (typeof pid === "number" && pid > 0) {
+      let delivered = false;
+      try {
+        delivered = this.killTreeFn(pid, signal);
+      } catch {
+        delivered = false;
+      }
+      if (delivered) return;
+    }
     try {
-      entry.child.kill("SIGTERM");
+      child.kill(signal);
     } catch {
       // Child already gone; the exit promise settles finalization.
     }
+  }
+
+  private killChild(entry: TaskEntry): void {
+    if (entry.finalized || entry.child === null) return;
+    this.killTreeOrChild(entry.child, "SIGTERM");
     if (entry.killTimer !== null) clearTimeout(entry.killTimer);
     entry.killTimer = setTimeout(() => {
       if (entry.finalized || entry.child === null) return;
-      try {
-        entry.child.kill("SIGKILL");
-      } catch {
-        // As above.
-      }
+      this.killTreeOrChild(entry.child, "SIGKILL");
     }, this.killGraceMs);
     entry.killTimer.unref?.();
   }
@@ -602,6 +781,23 @@ export class TaskRunner {
     }
   }
 
+  private emitLineCapNote(entry: TaskEntry): void {
+    if (entry.lineNoteEmitted) return;
+    entry.lineNoteEmitted = true;
+    this.emitLine(entry, STDOUT_LINE_TRUNCATED_NOTE);
+  }
+
+  /** Process one complete line, truncating past the 64 KiB cap (+ one synth note). */
+  private processCappedLine(entry: TaskEntry, rawLine: string): void {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (Buffer.byteLength(line, "utf8") > MAX_STDOUT_LINE_BYTES) {
+      this.processLine(entry, truncateLineToBytes(line));
+      this.emitLineCapNote(entry);
+      return;
+    }
+    this.processLine(entry, line);
+  }
+
   private processLine(entry: TaskEntry, rawLine: string): void {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     if (line === "") return;
@@ -618,26 +814,46 @@ export class TaskRunner {
   ): Promise<void> {
     const decoder = new StringDecoder("utf8");
     let buffer = "";
+    // D-08: once an unterminated line passes the cap, hold only its
+    // first cap bytes and discard everything up to its newline, so a
+    // child emitting one endless line cannot grow memory unbounded.
+    let discarding = false;
     try {
       for await (const chunk of stream) {
-        const text =
+        let text =
           typeof chunk === "string" ? chunk : decoder.write(Buffer.from(chunk));
+        if (discarding) {
+          const newlineIndex = text.indexOf("\n");
+          if (newlineIndex < 0) continue;
+          this.processLine(entry, buffer);
+          this.emitLineCapNote(entry);
+          buffer = "";
+          discarding = false;
+          text = text.slice(newlineIndex + 1);
+        }
         buffer += text;
         let newlineIndex = buffer.indexOf("\n");
         while (newlineIndex >= 0) {
-          this.processLine(entry, buffer.slice(0, newlineIndex));
+          this.processCappedLine(entry, buffer.slice(0, newlineIndex));
           buffer = buffer.slice(newlineIndex + 1);
           newlineIndex = buffer.indexOf("\n");
+        }
+        if (Buffer.byteLength(buffer, "utf8") > MAX_STDOUT_LINE_BYTES) {
+          buffer = truncateLineToBytes(buffer);
+          discarding = true;
         }
       }
     } catch {
       // A broken stdout stream ends line collection; exit settles status.
     }
     buffer += decoder.end();
-    if (buffer !== "") {
+    if (discarding) {
+      this.processLine(entry, buffer);
+      this.emitLineCapNote(entry);
+    } else if (buffer !== "") {
       // Flush a final unterminated line (split on any embedded \n too).
       for (const part of buffer.split("\n")) {
-        this.processLine(entry, part);
+        this.processCappedLine(entry, part);
       }
     }
   }

@@ -4,7 +4,7 @@
  * No real CLI process runs here (the live smoke covers that), no
  * sleeps, and each test starts its own core.
  */
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,9 +15,10 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import type { LocalCoreConfig } from "../src/config.js";
 import { createLocalCoreServer } from "../src/server.js";
-import { LocalConfigStore } from "../src/store.js";
+import { loadCoreToken, LocalConfigStore } from "../src/store.js";
 import {
   TaskRunner,
+  taskkillArgv,
   type ChildProcessLike,
   type SpawnFn,
 } from "../src/tasks.js";
@@ -25,6 +26,9 @@ import {
 /* ------------------------------ harness ------------------------------ */
 
 const cleanups: Array<() => Promise<void>> = [];
+
+/** Per-port core tokens: rawRequest attaches the right one unless a test overrides it. */
+const coreTokensByPort = new Map<number, string>();
 
 function trackCleanup(fn: () => Promise<void>): void {
   cleanups.push(fn);
@@ -51,10 +55,11 @@ interface CoreHandle {
   config: LocalCoreConfig;
   store: LocalConfigStore;
   port: number;
+  coreToken: string;
 }
 
 async function startCore(
-  overrides: { cloudBaseUrl?: string; taskRunner?: TaskRunner } = {},
+  overrides: { cloudBaseUrl?: string; taskRunner?: TaskRunner; allowUnpairedTasks?: boolean } = {},
 ): Promise<CoreHandle> {
   const rootDir = await mkdtemp(path.join(tmpdir(), "as-local-core-tasks-"));
   const dataDir = path.join(rootDir, "data");
@@ -66,6 +71,9 @@ async function startCore(
     dataDir,
     agentsDirs: [agentsDir],
     sessionsDir: path.join(rootDir, "agentstore-home", "sessions"),
+    // Pre-existing fake-spawner tests exercise execution while
+    // unpaired; the D-02 gate tests below opt out explicitly.
+    allowUnpairedTasks: overrides.allowUnpairedTasks ?? true,
   };
   const store = new LocalConfigStore(dataDir);
   await store.load();
@@ -75,12 +83,14 @@ async function startCore(
       : createLocalCoreServer(config, store);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
+  const coreToken = loadCoreToken(dataDir);
+  coreTokensByPort.set(port, coreToken);
   trackCleanup(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(rootDir, { recursive: true, force: true });
   });
-  return { rootDir, dataDir, config, store, port };
+  return { rootDir, dataDir, config, store, port, coreToken };
 }
 
 function policyBody(killSwitchEnabled: boolean, ttlSeconds = 300): Record<string, unknown> {
@@ -95,6 +105,7 @@ function policyBody(killSwitchEnabled: boolean, ttlSeconds = 300): Record<string
 async function startStubCloud(): Promise<{
   baseUrl: string;
   setPolicyResponse(status: number, body: unknown): void;
+  close(): Promise<void>;
 }> {
   let policyStatus = 200;
   let policyBodyText = JSON.stringify(policyBody(false));
@@ -136,11 +147,18 @@ async function startStubCloud(): Promise<{
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
+  let closed = false;
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     setPolicyResponse(status: number, body: unknown): void {
       policyStatus = status;
       policyBodyText = JSON.stringify(body);
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
 }
@@ -159,8 +177,15 @@ function rawRequest(
     path: string;
     headers?: Record<string, string>;
     body?: string;
+    /** null = send no core token; string = send it verbatim; undefined = the port's token. */
+    coreToken?: string | null;
   },
 ): Promise<RawResponse> {
+  const headers: Record<string, string> = {};
+  const tokenForPort =
+    options.coreToken === undefined ? coreTokensByPort.get(port) : options.coreToken;
+  if (tokenForPort) headers["x-agentstore-core-token"] = tokenForPort;
+  Object.assign(headers, options.headers ?? {});
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -168,7 +193,7 @@ function rawRequest(
         port,
         method: options.method ?? "GET",
         path: options.path,
-        headers: options.headers ?? {},
+        headers,
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -231,6 +256,7 @@ async function pairOk(core: CoreHandle, token: string, cloudBaseUrl: string): Pr
 const EXISTING_FILE = fileURLToPath(import.meta.url);
 
 class FakeChild implements ChildProcessLike {
+  pid: number | null = null;
   readonly signals: string[] = [];
   autoExitOnKill = false;
   killExitCode = 143;
@@ -359,10 +385,17 @@ describe("local tasks (TaskRunner over HTTP)", () => {
         child.finish(0);
       });
     });
+    // D-01 allowlist: the entry must be a real file under the task cwd.
+    const taskCwd = await mkdtemp(path.join(tmpdir(), "as-task-cwd-"));
+    trackCleanup(async () => {
+      await rm(taskCwd, { recursive: true, force: true });
+    });
+    await mkdir(path.join(taskCwd, "some"), { recursive: true });
+    await writeFile(path.join(taskCwd, "some", "entry.ts"), "// fixture entry\n", "utf8");
     const runner = new TaskRunner({
       spawnFn: fake.spawnFn,
       resolveCliDist: () => EXISTING_FILE,
-      env: { LOCAL_CORE_TASK_CWD: "/work/task-cwd" },
+      env: { LOCAL_CORE_TASK_CWD: taskCwd },
     });
     const core = await startCore({ taskRunner: runner });
 
@@ -389,10 +422,12 @@ describe("local tasks (TaskRunner over HTTP)", () => {
       "--mode",
       "plan",
     ]);
-    expect(fake.calls[0]?.cwd).toBe("/work/task-cwd");
+    expect(fake.calls[0]?.cwd).toBe(taskCwd);
 
     // SSE: first line arrives from the replay buffer, the rest live.
-    const sse = await fetch(`http://127.0.0.1:${core.port}/v1/tasks/${encodeURIComponent(taskId)}/events`);
+    const sse = await fetch(`http://127.0.0.1:${core.port}/v1/tasks/${encodeURIComponent(taskId)}/events`, {
+      headers: { "x-agentstore-core-token": core.coreToken },
+    });
     expect(sse.status).toBe(200);
     expect(sse.headers.get("content-type")).toContain("text/event-stream");
     expect(sse.headers.get("cache-control")).toBe("no-store");
@@ -692,11 +727,258 @@ describe("local tasks (TaskRunner over HTTP)", () => {
 
     const js = await rawRequest(core.port, { path: "/app.js" });
     expect(js.status).toBe(200);
-    expect(js.text).toContain("EventSource");
+    // SSE goes through fetch + ReadableStream (token header), not EventSource.
+    expect(js.text).toContain("openSse");
+    expect(js.text).toContain("ReadableStream");
+    expect(js.text).not.toContain("new EventSource");
     expect(js.text).toContain("/v1/tasks");
     expect(js.text).toContain("/events");
 
     const status = jsonRecord((await rawRequest(core.port, { path: "/v1/status" })).json);
     expect(status["tasks"]).toEqual({ running: 0 });
+  });
+
+  /* ---------------- D-01/D-02 + D-08 security slice ---------------- */
+
+  it("core token gate on task creation: missing 401, wrong 403, nothing spawns", async () => {
+    const fake = fakeSpawner((child) => child.finish(0));
+    const core = await startCore({ taskRunner: fakeRunner(fake) });
+    const body = JSON.stringify({ task: "gated" });
+
+    const missing = await rawRequest(core.port, {
+      method: "POST",
+      path: "/v1/tasks",
+      headers: CORE_HEADERS,
+      coreToken: null,
+      body,
+    });
+    expect(missing.status).toBe(401);
+    expect(errorCode(missing.json)).toBe("core_token_required");
+
+    const wrong = await rawRequest(core.port, {
+      method: "POST",
+      path: "/v1/tasks",
+      headers: CORE_HEADERS,
+      coreToken: "a".repeat(64),
+      body,
+    });
+    expect(wrong.status).toBe(403);
+    expect(errorCode(wrong.json)).toBe("core_token_invalid");
+    expect(fake.calls).toHaveLength(0);
+
+    const ok = await postTask(core, { task: "gated" });
+    expect(ok.status).toBe(201);
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("unpaired execution: 403 not_paired, allowed only with LOCAL_CORE_ALLOW_UNPAIRED_TASKS=1", async () => {
+    const fake = fakeSpawner((child) => child.finish(0));
+    const core = await startCore({ taskRunner: fakeRunner(fake), allowUnpairedTasks: false });
+
+    const status = jsonRecord((await rawRequest(core.port, { path: "/v1/status" })).json);
+    expect(status["unpairedTasksAllowed"]).toBe(false);
+
+    const refused = await postTask(core, { task: "unpaired task" });
+    expect(refused.status).toBe(403);
+    expect(errorCode(refused.json)).toBe("not_paired");
+    expect(fake.calls).toHaveLength(0);
+
+    const saved = process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"];
+    process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"] = "1";
+    try {
+      const allowed = await postTask(core, { task: "unpaired task" });
+      expect(allowed.status).toBe(201);
+      expect(fake.calls).toHaveLength(1);
+    } finally {
+      if (saved === undefined) delete process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"];
+      else process.env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"] = saved;
+    }
+  });
+
+  it("paired + unreachable cloud with no fresh cache: 503 policy_expired, nothing spawns", async () => {
+    const stub = await startStubCloud();
+    stub.setPolicyResponse(200, policyBody(false, 0));
+    const fake = fakeSpawner((child) => child.finish(0));
+    const core = await startCore({ cloudBaseUrl: stub.baseUrl, taskRunner: fakeRunner(fake) });
+    expect((await pairOk(core, "unreachable-task-token", stub.baseUrl)).status).toBe(200);
+
+    await stub.close();
+    const refused = await postTask(core, { task: "offline task" });
+    expect(refused.status).toBe(503);
+    expect(errorCode(refused.json)).toBe("policy_expired");
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("paired + unreachable cloud with fresh kill cache: cached kill still refuses (403)", async () => {
+    const stub = await startStubCloud();
+    const fake = fakeSpawner((child) => child.finish(0));
+    const core = await startCore({ cloudBaseUrl: stub.baseUrl, taskRunner: fakeRunner(fake) });
+    expect((await pairOk(core, "fresh-kill-task-token", stub.baseUrl)).status).toBe(200);
+
+    stub.setPolicyResponse(200, policyBody(true));
+    const killed = await postTask(core, { task: "refused while killed" });
+    expect(killed.status).toBe(403);
+    expect(errorCode(killed.json)).toBe("kill_switch_active");
+
+    await stub.close();
+    const stillKilled = await postTask(core, { task: "refused from cache" });
+    expect(stillKilled.status).toBe(403);
+    expect(errorCode(stillKilled.json)).toBe("kill_switch_active");
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("entry allowlist: inside cwd ok, outside/missing/symlink-escape 400 entry_not_allowed, env roots ok", async () => {
+    const fake = fakeSpawner((child) => child.finish(0));
+    const env: NodeJS.ProcessEnv = {};
+    const core = await startCore({ taskRunner: fakeRunner(fake, env) });
+    const taskCwd = path.join(core.rootDir, "work");
+    const outsideDir = path.join(core.rootDir, "outside");
+    await mkdir(taskCwd, { recursive: true });
+    await mkdir(outsideDir, { recursive: true });
+    await writeFile(path.join(taskCwd, "agent.ts"), "// inside\n", "utf8");
+    await writeFile(path.join(outsideDir, "evil.ts"), "// outside\n", "utf8");
+    env["LOCAL_CORE_TASK_CWD"] = taskCwd;
+
+    const inside = await postTask(core, { task: "inside entry", agentEntry: "agent.ts" });
+    expect(inside.status).toBe(201);
+    expect(fake.calls.at(-1)?.argv).toContain("agent.ts");
+
+    const outside = await postTask(core, {
+      task: "outside entry",
+      agentEntry: path.join(outsideDir, "evil.ts"),
+    });
+    expect(outside.status).toBe(400);
+    expect(errorCode(outside.json)).toBe("entry_not_allowed");
+
+    const missing = await postTask(core, { task: "missing entry", agentEntry: "missing.ts" });
+    expect(missing.status).toBe(400);
+    expect(errorCode(missing.json)).toBe("entry_not_allowed");
+
+    // Blank entry (flagship default) stays allowed.
+    const blank = await postTask(core, { task: "blank entry" });
+    expect(blank.status).toBe(201);
+
+    // Repo flagship entries are allowed roots (derived from the CLI dist).
+    const flagship = path.join(
+      path.dirname(EXISTING_FILE),
+      "..",
+      "..",
+      "..",
+      "agents",
+      "flagship",
+      "research-analyst-ts",
+      "src",
+      "agent.ts",
+    );
+    const flagshipRes = await postTask(core, { task: "flagship entry", agentEntry: flagship });
+    expect(flagshipRes.status).toBe(201);
+
+    // Env-configured roots extend the allowlist.
+    env["LOCAL_CORE_AGENT_ROOTS"] = outsideDir;
+    const envRootRes = await postTask(core, {
+      task: "env root entry",
+      agentEntry: path.join(outsideDir, "evil.ts"),
+    });
+    expect(envRootRes.status).toBe(201);
+    delete env["LOCAL_CORE_AGENT_ROOTS"];
+
+    let symlinkCreated = false;
+    try {
+      await symlink(path.join(outsideDir, "evil.ts"), path.join(taskCwd, "link.ts"), "file");
+      symlinkCreated = true;
+    } catch {
+      symlinkCreated = false;
+    }
+    if (symlinkCreated) {
+      const escaped = await postTask(core, { task: "symlink entry", agentEntry: "link.ts" });
+      expect(escaped.status).toBe(400);
+      expect(errorCode(escaped.json)).toBe("entry_not_allowed");
+    }
+  });
+
+  it("tree kill: stop goes through the injectable kill fn with the child pid", async () => {
+    const fake = fakeSpawner();
+    const killCalls: Array<{ pid: number; signal?: string }> = [];
+    const runner = new TaskRunner({
+      spawnFn: fake.spawnFn,
+      resolveCliDist: () => EXISTING_FILE,
+      env: {},
+      killGraceMs: 20,
+      killTreeFn: (pid, signal) => {
+        killCalls.push({ pid, signal });
+        return true;
+      },
+    });
+    const core = await startCore({ taskRunner: runner });
+    const created = await postTask(core, { task: "tree kill me" });
+    expect(created.status).toBe(201);
+    const taskId = jsonRecord(created.json)["taskId"] as string;
+    const child = fake.children[0];
+    expect(child).toBeDefined();
+    if (child) child.pid = 424242;
+
+    const stop = await rawRequest(core.port, {
+      method: "POST",
+      path: `/v1/tasks/${encodeURIComponent(taskId)}/stop`,
+      headers: CORE_HEADERS,
+      body: JSON.stringify({}),
+    });
+    expect(stop.status).toBe(200);
+    // SIGTERM tree kill first; the fake ignores it, so the grace timer
+    // escalates to SIGKILL — both through the tree-kill seam.
+    expect(killCalls).toEqual([
+      { pid: 424242, signal: "SIGTERM" },
+      { pid: 424242, signal: "SIGKILL" },
+    ]);
+    // Tree kill delivered: no fallback direct-child kill.
+    expect(child?.signals).toEqual([]);
+    // The Windows argv the default impl builds for that pid.
+    expect(taskkillArgv(424242)).toEqual(["/PID", "424242", "/T", "/F"]);
+    child?.finish(143);
+  });
+
+  it("line cap: a >64 KiB stdout line is truncated with exactly one synth note", async () => {
+    const fake = fakeSpawner((child) => {
+      child.push(`${"x".repeat(70_000)}\n`);
+      child.push(`${JSON.stringify({ type: "result", status: "completed" })}\n`);
+      child.finish(0);
+    });
+    const runner = fakeRunner(fake);
+    const core = await startCore({ taskRunner: runner });
+    const created = await postTask(core, { task: "loud task" });
+    expect(created.status).toBe(201);
+    const taskId = jsonRecord(created.json)["taskId"] as string;
+
+    await expect
+      .poll(async () => jsonRecord((await getTask(core, taskId)).json)["status"])
+      .toBe("completed");
+
+    const events = runner.getEvents(taskId);
+    expect(events).toBeDefined();
+    const lines = events?.lines ?? [];
+    const notes = lines.filter((line) => line.includes("64 KiB"));
+    expect(notes).toHaveLength(1);
+    const longest = Math.max(...lines.map((line) => line.length));
+    expect(longest).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  it("line cap: an unterminated >64 KiB line is discarded to its end with one synth note", async () => {
+    const fake = fakeSpawner((child) => {
+      child.push("y".repeat(70_000));
+      child.finish(0);
+    });
+    const runner = fakeRunner(fake);
+    const core = await startCore({ taskRunner: runner });
+    const created = await postTask(core, { task: "endless line" });
+    expect(created.status).toBe(201);
+    const taskId = jsonRecord(created.json)["taskId"] as string;
+
+    await expect
+      .poll(async () => jsonRecord((await getTask(core, taskId)).json)["status"])
+      .toBe("completed");
+
+    const lines = runner.getEvents(taskId)?.lines ?? [];
+    expect(lines.filter((line) => line.includes("64 KiB"))).toHaveLength(1);
+    expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(64 * 1024);
   });
 });

@@ -23,6 +23,15 @@ export interface LocalCoreConfig {
   /** CLI session store dir (`<AGENTSTORE_HOME>/sessions`); read-only here. */
   sessionsDir: string;
   /**
+   * Dev escape hatch (`LOCAL_CORE_ALLOW_UNPAIRED_TASKS=1`): allow local
+   * task/chat creation while unpaired (no cloud token to consult the
+   * device policy with). Production default is false — execution fails
+   * closed with `403 not_paired`. Optional so manually constructed
+   * configs (tests) keep compiling; the server also honors the env var
+   * directly for configs built by hand.
+   */
+  allowUnpairedTasks?: boolean;
+  /**
    * Default working directory for spawned CLI tasks/chats
    * (`$LOCAL_CORE_TASK_CWD`), when configured. Optional so manually
    * constructed configs (tests) keep compiling; undefined means the
@@ -36,24 +45,35 @@ function nonEmpty(value: string | undefined): string | undefined {
   return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
 }
 
+const CLOUD_URL_ERROR =
+  "cloud base URL must be https, or http on loopback (127.0.0.1/localhost/[::1]), without credentials";
+
 /**
- * Validate and normalize a cloud base URL: must be http(s), must carry no
- * embedded credentials, trailing slashes are stripped. A path prefix
- * (e.g. /api) is preserved. Throws a generic Error (no user input echoed
- * beyond what the caller already knows) on invalid input.
+ * Validate and normalize a cloud base URL: must be https, or http on a
+ * loopback host (127.0.0.1, localhost, [::1]) — the paired bearer token
+ * rides in the Authorization header, so cleartext http to a non-loopback
+ * host is refused (security review D-10). Must carry no embedded
+ * credentials; trailing slashes are stripped. A path prefix (e.g. /api)
+ * is preserved. Throws a generic Error (no user input echoed beyond what
+ * the caller already knows) on invalid input.
  */
 export function normalizeCloudBaseUrl(value: string): string {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new Error("cloud base URL must be a valid http(s) URL without credentials");
+    throw new Error(CLOUD_URL_ERROR);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("cloud base URL must be a valid http(s) URL without credentials");
-  }
-  if (url.username.length > 0 || url.password.length > 0 || url.hostname.length === 0) {
-    throw new Error("cloud base URL must be a valid http(s) URL without credentials");
+  const loopbackHost = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const isLoopback =
+    loopbackHost === "127.0.0.1" || loopbackHost === "localhost" || loopbackHost === "::1";
+  if (
+    (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback)) ||
+    url.username.length > 0 ||
+    url.password.length > 0 ||
+    url.hostname.length === 0
+  ) {
+    throw new Error(CLOUD_URL_ERROR);
   }
   // Search/hash have no meaning on a base URL and would corrupt joins.
   url.search = "";
@@ -119,6 +139,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LocalCoreConfi
     dataDir: path.resolve(nonEmpty(env["LOCAL_CORE_DATA_DIR"]) ?? defaultDataDir(env)),
     agentsDirs: parseAgentsDirs(env["LOCAL_CORE_AGENTS_DIRS"]),
     sessionsDir: resolveSessionsDir(env),
+    allowUnpairedTasks: env["LOCAL_CORE_ALLOW_UNPAIRED_TASKS"] === "1",
     taskCwd: taskCwdRaw !== undefined ? path.resolve(taskCwdRaw) : undefined,
   };
 }

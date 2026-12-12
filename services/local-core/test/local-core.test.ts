@@ -25,11 +25,14 @@ import {
   listLocalSessions,
   resolveSessionsDir,
 } from "../src/sessions.js";
-import { LocalConfigStore } from "../src/store.js";
+import { loadCoreToken, LocalConfigStore } from "../src/store.js";
 
 /* ------------------------------ test harness ------------------------------ */
 
 const cleanups: Array<() => Promise<void>> = [];
+
+/** Per-port core tokens: rawRequest attaches the right one unless a test overrides it. */
+const coreTokensByPort = new Map<number, string>();
 
 function trackCleanup(fn: () => Promise<void>): void {
   cleanups.push(fn);
@@ -59,6 +62,7 @@ interface CoreHandle {
   config: LocalCoreConfig;
   store: LocalConfigStore;
   port: number;
+  coreToken: string;
 }
 
 async function startCore(
@@ -82,12 +86,16 @@ async function startCore(
   const server = createLocalCoreServer(config, store);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
+  // The factory generated core-token.txt before listen; the harness
+  // reads it back exactly like a real local caller would.
+  const coreToken = loadCoreToken(dataDir);
+  coreTokensByPort.set(port, coreToken);
   trackCleanup(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(rootDir, { recursive: true, force: true });
   });
-  return { rootDir, dataDir, agentsDir, agentstoreHome, sessionsDir, config, store, port };
+  return { rootDir, dataDir, agentsDir, agentstoreHome, sessionsDir, config, store, port, coreToken };
 }
 
 interface RecordedCloudRequest {
@@ -233,8 +241,15 @@ function rawRequest(
     path: string;
     headers?: Record<string, string>;
     body?: string;
+    /** null = send no core token; string = send it verbatim; undefined = the port's token. */
+    coreToken?: string | null;
   },
 ): Promise<RawResponse> {
+  const headers: Record<string, string> = {};
+  const tokenForPort =
+    options.coreToken === undefined ? coreTokensByPort.get(port) : options.coreToken;
+  if (tokenForPort) headers["x-agentstore-core-token"] = tokenForPort;
+  Object.assign(headers, options.headers ?? {});
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -242,7 +257,7 @@ function rawRequest(
         port,
         method: options.method ?? "GET",
         path: options.path,
-        headers: options.headers ?? {},
+        headers,
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -378,6 +393,36 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ LOCAL_CORE_CLOUD_URL: "ftp://127.0.0.1:8080" })).toThrow();
     expect(() => loadConfig({ LOCAL_CORE_CLOUD_URL: "not a url" })).toThrow();
   });
+
+  it("cloud URL: https anywhere, plain http loopback only (D-10)", () => {
+    expect(loadConfig({ LOCAL_CORE_CLOUD_URL: "https://api.example.com" }).cloudBaseUrl).toBe(
+      "https://api.example.com",
+    );
+    expect(loadConfig({ LOCAL_CORE_CLOUD_URL: "http://localhost:8080" }).cloudBaseUrl).toBe(
+      "http://localhost:8080",
+    );
+    expect(loadConfig({ LOCAL_CORE_CLOUD_URL: "http://127.0.0.1:8080" }).cloudBaseUrl).toBe(
+      "http://127.0.0.1:8080",
+    );
+    expect(loadConfig({ LOCAL_CORE_CLOUD_URL: "http://[::1]:8080" }).cloudBaseUrl).toBe(
+      "http://[::1]:8080",
+    );
+    for (const bad of [
+      "http://example.com",
+      "http://api.example.com",
+      "http://192.168.1.5:8080",
+      "http://127.0.0.2:8080",
+    ]) {
+      expect(() => loadConfig({ LOCAL_CORE_CLOUD_URL: bad }), bad).toThrow(/https|loopback/);
+    }
+  });
+
+  it("allowUnpairedTasks parses LOCAL_CORE_ALLOW_UNPAIRED_TASKS=1 only", () => {
+    expect(loadConfig({}).allowUnpairedTasks).toBe(false);
+    expect(loadConfig({ LOCAL_CORE_ALLOW_UNPAIRED_TASKS: "1" }).allowUnpairedTasks).toBe(true);
+    expect(loadConfig({ LOCAL_CORE_ALLOW_UNPAIRED_TASKS: "true" }).allowUnpairedTasks).toBe(false);
+    expect(loadConfig({ LOCAL_CORE_ALLOW_UNPAIRED_TASKS: "0" }).allowUnpairedTasks).toBe(false);
+  });
 });
 
 /* ------------------------------ store ------------------------------ */
@@ -403,6 +448,23 @@ describe("LocalConfigStore", () => {
     expect(second.isPaired()).toBe(true);
     expect(second.getToken()).toBe("reload-token-1");
     expect(second.getStoredCloudBaseUrl()).toBe("http://127.0.0.1:9999");
+  });
+
+  it("loadCoreToken generates 64-hex once, reuses it, and differs per data dir", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "as-core-token-"));
+    trackCleanup(async () => {
+      await rm(rootDir, { recursive: true, force: true });
+    });
+    const dataDir = path.join(rootDir, "data");
+    const first = loadCoreToken(dataDir);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect((await readFile(path.join(dataDir, "core-token.txt"), "utf8")).trim()).toBe(first);
+    expect(loadCoreToken(dataDir)).toBe(first);
+
+    const otherDir = path.join(rootDir, "other");
+    const other = loadCoreToken(otherDir);
+    expect(other).toMatch(/^[0-9a-f]{64}$/);
+    expect(other).not.toBe(first);
   });
 
   it("treats a corrupt config file as unpaired instead of throwing", async () => {
@@ -508,6 +570,7 @@ describe("Local Core HTTP contract", () => {
       { token: "x".repeat(513) },
       {},
       { token: "ok-token", cloudBaseUrl: "http://user:pass@127.0.0.1:8080" },
+      { token: "ok-token", cloudBaseUrl: "http://example.com" },
       { token: "ok-token", cloudBaseUrl: "ftp://127.0.0.1:8080" },
       { token: "ok-token", cloudBaseUrl: 8080 },
     ];
@@ -710,6 +773,21 @@ describe("Local Core HTTP contract", () => {
     expect(js.headers["content-type"]).toContain("javascript");
     expect(js.headers["content-security-policy"]).toContain("script-src 'self'");
     expect(js.text).toContain("x-agentstore-core");
+    // Core-token acquisition (D-01): bridge -> sessionStorage -> prompt.
+    expect(js.text).toContain("x-agentstore-core-token");
+    expect(js.text).toContain("agentstoreDesktop");
+    expect(js.text).toContain("getCoreToken");
+    expect(js.text).toContain("sessionStorage");
+    expect(js.text).toContain("agentstore-core-token");
+    expect(js.text).toContain("core_token_required");
+    expect(js.text).toContain("ReadableStream");
+    expect(js.text).not.toContain("new EventSource");
+    expect(shell.text).toContain('id="core-token-panel"');
+    expect(shell.text).toContain('id="core-token-input"');
+    expect(shell.text).toContain("agentstore local token");
+    expect(shell.text).toContain("It never leaves this machine.");
+    expect(js.text).not.toContain(core.coreToken);
+    expect(shell.text).not.toContain(core.coreToken);
     expect(js.text).toContain("/v1/status");
     expect(js.text).toContain("/v1/agents");
     expect(js.text).toContain("/v1/local-agents");
@@ -829,6 +907,103 @@ describe("Local Core HTTP contract", () => {
     expect(Number.isNaN(fetchedAt)).toBe(false);
     expect(Number.isNaN(expiresAt)).toBe(false);
     expect(expiresAt).toBeGreaterThan(fetchedAt);
+  });
+
+  /* ---------------- per-install core token gate (D-01/D-09) ---------------- */
+
+  it("core token gate: health + shell open, status/sessions/pair gated, token never returned", async () => {
+    const core = await startCore();
+    await writeSessionFile(core, SESSION_ID_A, [sessionMetaLine(SESSION_ID_A)]);
+
+    const health = await rawRequest(core.port, { path: "/v1/health", coreToken: null });
+    expect(health.status).toBe(200);
+    expect(health.text).not.toContain(core.coreToken);
+
+    for (const path of ["/v1/status", "/v1/sessions", `/v1/sessions/${SESSION_ID_A}`, "/v1/nope"]) {
+      const missing = await rawRequest(core.port, { path, coreToken: null });
+      expect(missing.status, path).toBe(401);
+      expect(errorCode(missing.json)).toBe("core_token_required");
+
+      const wrong = await rawRequest(core.port, { path, coreToken: "0".repeat(64) });
+      expect(wrong.status, path).toBe(403);
+      expect(errorCode(wrong.json)).toBe("core_token_invalid");
+    }
+
+    const ok = await rawRequest(core.port, { path: "/v1/status" });
+    expect(ok.status).toBe(200);
+    expect(jsonRecord(ok.json)["unpairedTasksAllowed"]).toBe(false);
+    expect(ok.text).not.toContain(core.coreToken);
+
+    // Mutations: core header is checked first, then the token gate.
+    const pairHeaders = { "x-agentstore-core": "1", "content-type": "application/json" };
+    const pairMissing = await rawRequest(core.port, {
+      method: "POST",
+      path: "/v1/pair",
+      headers: pairHeaders,
+      coreToken: null,
+      body: JSON.stringify({ token: "some-token" }),
+    });
+    expect(pairMissing.status).toBe(401);
+    expect(errorCode(pairMissing.json)).toBe("core_token_required");
+    expect(core.store.isPaired()).toBe(false);
+
+    const pairWrong = await rawRequest(core.port, {
+      method: "POST",
+      path: "/v1/pair",
+      headers: pairHeaders,
+      coreToken: "f".repeat(64),
+      body: JSON.stringify({ token: "some-token" }),
+    });
+    expect(pairWrong.status).toBe(403);
+    expect(errorCode(pairWrong.json)).toBe("core_token_invalid");
+    expect(core.store.isPaired()).toBe(false);
+
+    // Shell assets stay open without a token (the token is never in them).
+    for (const path of ["/", "/app.js", "/app.css"]) {
+      const res = await rawRequest(core.port, { path, coreToken: null });
+      expect(res.status, path).toBe(200);
+      expect(res.text).not.toContain(core.coreToken);
+    }
+  });
+
+  it("health CORS: loopback origins echoed, evil origins and non-health routes get none", async () => {
+    const core = await startCore();
+
+    for (const origin of ["http://localhost:4317", "http://127.0.0.1:9999", "http://localhost"]) {
+      const res = await rawRequest(core.port, {
+        path: "/v1/health",
+        coreToken: null,
+        headers: { origin },
+      });
+      expect(res.status, origin).toBe(200);
+      expect(res.headers["access-control-allow-origin"]).toBe(origin);
+      expect(res.headers["vary"]).toBe("Origin");
+      expect(res.headers["access-control-allow-credentials"]).toBeUndefined();
+    }
+
+    const evil = await rawRequest(core.port, {
+      path: "/v1/health",
+      coreToken: null,
+      headers: { origin: "https://evil.example" },
+    });
+    expect(evil.status).toBe(200);
+    expect(evil.headers["access-control-allow-origin"]).toBeUndefined();
+
+    const preflight = await rawRequest(core.port, {
+      method: "OPTIONS",
+      path: "/v1/health",
+      coreToken: null,
+      headers: { origin: "http://127.0.0.1:4317" },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers["access-control-allow-origin"]).toBe("http://127.0.0.1:4317");
+
+    const status = await rawRequest(core.port, {
+      path: "/v1/status",
+      headers: { origin: "http://127.0.0.1:4317" },
+    });
+    expect(status.status).toBe(200);
+    expect(status.headers["access-control-allow-origin"]).toBeUndefined();
   });
 });
 
