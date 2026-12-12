@@ -29,6 +29,8 @@ export default function SignInPage() {
   const [formError, setFormError] = React.useState<string | null>(null);
   const [capsLock, setCapsLock] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const emailRef = React.useRef<HTMLInputElement>(null);
+  const passwordRef = React.useRef<HTMLInputElement>(null);
 
   const clearErrors = () => {
     setEmailError(null);
@@ -41,10 +43,12 @@ export default function SignInPage() {
     clearErrors();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setEmailError("Enter a valid email address.");
+      emailRef.current?.focus();
       return;
     }
     if (password.length < 8) {
       setPasswordError("Password must be at least 8 characters.");
+      passwordRef.current?.focus();
       return;
     }
     setBusy(true);
@@ -53,7 +57,7 @@ export default function SignInPage() {
       toast("Welcome back.");
       router.push("/");
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : "Could not sign in. Please try again.");
+      setFormError(err instanceof ApiError ? err.message : "Could not sign in. Check your email and password, then try again.");
     } finally {
       setBusy(false);
     }
@@ -69,18 +73,24 @@ export default function SignInPage() {
       <AppLogo size={56} />
       <h1 className="type-large-title mt-5 text-center">{ta("signIn")}</h1>
       <p className="type-subhead mt-1 text-center text-ink-2">{ta("signInSub")}</p>
+      <p className="type-subhead mt-2 text-center text-ink-2">
+        Saved agents, runs, and approvals — all in one workspace.
+      </p>
 
       <form onSubmit={submit} className="mt-8 flex w-full flex-col gap-4" noValidate>
         <TextField
+          ref={emailRef}
           label={ta("email")}
           type="email"
           autoComplete="email"
+          autoFocus
           value={email}
           onChange={(e) => { setEmail(e.target.value); setEmailError(null); setFormError(null); }}
           placeholder="you@example.com"
           error={emailError ?? undefined}
         />
         <TextField
+          ref={passwordRef}
           label={ta("password")}
           type="password"
           autoComplete="current-password"
@@ -93,7 +103,7 @@ export default function SignInPage() {
         />
 
         {formError ? (
-          <p role="alert" className="type-footnote text-danger">
+          <p role="alert" className="type-footnote rounded-md bg-surface-2 px-3 py-2 text-danger">
             {formError}
           </p>
         ) : null}

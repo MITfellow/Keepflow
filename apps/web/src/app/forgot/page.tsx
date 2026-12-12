@@ -94,6 +94,7 @@ export default function ForgotPage() {
               label={ta("email")}
               type="email"
               autoComplete="email"
+              autoFocus
               value={email}
               onChange={(e) => { setEmail(e.target.value); setError(null); }}
               placeholder="you@example.com"
@@ -123,12 +124,13 @@ export default function ForgotPage() {
                 autoComplete={i === 0 ? "one-time-code" : "off"}
                 aria-label={`Digit ${i + 1}`}
                 aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "forgot-code-error" : undefined}
                 className="type-title-2 h-14 min-w-0 flex-1 rounded-md bg-surface-2 px-1 text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-accent aria-invalid:ring-2 aria-invalid:ring-danger"
               />
             ))}
           </div>
           {error ? (
-            <p role="alert" className="type-footnote mt-3 text-center text-danger">{error}</p>
+            <p id="forgot-code-error" role="alert" className="type-footnote mt-3 text-center text-danger">{error}</p>
           ) : null}
           <Button variant="primary" size="large" className="mt-6 w-full" onClick={verify}>
             {ta("verifyCode")}
@@ -140,6 +142,9 @@ export default function ForgotPage() {
           >
             {ta("resendCode")}
           </button>
+          <p className="type-footnote mt-1 text-center text-ink-2">
+            We’ll take you back to request a new code.
+          </p>
         </>
       )}
 

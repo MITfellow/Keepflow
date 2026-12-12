@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, TrendUp, Warning, X } from "phosphor-react";
+import { Clock, MagnifyingGlass, TrendUp, Warning, X } from "phosphor-react";
 import { PageHeader } from "@/components/shell/AppShell";
 import { SearchField } from "@/components/ui/FormFields";
 import { SegmentedControl, Chip, Slider } from "@/components/ui/Controls";
@@ -19,7 +19,8 @@ import { ToolGlyphTile } from "@/components/domain/ToolRow";
 import { useAgents, useAutocomplete, useSearch } from "@/lib/api/hooks";
 import { api } from "@/lib/api/client";
 import { useRecentSearches } from "@/lib/recent-searches";
-import type { SearchParams } from "@/lib/api/contract";
+import type { AgentSummary, SearchParams } from "@/lib/api/contract";
+import { useAgentInstallState } from "@/lib/install-state";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -42,6 +43,28 @@ function useDebounced(value: string, ms: number): string {
     return () => clearTimeout(t);
   }, [value, ms]);
   return v;
+}
+
+/**
+ * Honest per-result state: Listed, Saved, and Waitlist are distinct.
+ * Runnable is never claimed here — that is decided on the agent page.
+ */
+function ResultStatus({ agent }: { agent: AgentSummary }) {
+  const install = useAgentInstallState(agent.id);
+  const text =
+    install.status === "ready"
+      ? "Saved to your workspace"
+      : install.status === "update"
+        ? "Listed — an update is available in your workspace"
+        : agent.waitlist
+          ? "Waitlist — not yet open to add"
+          : "Listed — review permissions and pricing before you add it";
+  return (
+    <p className="type-footnote mt-1 ml-20 flex items-center gap-1.5 text-ink-2">
+      <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+      {text}
+    </p>
+  );
 }
 
 const TRY_ASKING = [
@@ -195,14 +218,16 @@ export default function SearchPage() {
           </div>
         ) : agentsShown.length === 0 && (data?.teams.length ?? 0) === 0 && (data?.tools.length ?? 0) === 0 ? (
           <StateBlock
-            icon={<Warning size={64} weight="light" aria-hidden />}
+            icon={<MagnifyingGlass size={64} weight="light" aria-hidden />}
             title={ts("noResultsTitle", { q })}
             body={ts("noResultsBody")}
             action={
               <span className="flex flex-wrap justify-center gap-2">
-                <Button variant="tonal" onClick={() => setParam({ pricing: null, minRating: null, verified: null, autonomy: null, integration: null, tier: null, maxCost: null, maxSecs: null })}>
-                  Clear filters
-                </Button>
+                {activeFilterCount > 0 ? (
+                  <Button variant="tonal" onClick={() => setParam({ pricing: null, minRating: null, verified: null, autonomy: null, integration: null, tier: null, maxCost: null, maxSecs: null })}>
+                    Clear filters
+                  </Button>
+                ) : null}
                 <Button asChild variant="secondary">
                   <Link href="/agents">Browse agents</Link>
                 </Button>
@@ -214,6 +239,7 @@ export default function SearchPage() {
             {agentsShown.map((agent) => (
               <div key={agent.id}>
                 <AgentRow agent={agent} showHairline={false} />
+                <ResultStatus agent={agent} />
                 <div className="shelf-scroll -mx-4 mt-2 flex gap-3 overflow-x-auto px-4 pb-1 md:-mx-0 md:px-0">
                   {[0, 1, 2].map((i) => (
                     <AgentPreview key={i} seed={`${agent.avatarSeed}-${i}`} />
@@ -319,7 +345,7 @@ export default function SearchPage() {
             <button
               type="button"
               onClick={clearRecents}
-              className="type-subhead font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+              className="type-subhead inline-flex min-h-11 items-center px-2 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
             >
               {ts("clear")}
             </button>
@@ -443,7 +469,7 @@ function SuggestionGroups({
                 e.preventDefault();
                 onPick(item.term);
               }}
-              className="type-body flex w-full min-w-0 items-center rounded-md px-2 py-1.5 text-left hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+              className="type-body flex min-h-11 w-full min-w-0 items-center rounded-md px-2 py-1.5 text-left hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
             >
               <span className="min-w-0 truncate">
                 <Highlight text={item.name} query={query} />
@@ -520,6 +546,21 @@ function FiltersSheet({
       title="Filters"
       footer={
         <div className="flex flex-col-reverse justify-end gap-2 sm:flex-row">
+          <Button
+            variant="plain"
+            className="w-full sm:mr-auto sm:w-auto"
+            onClick={() => {
+              setPricing(null);
+              setMinRating(0);
+              setVerified(false);
+              setAutonomy(0);
+              setTier(null);
+              setMaxCost(0);
+              setMaxSecs(0);
+            }}
+          >
+            Clear all
+          </Button>
           <Button variant="plain" className="w-full sm:w-auto" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
@@ -560,7 +601,7 @@ function FiltersSheet({
             ))}
           </div>
         </div>
-        <div>
+        <div className="border-t border-line pt-5">
           <h3 className="type-subhead mb-2 font-semibold">Minimum rating</h3>
           <div className="flex flex-wrap gap-2">
             {[0, 3, 4, 4.5].map((v) => (
@@ -570,12 +611,16 @@ function FiltersSheet({
             ))}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Chip selected={verified} onSelect={() => setVerified(!verified)}>
-            Verified only
-          </Chip>
+        <div className="border-t border-line pt-5">
+          <h3 className="type-subhead mb-2 font-semibold">Publisher</h3>
+          <p className="type-footnote mb-2 text-ink-2">Only agents from verified publishers.</p>
+          <div className="flex flex-wrap gap-2">
+            <Chip selected={verified} onSelect={() => setVerified(!verified)}>
+              Verified only
+            </Chip>
+          </div>
         </div>
-        <div>
+        <div className="border-t border-line pt-5">
           <h3 className="type-subhead mb-2 font-semibold">Autonomy</h3>
           <div className="flex flex-wrap gap-2">
             {[0, 2, 3, 4, 5].map((v) => (
@@ -585,7 +630,7 @@ function FiltersSheet({
             ))}
           </div>
         </div>
-        <div>
+        <div className="border-t border-line pt-5">
           <h3 className="type-subhead mb-2 font-semibold">Model tier</h3>
           <div className="flex flex-wrap gap-2">
             {(
@@ -602,6 +647,7 @@ function FiltersSheet({
             ))}
           </div>
         </div>
+        <div className="flex flex-col gap-5 border-t border-line pt-5">
         <Slider
           label="Max cost per task"
           value={maxCost}
@@ -623,6 +669,7 @@ function FiltersSheet({
         <p className={cn("type-footnote text-ink-2")}>
           Cost and speed filters use each agent’s measured averages.
         </p>
+        </div>
       </div>
     </Sheet>
   );

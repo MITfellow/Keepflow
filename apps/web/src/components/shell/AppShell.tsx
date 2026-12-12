@@ -14,6 +14,7 @@ import {
   Heart,
   Play,
   ListChecks,
+  SquaresFour,
   WifiSlash,
 } from "phosphor-react";
 import { cn } from "@/lib/cn";
@@ -189,6 +190,7 @@ function Sidebar() {
         <div className="mt-auto p-3">
           <Link
             href="/workspace"
+            aria-current={isActive(pathname, "/workspace") ? "page" : undefined}
             className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 transition-colors duration-fast hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
           >
             <ProfileAvatar size={36} />
@@ -227,9 +229,19 @@ function Sidebar() {
           })}
         </nav>
         <div className="mt-auto">
-          <Link href="/workspace" aria-label={t("workspace")} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-accent">
-            <ProfileAvatar size={36} />
-          </Link>
+          <Tooltip label={t("workspace")}>
+            <Link
+              href="/workspace"
+              aria-label={t("workspace")}
+              aria-current={isActive(pathname, "/workspace") ? "page" : undefined}
+              className={cn(
+                "inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-accent",
+                isActive(pathname, "/workspace") && "bg-accent-tint",
+              )}
+            >
+              <ProfileAvatar size={36} />
+            </Link>
+          </Tooltip>
         </div>
       </aside>
     </>
@@ -275,6 +287,27 @@ function TabBar() {
             </Link>
           );
         })}
+        {(() => {
+          const active = isActive(pathname, "/workspace");
+          return (
+            <Link
+              href="/workspace"
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 focus-visible:outline-2 focus-visible:outline-accent",
+                active ? "text-accent-text" : "text-ink-2",
+              )}
+            >
+              {active ? (
+                <span aria-hidden className="absolute top-0 h-0.5 w-10 rounded-pill bg-accent" />
+              ) : null}
+              <SquaresFour size={24} weight={active ? "fill" : "regular"} aria-hidden />
+              <span className={cn("type-caption", active ? "font-semibold" : "font-medium")}>
+                {t("workspace")}
+              </span>
+            </Link>
+          );
+        })()}
       </div>
     </nav>
   );
@@ -299,6 +332,8 @@ export function PageHeader({
 }) {
   const [collapsed, setCollapsed] = React.useState(false);
   const openPalette = React.useContext(OpenPaletteContext);
+  const pathname = usePathname();
+  const workspaceActive = isActive(pathname, "/workspace");
 
   React.useEffect(() => {
     const onScroll = () => setCollapsed(window.scrollY > 36);
@@ -346,10 +381,10 @@ export function PageHeader({
                   type="button"
                   onClick={openPalette}
                   aria-label="Quick search agents, teams, tools, and pages"
-                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 text-ink-2 transition-colors duration-fast hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-2 text-ink-2 transition-colors duration-fast hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent sm:px-3"
                 >
                   <MagnifyingGlass size={20} aria-hidden />
-                  <span className="type-subhead hidden sm:inline">Search</span>
+                  <span className="type-subhead">Search</span>
                   <kbd
                     aria-hidden
                     className="type-caption hidden rounded-md bg-surface-2 px-1.5 py-0.5 text-ink-2 lg:inline"
@@ -361,16 +396,56 @@ export function PageHeader({
               <Link
                 href="/workspace"
                 aria-label="Your workspace"
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-2 text-ink transition-colors duration-fast hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:px-3"
+                aria-current={workspaceActive ? "page" : undefined}
+                className={cn(
+                  "inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-2 text-ink transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent sm:px-3",
+                  workspaceActive ? "bg-accent-tint" : "hover:bg-surface-2",
+                )}
               >
                 <ProfileAvatar size={36} />
-                <span className="type-subhead hidden font-medium sm:inline">Workspace</span>
+                <span className="type-subhead font-medium">Workspace</span>
               </Link>
             </>
           )}
         </div>
       </div>
     </header>
+  );
+}
+
+/** App-wide footer: existing routes only, every target at least 44px. */
+function SiteFooter() {
+  const pathname = usePathname();
+  const t = useTranslations("nav");
+  const items: Array<{ href: string; label: string }> = [
+    ...NAV_ITEMS.map((item) => ({ href: item.href, label: t(item.key) })),
+    { href: "/workspace", label: t("workspace") },
+    { href: "/sign-in", label: t("signIn") },
+  ];
+  return (
+    <footer className="mt-14 border-t border-line pt-4 pb-2">
+      <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-1">
+        {items.map((item) => {
+          const active = isActive(pathname, item.href);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "inline-flex min-h-11 items-center px-2 type-subhead transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent",
+                active ? "font-semibold text-accent-text" : "text-ink-2 hover:text-ink",
+              )}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+      <p className="type-footnote mt-1 max-w-prose text-ink-2">
+        Check each agent’s permissions, pricing, and data practices before you add it.
+      </p>
+    </footer>
   );
 }
 
@@ -467,7 +542,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-dvh bg-bg text-ink">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-toast focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-surface focus:px-3 focus:shadow-e2"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-toast focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-surface focus:px-3 focus:shadow-e2 focus-visible:outline-2 focus-visible:outline-accent"
       >
         Skip to content
       </a>
@@ -476,6 +551,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="content-max mx-auto w-full px-4 pb-24 md:px-6 md:pb-16 lg:px-10">
           <OpenPaletteContext.Provider value={openPalette}>
             {children}
+            <SiteFooter />
           </OpenPaletteContext.Provider>
         </div>
       </div>

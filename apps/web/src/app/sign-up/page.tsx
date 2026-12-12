@@ -23,6 +23,9 @@ export default function SignUpPage() {
   const [formError, setFormError] = React.useState<string | null>(null);
   const [capsLock, setCapsLock] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const nameRef = React.useRef<HTMLInputElement>(null);
+  const emailRef = React.useRef<HTMLInputElement>(null);
+  const passwordRef = React.useRef<HTMLInputElement>(null);
 
   const clearErrors = () => {
     setNameError(null);
@@ -36,14 +39,17 @@ export default function SignUpPage() {
     clearErrors();
     if (name.trim().length < 2) {
       setNameError("Tell us your name so the workspace feels like yours.");
+      nameRef.current?.focus();
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setEmailError("Enter a valid email address.");
+      emailRef.current?.focus();
       return;
     }
     if (password.length < 12) {
       setPasswordError("Use at least 12 characters. Longer is stronger.");
+      passwordRef.current?.focus();
       return;
     }
     setBusy(true);
@@ -52,7 +58,7 @@ export default function SignUpPage() {
       toast("Account created. Welcome to AgentStore.");
       router.push("/");
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : "Could not create your account. Please try again.");
+      setFormError(err instanceof ApiError ? err.message : "Could not create your account. Check the details above, then try again.");
     } finally {
       setBusy(false);
     }
@@ -63,11 +69,15 @@ export default function SignUpPage() {
       <AppLogo size={56} />
       <h1 className="type-large-title mt-5 text-center">{ta("createTitle")}</h1>
       <p className="type-subhead mt-1 text-center text-ink-2">{ta("createSub")}</p>
+      <p className="type-subhead mt-2 text-center text-ink-2">
+        One account covers your agents, runs, and approvals.
+      </p>
 
       <form onSubmit={submit} className="mt-8 flex w-full flex-col gap-4" noValidate>
-        <TextField label={ta("name")} autoComplete="name" value={name} onChange={(e) => { setName(e.target.value); setNameError(null); setFormError(null); }} placeholder="Your name" error={nameError ?? undefined} />
-        <TextField label={ta("email")} type="email" autoComplete="email" value={email} onChange={(e) => { setEmail(e.target.value); setEmailError(null); setFormError(null); }} placeholder="you@example.com" error={emailError ?? undefined} />
+        <TextField ref={nameRef} label={ta("name")} autoComplete="name" autoFocus value={name} onChange={(e) => { setName(e.target.value); setNameError(null); setFormError(null); }} placeholder="Your name" error={nameError ?? undefined} />
+        <TextField ref={emailRef} label={ta("email")} type="email" autoComplete="email" value={email} onChange={(e) => { setEmail(e.target.value); setEmailError(null); setFormError(null); }} placeholder="you@example.com" error={emailError ?? undefined} />
         <TextField
+          ref={passwordRef}
           label={ta("password")}
           type="password"
           autoComplete="new-password"
@@ -79,7 +89,7 @@ export default function SignUpPage() {
           error={passwordError ?? undefined}
         />
         {formError ? (
-          <p role="alert" className="type-footnote text-danger">
+          <p role="alert" className="type-footnote rounded-md bg-surface-2 px-3 py-2 text-danger">
             {formError}
           </p>
         ) : null}
