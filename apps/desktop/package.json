@@ -1,0 +1,23 @@
+{
+  "name": "@agentstore/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AgentStore Desktop: Electron shell (v1, dev-repo run only) that attaches to or spawns the Local Core daemon and loads its loopback shell UI in a sandboxed Chromium window. See README.md for the decision note and limits.",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/write-dist-package.mjs",
+    "start": "tsc -p tsconfig.build.json && node scripts/write-dist-package.mjs && electron .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "electron": "^32.3.3",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

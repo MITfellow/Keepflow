@@ -695,8 +695,11 @@ describe("Local Core HTTP contract", () => {
       "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
     );
     expect(shell.headers["x-content-type-options"]).toBe("nosniff");
+    // Copy updated for the tabbed shell: chats/tasks now also run on
+    // this device through the CLI harness, so the v1 "execution runs in
+    // the cloud sandbox" sentence would be false as written.
     expect(shell.text).toContain(
-      "Local Core companion — agent execution runs in the cloud sandbox; this connects your machine to AgentStore.",
+      "Local Core companion — cloud agents run in the cloud sandbox; chats and tasks run on this device through the agentstore harness.",
     );
     expect(shell.text).toContain('<script src="/app.js"');
     expect(shell.text).not.toContain("<script>");
@@ -710,6 +713,22 @@ describe("Local Core HTTP contract", () => {
     expect(js.text).toContain("/v1/status");
     expect(js.text).toContain("/v1/agents");
     expect(js.text).toContain("/v1/local-agents");
+    // Tabbed Codex-like shell: Chat / Threads / Agents / Tasks / Settings
+    // tabs, the chat composer, and the desktop menu-action listener.
+    for (const tab of ["chat", "threads", "agents", "tasks", "settings"]) {
+      expect(shell.text).toContain(`data-tab="${tab}"`);
+      expect(shell.text).toContain(`id="tab-${tab}"`);
+    }
+    expect(shell.text).toContain('id="chat-new"');
+    expect(shell.text).toContain('id="chat-input"');
+    expect(shell.text).toContain('id="chat-send"');
+    expect(shell.text).toContain('id="chat-agent-select"');
+    expect(shell.text).toContain("AgentStore Desktop");
+    expect(js.text).toContain("/v1/chat");
+    expect(js.text).toContain("Resume in chat");
+    expect(js.text).toContain("agentstore-desktop");
+    expect(js.text).toContain("Steer (stop + send)");
+    expect(js.text).not.toContain("innerHTML");
 
     const css = await rawRequest(core.port, { path: "/app.css" });
     expect(css.status).toBe(200);

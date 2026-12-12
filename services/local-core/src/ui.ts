@@ -4,13 +4,20 @@
  * no asset files, no bundler, no inline script (CSP `script-src 'self'`
  * points at /app.js only).
  *
- * The shell is honest about what v1 is: a browser-served companion, not
- * a native app, and local execution does not happen here. Copy is plain
- * language; loading, error, and empty states are explicit; catalog and
- * local-agent names are rendered with textContent (never innerHTML), so
- * untrusted names from the cloud or disk cannot inject markup. All local
- * fetch calls carry the `x-agentstore-core: 1` header the daemon requires
- * on mutations (harmless on GETs).
+ * The shell is a tabbed Codex-like surface over the loopback APIs:
+ * Chat (long-lived harness-server sessions with inline approval cards),
+ * Threads (read-only CLI session transcripts, resumable into chat),
+ * Agents (cloud catalog + local projects), Tasks (one-shot headless
+ * runs), and Settings (connection/policy/device status and pairing
+ * instructions). Copy is plain language; loading, error, and empty
+ * states are explicit. Every remote or on-disk string is rendered with
+ * textContent (never innerHTML), so untrusted names, transcript bodies,
+ * and harness events cannot inject markup. All local fetch calls carry
+ * the `x-agentstore-core: 1` header the daemon requires on mutations
+ * (harmless on GETs). The page also listens for desktop menu actions
+ * forwarded by the Electron preload as
+ * `window.postMessage({type:"agentstore-desktop", action})` messages
+ * (`new-chat`, `focus-composer`, `reload`).
  */
 
 export const SHELL_HTML = `<!doctype html>
@@ -24,58 +31,182 @@ export const SHELL_HTML = `<!doctype html>
 <body>
 <header class="site-header">
   <span class="brand-mark" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="2"/><circle cx="14" cy="14" r="3.5" fill="currentColor"/><path d="M14 5v4M14 19v4M5 14h4M19 14h4" stroke="currentColor" stroke-width="2"/></svg></span>
-  <p class="brand-name">AgentStore Local Core</p>
+  <p class="brand-name">AgentStore Desktop</p>
+  <span id="core-status-pill" class="status-pill" role="status" aria-live="polite">Core: checking…</span>
+  <span id="header-policy-chip" class="status-chip">Policy: unknown</span>
+  <span id="header-device-chip" class="status-chip">Device: unknown</span>
 </header>
+<nav class="tab-bar" aria-label="Primary sections">
+  <button type="button" class="tab-button" data-tab="chat" aria-selected="true" aria-controls="tab-chat">Chat</button>
+  <button type="button" class="tab-button" data-tab="threads" aria-selected="false" aria-controls="tab-threads">Threads</button>
+  <button type="button" class="tab-button" data-tab="agents" aria-selected="false" aria-controls="tab-agents">Agents</button>
+  <button type="button" class="tab-button" data-tab="tasks" aria-selected="false" aria-controls="tab-tasks">Tasks</button>
+  <button type="button" class="tab-button" data-tab="settings" aria-selected="false" aria-controls="tab-settings">Settings</button>
+</nav>
 <main class="shell">
   <h1>Your machine, connected to AgentStore</h1>
-  <p class="honest-note">Local Core companion — agent execution runs in the cloud sandbox; this connects your machine to AgentStore.</p>
+  <p class="honest-note">Local Core companion — cloud agents run in the cloud sandbox; chats and tasks run on this device through the agentstore harness.</p>
 
-  <section class="panel" aria-labelledby="status-heading">
-    <h2 id="status-heading">Connection status</h2>
-    <p id="status-summary" role="status" aria-live="polite">Loading status…</p>
-    <dl class="facts">
-      <div><dt>Pairing</dt><dd id="status-paired">Unknown yet</dd></div>
-      <div><dt>Cloud reachable</dt><dd id="status-cloud">Unknown yet</dd></div>
-      <div><dt>Cloud address</dt><dd id="status-cloud-url">Not reported yet</dd></div>
-      <div><dt>Local agent projects</dt><dd id="status-local-count">Not reported yet</dd></div>
-    </dl>
-    <p><button type="button" id="retry-button" class="button">Check again</button></p>
-  </section>
-
-  <section class="panel" id="not-paired" aria-labelledby="not-paired-heading" hidden>
-    <h2 id="not-paired-heading">Not paired</h2>
-    <p>This Local Core does not hold a portal token yet, so it cannot read your catalog. Pair it from a terminal — the token is read from an environment variable and is never shown on this page:</p>
-    <p><code>agentstore local pair --token-env AGENTSTORE_TOKEN</code></p>
-    <p>Then choose “Check again” above.</p>
-  </section>
-
-  <div id="paired-content" hidden>
-    <section class="panel" aria-labelledby="cloud-agents-heading">
-      <h2 id="cloud-agents-heading">Agents in your catalog</h2>
-      <p id="cloud-agents-state" role="status" aria-live="polite">Loading agents…</p>
-      <ul id="cloud-agents" class="agent-list"></ul>
-    </section>
-
-    <section class="panel" aria-labelledby="local-agents-heading">
-      <h2 id="local-agents-heading">Local agent projects</h2>
-      <p id="local-agents-state" role="status" aria-live="polite">Loading local projects…</p>
-      <ul id="local-agents" class="agent-list"></ul>
-    </section>
-  </div>
-
-  <section class="panel" aria-labelledby="sessions-heading">
-    <h2 id="sessions-heading">Threads on this device</h2>
-    <p id="sessions-state" role="status" aria-live="polite">Loading threads…</p>
-    <ul id="sessions-list" class="agent-list"></ul>
-    <div id="session-transcript" hidden>
-      <h3 id="session-transcript-title" class="transcript-title">Transcript</h3>
-      <p id="session-transcript-note" role="status" aria-live="polite" hidden>Part of this transcript was shortened to keep this page responsive.</p>
-      <p id="session-transcript-state" role="status" aria-live="polite"></p>
-      <div id="session-messages"></div>
+  <section class="tab-panel" id="tab-chat" aria-labelledby="chat-heading">
+    <h2 id="chat-heading">Chat</h2>
+    <div class="chat-layout">
+      <aside class="chat-sidebar" aria-label="Open chats and saved threads">
+        <p><button type="button" id="chat-new" class="button button--primary">New chat</button></p>
+        <h3 class="transcript-title">Open chats</h3>
+        <p id="chat-list-state" role="status" aria-live="polite">No chats loaded yet.</p>
+        <ul id="chat-list" class="agent-list"></ul>
+        <h3 class="transcript-title">Threads</h3>
+        <p id="sidebar-sessions-state" role="status" aria-live="polite">Loading threads…</p>
+        <ul id="sidebar-sessions-list" class="agent-list"></ul>
+      </aside>
+      <div class="chat-main">
+        <p id="chat-status-line" role="status" aria-live="polite">Start a new chat or pick one from the list.</p>
+        <div id="chat-transcript" class="chat-transcript" aria-label="Chat transcript"></div>
+        <form id="chat-form">
+          <div class="field">
+            <label for="chat-input">Message</label>
+            <textarea id="chat-input" name="message" rows="3" maxlength="10000" placeholder="Type a message, or /help for commands"></textarea>
+          </div>
+          <div class="chat-controls">
+            <div class="field">
+              <label for="chat-agent-select">Agent</label>
+              <select id="chat-agent-select"><option value="" selected>Default agent (flagship)</option></select>
+            </div>
+            <div class="field">
+              <label for="chat-agent-entry">Agent entry</label>
+              <input id="chat-agent-entry" type="text" maxlength="500" placeholder="Agent entry path (blank = default flagship)">
+            </div>
+            <div class="field">
+              <label for="chat-mode">Mode</label>
+              <select id="chat-mode">
+                <option value="ask" selected>Ask before acting</option>
+                <option value="plan">Plan first</option>
+                <option value="edit">Edit files automatically</option>
+                <option value="auto">Work on its own</option>
+                <option value="restricted">Restricted</option>
+              </select>
+            </div>
+          </div>
+          <input type="file" id="chat-attach" multiple hidden>
+          <p id="chat-attach-note" class="fine-print" role="status" aria-live="polite"></p>
+          <p class="chat-actions">
+            <button type="button" id="chat-attach-button" class="button">Attach</button>
+            <button type="button" id="chat-queue" class="button" hidden>Queue</button>
+            <button type="button" id="chat-steer" class="button" hidden>Steer (stop + send)</button>
+            <button type="submit" id="chat-send" class="button button--primary">Send</button>
+            <button type="button" id="chat-stop" class="button">Stop</button>
+            <button type="button" id="chat-undo" class="button">Undo</button>
+            <button type="button" id="chat-close" class="button">Close chat</button>
+          </p>
+          <p id="chat-form-state" role="status" aria-live="polite"></p>
+        </form>
+      </div>
     </div>
   </section>
 
-  <p class="fine-print">Your paired token stays on this machine. This page never displays it, and the Local Core never logs it. Removing the token is a pairing change in the terminal; nothing here runs agents locally.</p>
+  <section class="tab-panel" id="tab-threads" aria-labelledby="sessions-heading" hidden>
+    <div class="panel">
+      <h2 id="sessions-heading">Threads on this device</h2>
+      <p id="sessions-state" role="status" aria-live="polite">Loading threads…</p>
+      <ul id="sessions-list" class="agent-list"></ul>
+      <div id="session-transcript" hidden>
+        <h3 id="session-transcript-title" class="transcript-title">Transcript</h3>
+        <p id="session-transcript-note" role="status" aria-live="polite" hidden>Part of this transcript was shortened to keep this page responsive.</p>
+        <p id="session-transcript-state" role="status" aria-live="polite"></p>
+        <div id="session-messages"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab-panel" id="tab-agents" aria-labelledby="agents-heading" hidden>
+    <h2 id="agents-heading">Agents</h2>
+    <p id="agents-note" class="fine-print" role="status" aria-live="polite"></p>
+    <div id="paired-content" hidden>
+      <section class="panel" aria-labelledby="cloud-agents-heading">
+        <h2 id="cloud-agents-heading">Agents in your catalog</h2>
+        <p id="cloud-agents-state" role="status" aria-live="polite">Loading agents…</p>
+        <ul id="cloud-agents" class="agent-list"></ul>
+      </section>
+
+      <section class="panel" aria-labelledby="local-agents-heading">
+        <h2 id="local-agents-heading">Local agent projects</h2>
+        <p id="local-agents-state" role="status" aria-live="polite">Loading local projects…</p>
+        <ul id="local-agents" class="agent-list"></ul>
+      </section>
+    </div>
+  </section>
+
+  <section class="tab-panel" id="tab-tasks" aria-labelledby="new-task-heading" hidden>
+    <section class="panel" aria-labelledby="new-task-heading">
+      <h2 id="new-task-heading">New task</h2>
+      <p class="fine-print">Runs on this device through the agentstore harness. Approvals are denied in headless runs unless they are low-risk in Auto mode. Files changed are journaled — undo in the CLI with /undo.</p>
+      <form id="task-form">
+        <div class="field">
+          <label for="task-input">Task</label>
+          <textarea id="task-input" name="task" rows="4" maxlength="10000" required></textarea>
+        </div>
+        <div class="field">
+          <label for="task-agent">Agent entry (optional)</label>
+          <input id="task-agent" name="agentEntry" type="text" maxlength="500" placeholder="Agent entry path (blank = default flagship)">
+        </div>
+        <div class="field">
+          <label for="task-mode">Mode</label>
+          <select id="task-mode" name="mode">
+            <option value="ask" selected>Ask before acting</option>
+            <option value="plan">Plan first</option>
+            <option value="edit">Edit files automatically</option>
+            <option value="auto">Work on its own</option>
+            <option value="restricted">Restricted</option>
+          </select>
+        </div>
+        <p><button type="submit" id="task-start" class="button">Start task</button></p>
+      </form>
+      <p id="task-form-state" role="status" aria-live="polite"></p>
+      <div id="task-view" hidden>
+        <h3 class="transcript-title">Task output</h3>
+        <p id="task-status-line" role="status" aria-live="polite">Running…</p>
+        <p><button type="button" id="task-stop" class="button">Stop task</button></p>
+        <p id="task-output-note" class="fine-print" role="status" aria-live="polite" hidden>Earlier output was dropped because this task produced a lot of lines. The full record is in the CLI session store.</p>
+        <div id="task-output"></div>
+      </div>
+      <h3 class="transcript-title">Recent tasks</h3>
+      <p id="tasks-state" role="status" aria-live="polite">Loading tasks…</p>
+      <ul id="tasks-list" class="agent-list"></ul>
+    </section>
+  </section>
+
+  <section class="tab-panel" id="tab-settings" aria-labelledby="status-heading" hidden>
+    <section class="panel" aria-labelledby="status-heading">
+      <h2 id="status-heading">Connection status</h2>
+      <p id="status-summary" role="status" aria-live="polite">Loading status…</p>
+      <dl class="facts">
+        <div><dt>Pairing</dt><dd id="status-paired">Unknown yet</dd></div>
+        <div><dt>Cloud reachable</dt><dd id="status-cloud">Unknown yet</dd></div>
+        <div><dt>Cloud address</dt><dd id="status-cloud-url">Not reported yet</dd></div>
+        <div><dt>Policy</dt><dd id="status-policy-state">Not reported yet</dd></div>
+        <div><dt>Device</dt><dd id="status-device-state">Not reported yet</dd></div>
+        <div><dt>Local agent projects</dt><dd id="status-local-count">Not reported yet</dd></div>
+        <div><dt>Sessions on this device</dt><dd id="status-sessions-count">Not reported yet</dd></div>
+        <div><dt>Core version</dt><dd id="status-core-version">Not reported yet</dd></div>
+      </dl>
+      <p><button type="button" id="retry-button" class="button">Check again</button></p>
+    </section>
+
+    <section class="panel" id="not-paired" aria-labelledby="not-paired-heading" hidden>
+      <h2 id="not-paired-heading">Not paired</h2>
+      <p>This Local Core does not hold a portal token yet, so it cannot read your catalog. Pair it from a terminal — the token is read from an environment variable and is never shown on this page:</p>
+      <p><code>agentstore local pair --token-env AGENTSTORE_TOKEN</code></p>
+      <p>Then choose “Check again” above.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="cli-heading">
+      <h2 id="cli-heading">Command line</h2>
+      <p>CLI: run agentstore in a terminal for the REPL.</p>
+      <p class="fine-print">Chats, tasks, and threads on this device all go through the same agentstore CLI harness and its session store.</p>
+    </section>
+  </section>
+
+  <p class="fine-print">Your paired token stays on this machine. This page never displays it, and the Local Core never logs it. Removing the token is a pairing change in the terminal. Tasks started in the New task section run locally through the agentstore CLI harness on this device; see that section for approval and journal notes.</p>
 </main>
 <script src="/app.js" defer></script>
 </body>
@@ -91,7 +222,8 @@ export const APP_CSS = `:root {
   --border-strong: #86868b;
   --accent: #0066cc;
   --accent-hover: #004f9f;
-  --measure: 44rem;
+  --danger-ink: #b3261e;
+  --measure: 72rem;
 }
 
 * { box-sizing: border-box; }
@@ -107,6 +239,7 @@ body {
 
 .site-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.625rem;
   min-height: 44px;
@@ -117,6 +250,42 @@ body {
 
 .brand-mark { display: inline-flex; color: var(--ink); }
 .brand-name { margin: 0; font-weight: 600; }
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.375rem 0.875rem;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  background: var(--paper);
+  border-bottom: 1px solid var(--border);
+}
+
+.tab-button {
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab-button:hover { background: var(--inset); }
+.tab-button[aria-selected="true"] { border-color: var(--ink); background: var(--inset); font-weight: 600; }
+
+.tab-panel { margin-bottom: 1rem; }
 
 .shell { max-width: var(--measure); margin: 0 auto; padding: 1.5rem 1rem 3rem; }
 
@@ -157,11 +326,49 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
   overflow-wrap: anywhere;
 }
 .session-open:hover { text-decoration: underline; }
+.resume-button { margin-top: 0.375rem; }
 .transcript-title { font-size: 1rem; margin: 1rem 0 0.5rem; }
 .session-message { padding: 0.625rem 0; border-top: 1px solid var(--border); }
 .session-role { font-weight: 600; display: block; }
 .session-body { margin: 0.25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .session-truncated { color: var(--muted); font-size: 0.875rem; }
+
+.field { margin-bottom: 1rem; }
+.field label { display: block; font-weight: 600; margin-bottom: 0.375rem; }
+.field textarea,
+.field input,
+.field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.field textarea { min-height: 6.5rem; resize: vertical; }
+
+.task-line {
+  margin: 0;
+  padding: 0.375rem 0;
+  border-top: 1px solid var(--border);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.task-line:first-child { border-top: 0; }
+
+.status-chip {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.125rem 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
 
 .button {
   min-height: 44px;
@@ -175,6 +382,97 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 }
 
 .button:hover { background: var(--inset); }
+.button--primary { background: var(--ink); color: var(--paper); }
+.button--primary:hover { background: #3a3a3c; }
+.button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.chat-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.chat-sidebar {
+  min-width: 0;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem;
+}
+
+.chat-main {
+  min-width: 0;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem;
+}
+
+.chat-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 8rem;
+  max-height: 36rem;
+  overflow-y: auto;
+  margin-bottom: 1rem;
+}
+
+.chat-message {
+  max-width: 88%;
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-message--user { align-self: flex-end; background: var(--inset); }
+.chat-message--assistant { align-self: flex-start; background: var(--paper); }
+.chat-message--system { align-self: stretch; max-width: none; border: 0; background: none; color: var(--muted); padding: 0.25rem 0; text-align: center; }
+.chat-message--error { align-self: stretch; max-width: none; color: var(--danger-ink); border-color: var(--danger-ink); background: var(--paper); }
+
+.chat-details {
+  align-self: stretch;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.5rem 0.875rem;
+}
+
+.chat-details summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.approval-card {
+  align-self: stretch;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 1rem;
+  background: var(--inset);
+}
+
+.approval-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.625rem;
+}
+
+.approval-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.chat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+.chat-controls { display: grid; grid-template-columns: 1fr; gap: 0 1rem; }
 
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
@@ -190,9 +488,14 @@ code {
 
 [hidden] { display: none !important; }
 
+@media (max-width: 767px) {
+  .chat-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (min-width: 768px) {
   .shell { padding-top: 2.5rem; }
   h1 { font-size: 2.5rem; }
+  .chat-controls { grid-template-columns: 1fr 1fr 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -201,13 +504,16 @@ code {
 `;
 
 /**
- * Vanilla browser JS. Kept free of template literals on purpose: this
- * source is itself a template string constant in ui.ts. All remote or
- * on-disk strings are inserted with textContent only.
+ * Vanilla browser JS. Kept free of template literals and backslash
+ * escapes on purpose: this source is itself a template string constant
+ * in ui.ts (newlines are built with String.fromCharCode(10)). All
+ * remote or on-disk strings are inserted with textContent only.
  */
 export const APP_JS = `"use strict";
 
 var HEADERS = { "x-agentstore-core": "1", accept: "application/json" };
+var NL = String.fromCharCode(10);
+var TAB_CHAR = String.fromCharCode(9);
 
 function byId(id) {
   return document.getElementById(id);
@@ -218,6 +524,20 @@ function setText(id, text) {
   if (el) el.textContent = text;
 }
 
+function friendlyErrorMessage(payload) {
+  if (payload && typeof payload === "object") {
+    if (typeof payload.message === "string") return payload.message;
+    if (payload.error && typeof payload.error.message === "string") return payload.error.message;
+    if (typeof payload.code === "string" && payload.code === "cloud_unreachable") {
+      return "The cloud API could not be reached. Check that it is running, then try again.";
+    }
+    if (typeof payload.code === "string" && payload.code === "not_paired") {
+      return "Not paired yet. Run the pairing command shown in Settings, then try again.";
+    }
+  }
+  return null;
+}
+
 async function fetchJson(path) {
   var response = await fetch(path, { headers: HEADERS });
   var text = await response.text();
@@ -226,16 +546,7 @@ async function fetchJson(path) {
     try { payload = JSON.parse(text); } catch (err) { payload = null; }
   }
   if (!response.ok) {
-    var message = "Request failed (" + response.status + ").";
-    if (payload && typeof payload === "object") {
-      if (typeof payload.message === "string") message = payload.message;
-      else if (payload.error && typeof payload.error.message === "string") message = payload.error.message;
-      else if (typeof payload.code === "string" && payload.code === "cloud_unreachable") {
-        message = "The cloud API could not be reached. Check that it is running, then try again.";
-      } else if (typeof payload.code === "string" && payload.code === "not_paired") {
-        message = "Not paired yet. Run the pairing command shown above, then try again.";
-      }
-    }
+    var message = friendlyErrorMessage(payload) || "Request failed (" + response.status + ").";
     var error = new Error(message);
     error.status = response.status;
     throw error;
@@ -293,6 +604,30 @@ async function loadCloudAgents() {
   }
 }
 
+function populateChatAgentSelect(projects) {
+  var select = byId("chat-agent-select");
+  if (!select) return;
+  var current = select.value;
+  select.textContent = "";
+  var blank = document.createElement("option");
+  blank.value = "";
+  blank.textContent = "Default agent (flagship)";
+  select.appendChild(blank);
+  projects.forEach(function (item) {
+    if (item && typeof item.path === "string" && item.path.length > 0) {
+      var option = document.createElement("option");
+      option.value = item.path;
+      option.textContent = typeof item.name === "string" && item.name.length > 0 ? item.name : item.path;
+      select.appendChild(option);
+    }
+  });
+  var found = false;
+  for (var i = 0; i < select.options.length; i += 1) {
+    if (select.options[i].value === current) { found = true; break; }
+  }
+  select.value = found ? current : "";
+}
+
 async function loadLocalAgents() {
   setText("local-agents-state", "Loading local projects…");
   renderList("local-agents", [], function () {});
@@ -317,6 +652,7 @@ async function loadLocalAgents() {
         li.appendChild(sub);
       }
     });
+    populateChatAgentSelect(payload);
   } catch (err) {
     setText("local-agents-state", "Could not list local projects: " + err.message);
   }
@@ -346,6 +682,37 @@ function roleLabel(role) {
   if (role === "assistant") return "Assistant";
   if (role === "system") return "System";
   return typeof role === "string" && role.length > 0 ? role : "Message";
+}
+
+function isResumableSession(item) {
+  return Boolean(
+    item &&
+    typeof item.agentEntry === "string" && item.agentEntry.length > 0 &&
+    typeof item.projectPath === "string" && item.projectPath.length > 0
+  );
+}
+
+function appendResumeButton(parent, item) {
+  if (!isResumableSession(item)) return;
+  var button = document.createElement("button");
+  button.type = "button";
+  button.className = "button resume-button";
+  button.textContent = "Resume in chat";
+  button.addEventListener("click", function () {
+    resumeSessionInChat(item);
+  });
+  parent.appendChild(button);
+}
+
+function sessionMetaText(item) {
+  var count = item && typeof item.messageCount === "number" ? item.messageCount : 0;
+  var parts = [
+    projectBasename(item && item.projectPath),
+    sessionDate(item && item.updatedAt),
+    count === 1 ? "1 message" : count + " messages",
+  ];
+  if (item && item.status === "archived") parts.push("[archived]");
+  return parts.join(" · ");
 }
 
 async function loadSessionTranscript(item) {
@@ -396,19 +763,27 @@ async function loadSessionTranscript(item) {
 
 async function loadSessions() {
   setText("sessions-state", "Loading threads…");
+  setText("sidebar-sessions-state", "Loading threads…");
   renderList("sessions-list", [], function () {});
+  renderList("sidebar-sessions-list", [], function () {});
   try {
     var payload = await fetchJson("/v1/sessions");
     if (!payload || typeof payload !== "object" || !Array.isArray(payload.sessions)) {
       setText("sessions-state", "The saved threads list was not understood. Choose “Check again” to retry.");
+      setText("sidebar-sessions-state", "The saved threads list was not understood.");
       return;
     }
     if (payload.sessions.length === 0) {
       setText("sessions-state", "No saved sessions yet. Run \`agentstore\` in a project folder and your threads will appear here.");
+      setText("sidebar-sessions-state", "No saved threads yet.");
       return;
     }
     setText(
       "sessions-state",
+      payload.sessions.length === 1 ? "1 thread saved on this device:" : payload.sessions.length + " threads saved on this device:"
+    );
+    setText(
+      "sidebar-sessions-state",
       payload.sessions.length === 1 ? "1 thread saved on this device:" : payload.sessions.length + " threads saved on this device:"
     );
     renderList("sessions-list", payload.sessions, function (li, item) {
@@ -416,26 +791,1102 @@ async function loadSessions() {
       button.type = "button";
       button.className = "session-open";
       button.textContent = sessionTitle(item);
-      var count = item && typeof item.messageCount === "number" ? item.messageCount : 0;
-      var parts = [
-        projectBasename(item && item.projectPath),
-        sessionDate(item && item.updatedAt),
-        count === 1 ? "1 message" : count + " messages",
-      ];
-      if (item && item.status === "archived") parts.push("[archived]");
       var meta = document.createElement("span");
       meta.className = "agent-path";
-      meta.textContent = parts.join(" · ");
+      meta.textContent = sessionMetaText(item);
       button.appendChild(meta);
       button.addEventListener("click", function () {
         loadSessionTranscript(item);
       });
       li.appendChild(button);
+      appendResumeButton(li, item);
+    });
+    renderList("sidebar-sessions-list", payload.sessions, function (li, item) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "session-open";
+      button.textContent = sessionTitle(item);
+      var meta = document.createElement("span");
+      meta.className = "agent-path";
+      meta.textContent = projectBasename(item && item.projectPath) + " · " + sessionDate(item && item.updatedAt);
+      button.appendChild(meta);
+      button.addEventListener("click", function () {
+        switchTab("threads");
+        loadSessionTranscript(item);
+      });
+      li.appendChild(button);
+      appendResumeButton(li, item);
     });
   } catch (err) {
     setText("sessions-state", "Could not load threads on this device: " + err.message);
+    setText("sidebar-sessions-state", "Could not load threads: " + err.message);
   }
 }
+
+async function postJson(path, payload) {
+  var response = await fetch(path, {
+    method: "POST",
+    headers: { "x-agentstore-core": "1", "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(payload || {}),
+  });
+  var text = await response.text();
+  var parsed = null;
+  if (text.length > 0) {
+    try { parsed = JSON.parse(text); } catch (err) { parsed = null; }
+  }
+  if (!response.ok) {
+    var error = new Error(friendlyErrorMessage(parsed) || "Request failed (" + response.status + ").");
+    error.status = response.status;
+    throw error;
+  }
+  return parsed;
+}
+
+async function deleteJson(path) {
+  var response = await fetch(path, {
+    method: "DELETE",
+    headers: { "x-agentstore-core": "1", "content-type": "application/json", accept: "application/json" },
+  });
+  var text = await response.text();
+  var parsed = null;
+  if (text.length > 0) {
+    try { parsed = JSON.parse(text); } catch (err) { parsed = null; }
+  }
+  if (!response.ok) {
+    var error = new Error(friendlyErrorMessage(parsed) || "Request failed (" + response.status + ").");
+    error.status = response.status;
+    throw error;
+  }
+  return parsed;
+}
+
+var currentTaskId = null;
+var currentTaskSource = null;
+var currentTaskPollTimer = null;
+var currentTaskFinished = false;
+
+function taskStatusLabel(status) {
+  if (status === "running") return "Running";
+  if (status === "completed") return "Completed";
+  if (status === "failed") return "Failed";
+  if (status === "approval_blocked") return "Approval blocked";
+  if (status === "error") return "Error";
+  if (status === "stopped") return "Stopped";
+  return typeof status === "string" && status.length > 0 ? status : "Unknown";
+}
+
+function isTaskEnded(status) {
+  return status === "completed" || status === "failed" || status === "approval_blocked" || status === "error" || status === "stopped";
+}
+
+function taskStatusLineText(record) {
+  if (!record || record.status === "running") return "Running…";
+  var text = taskStatusLabel(record.status) + ".";
+  if (typeof record.sessionId === "string" && record.sessionId.length > 0) {
+    text += " Session: " + record.sessionId + ".";
+  }
+  if (typeof record.journalChanged === "number") {
+    text += " Files changed (journaled): " + record.journalChanged + ".";
+  }
+  return text;
+}
+
+function renderTaskLine(line) {
+  var output = byId("task-output");
+  var row = document.createElement("p");
+  row.className = "task-line";
+  row.textContent = line;
+  output.appendChild(row);
+}
+
+function closeCurrentTaskSource() {
+  if (currentTaskSource !== null) {
+    try { currentTaskSource.close(); } catch (err) { /* already closed */ }
+    currentTaskSource = null;
+  }
+}
+
+function stopTaskPolling() {
+  if (currentTaskPollTimer !== null) {
+    clearInterval(currentTaskPollTimer);
+    currentTaskPollTimer = null;
+  }
+}
+
+async function refreshCurrentTask() {
+  if (!currentTaskId) return;
+  try {
+    var record = await fetchJson("/v1/tasks/" + encodeURIComponent(currentTaskId));
+    if (!record || typeof record !== "object") return;
+    if (!currentTaskId) return;
+    setText("task-status-line", taskStatusLineText(record));
+    var ended = isTaskEnded(record.status);
+    var stopButton = byId("task-stop");
+    if (stopButton) stopButton.disabled = ended;
+    byId("task-output-note").hidden = !record.eventsTruncated;
+    if (ended && !currentTaskFinished) {
+      currentTaskFinished = true;
+      stopTaskPolling();
+      closeCurrentTaskSource();
+      loadTasks();
+      loadSessions();
+    }
+  } catch (err) {
+    setText("task-status-line", "Could not load task status: " + err.message);
+  }
+}
+
+function openTaskView(taskId) {
+  currentTaskId = taskId;
+  currentTaskFinished = false;
+  stopTaskPolling();
+  closeCurrentTaskSource();
+  byId("task-view").hidden = false;
+  byId("task-output").textContent = "";
+  byId("task-output-note").hidden = true;
+  setText("task-status-line", "Running…");
+  var stopButton = byId("task-stop");
+  stopButton.disabled = false;
+  // EventSource is a same-origin GET (it cannot set the core header);
+  // the server-side Host allowlist guard still applies to this route.
+  var source = new EventSource("/v1/tasks/" + encodeURIComponent(taskId) + "/events");
+  currentTaskSource = source;
+  source.onmessage = function (event) {
+    renderTaskLine(event.data);
+    var parsed = null;
+    try { parsed = JSON.parse(event.data); } catch (err) { parsed = null; }
+    if (parsed && typeof parsed === "object" && parsed.type === "result") {
+      refreshCurrentTask();
+    }
+  };
+  source.onerror = function () {
+    refreshCurrentTask();
+  };
+  refreshCurrentTask();
+  currentTaskPollTimer = setInterval(function () { refreshCurrentTask(); }, 2000);
+}
+
+async function loadTasks() {
+  setText("tasks-state", "Loading tasks…");
+  renderList("tasks-list", [], function () {});
+  try {
+    var payload = await fetchJson("/v1/tasks");
+    if (!payload || typeof payload !== "object" || !Array.isArray(payload.tasks)) {
+      setText("tasks-state", "The recent tasks list was not understood. Choose “Check again” to retry.");
+      return;
+    }
+    if (payload.tasks.length === 0) {
+      setText("tasks-state", "No tasks have been started on this device yet.");
+      return;
+    }
+    setText(
+      "tasks-state",
+      payload.tasks.length === 1 ? "1 recent task:" : payload.tasks.length + " recent tasks:"
+    );
+    renderList("tasks-list", payload.tasks, function (li, item) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "session-open";
+      button.textContent = item && typeof item.task === "string" && item.task.length > 0 ? item.task : "(no task text)";
+      var meta = document.createElement("span");
+      meta.className = "agent-path";
+      var parts = [sessionDate(item && item.startedAt)];
+      if (item && typeof item.mode === "string" && item.mode.length > 0) parts.push(item.mode);
+      meta.textContent = parts.join(" · ");
+      button.appendChild(meta);
+      var chip = document.createElement("span");
+      chip.className = "status-chip";
+      chip.textContent = taskStatusLabel(item && item.status);
+      button.appendChild(chip);
+      button.addEventListener("click", function () {
+        if (item && typeof item.id === "string" && item.id.length > 0) openTaskView(item.id);
+      });
+      li.appendChild(button);
+    });
+  } catch (err) {
+    setText("tasks-state", "Could not load recent tasks: " + err.message);
+  }
+}
+
+async function startTaskFromForm(event) {
+  event.preventDefault();
+  var task = byId("task-input").value;
+  var agent = byId("task-agent").value.trim();
+  var mode = byId("task-mode").value;
+  var payload = { task: task, mode: mode };
+  if (agent.length > 0) payload.agentEntry = agent;
+  var startButton = byId("task-start");
+  startButton.disabled = true;
+  setText("task-form-state", "Starting task…");
+  try {
+    var created = await postJson("/v1/tasks", payload);
+    setText("task-form-state", "");
+    if (created && typeof created.taskId === "string" && created.taskId.length > 0) {
+      openTaskView(created.taskId);
+      loadTasks();
+    } else {
+      setText("task-form-state", "The task was started but its id was not understood. Recent tasks below may show it.");
+    }
+  } catch (err) {
+    setText("task-form-state", "Could not start task: " + err.message);
+  }
+  startButton.disabled = false;
+}
+
+async function stopCurrentTask() {
+  if (!currentTaskId) return;
+  var stopButton = byId("task-stop");
+  stopButton.disabled = true;
+  setText("task-status-line", "Stopping…");
+  try {
+    var record = await postJson("/v1/tasks/" + encodeURIComponent(currentTaskId) + "/stop", {});
+    setText("task-status-line", taskStatusLineText(record));
+    refreshCurrentTask();
+  } catch (err) {
+    setText("task-status-line", "Could not stop task: " + err.message);
+    stopButton.disabled = false;
+  }
+}
+
+/* ------------------------------ chat ------------------------------ */
+
+var MAX_ATTACH_FILE_BYTES = 65536;
+var MAX_ATTACH_TOTAL_CHARS = 100000;
+var MAX_CHAT_TEXT_CHARS = 10000;
+
+var currentChatId = null;
+var currentChatRecord = null;
+var currentChatSource = null;
+var chatSourceOpened = false;
+var chatBusy = false;
+var queuedChatText = null;
+var pendingAttachments = [];
+var lastChatResult = null;
+var pendingApprovalCards = [];
+
+function chatStatusLabel(status) {
+  if (status === "starting") return "Starting";
+  if (status === "ready") return "Ready";
+  if (status === "running") return "Running";
+  if (status === "error") return "Error";
+  return typeof status === "string" && status.length > 0 ? status : "Unknown";
+}
+
+function chatRecordLine(record) {
+  if (!record || typeof record !== "object") return "No chat selected.";
+  var text = "Chat status: " + chatStatusLabel(record.status) + ".";
+  if (typeof record.sessionId === "string" && record.sessionId.length > 0) {
+    text += " Session: " + record.sessionId + ".";
+  }
+  if (typeof record.agentEntry === "string" && record.agentEntry.length > 0) {
+    text += " Agent: " + record.agentEntry + ".";
+  }
+  if (typeof record.cwd === "string" && record.cwd.length > 0) {
+    text += " Folder: " + record.cwd + ".";
+  }
+  return text;
+}
+
+function valueText(value) {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  try { return JSON.stringify(value); } catch (err) { return String(value); }
+}
+
+function journalChangedOf(event) {
+  if (!event || typeof event !== "object") return null;
+  if (typeof event.journalChanged === "number" && isFinite(event.journalChanged)) return event.journalChanged;
+  if (typeof event.journal === "number" && isFinite(event.journal)) return event.journal;
+  if (event.journal && typeof event.journal === "object" && typeof event.journal.changed === "number" && isFinite(event.journal.changed)) {
+    return event.journal.changed;
+  }
+  return null;
+}
+
+function scrollTranscript() {
+  var transcript = byId("chat-transcript");
+  if (transcript) transcript.scrollTop = transcript.scrollHeight;
+}
+
+function appendChatMessage(className, text) {
+  var transcript = byId("chat-transcript");
+  if (!transcript) return null;
+  var el = document.createElement("div");
+  el.className = className;
+  el.textContent = text;
+  transcript.appendChild(el);
+  scrollTranscript();
+  return el;
+}
+
+function appendChatSystem(text) {
+  return appendChatMessage("chat-message chat-message--system", text);
+}
+
+function appendChatUser(text) {
+  return appendChatMessage("chat-message chat-message--user", text);
+}
+
+function appendChatAssistant(text) {
+  return appendChatMessage("chat-message chat-message--assistant", text);
+}
+
+function appendChatError(text) {
+  return appendChatMessage("chat-message chat-message--error", text);
+}
+
+function renderLineDetails(text) {
+  var transcript = byId("chat-transcript");
+  if (!transcript) return;
+  var details = document.createElement("details");
+  details.className = "chat-details";
+  var summary = document.createElement("summary");
+  summary.textContent = "Event details";
+  details.appendChild(summary);
+  var body = document.createElement("p");
+  body.className = "session-body";
+  body.textContent = typeof text === "string" ? text : valueText(text);
+  details.appendChild(body);
+  transcript.appendChild(details);
+  scrollTranscript();
+}
+
+function approvalDecisionLabel(decision) {
+  if (decision === "once") return "Approve once";
+  if (decision === "deny") return "Deny";
+  if (decision === "task") return "For this task";
+  if (decision === "project") return "For this project";
+  return decision;
+}
+
+function setApprovalCardButtons(record, disabled) {
+  var buttons = record.el.querySelectorAll("button");
+  for (var i = 0; i < buttons.length; i += 1) buttons[i].disabled = disabled;
+}
+
+function resolveApprovalCards(note) {
+  pendingApprovalCards.forEach(function (record) {
+    record.resolved = true;
+    setApprovalCardButtons(record, true);
+    var noteEl = record.el.querySelector(".approval-note");
+    if (noteEl) noteEl.textContent = note;
+  });
+  pendingApprovalCards = [];
+}
+
+function forgetApprovalCard(record) {
+  pendingApprovalCards = pendingApprovalCards.filter(function (entry) { return entry !== record; });
+}
+
+async function decideApproval(record, approvalId, decision) {
+  if (record.resolved || !currentChatId || approvalId.length === 0) return;
+  record.resolved = true;
+  setApprovalCardButtons(record, true);
+  var noteEl = record.el.querySelector(".approval-note");
+  if (noteEl) noteEl.textContent = "Sending decision…";
+  try {
+    await postJson("/v1/chat/" + encodeURIComponent(currentChatId) + "/approve", {
+      approvalId: approvalId,
+      decision: decision,
+    });
+    forgetApprovalCard(record);
+    if (noteEl) noteEl.textContent = "Decision sent: " + approvalDecisionLabel(decision) + ".";
+  } catch (err) {
+    record.resolved = false;
+    setApprovalCardButtons(record, false);
+    if (noteEl) noteEl.textContent = "Could not send decision: " + err.message + " Choose again.";
+    appendChatSystem("Approval decision failed: " + err.message);
+  }
+}
+
+function renderApprovalCard(event) {
+  var transcript = byId("chat-transcript");
+  if (!transcript) return;
+  var approvalId = typeof event.approvalId === "string" ? event.approvalId : "";
+  var card = document.createElement("div");
+  card.className = "approval-card";
+  var title = document.createElement("p");
+  title.className = "session-role";
+  title.textContent = typeof event.title === "string" && event.title.length > 0 ? event.title : "Approval requested";
+  card.appendChild(title);
+  if (typeof event.detail === "string" && event.detail.length > 0) {
+    var detail = document.createElement("pre");
+    detail.className = "approval-detail";
+    detail.textContent = event.detail;
+    card.appendChild(detail);
+  }
+  if (typeof event.risk === "string" && event.risk.length > 0) {
+    var chipWrap = document.createElement("p");
+    var chip = document.createElement("span");
+    chip.className = "status-chip";
+    chip.textContent = "Risk: " + event.risk;
+    chipWrap.appendChild(chip);
+    card.appendChild(chipWrap);
+  }
+  var note = document.createElement("p");
+  note.className = "approval-note fine-print";
+  note.textContent = approvalId.length > 0 ? "Waiting for your decision." : "This approval has no id and cannot be answered here.";
+  card.appendChild(note);
+  var actions = document.createElement("p");
+  actions.className = "approval-actions";
+  var scopes = Array.isArray(event.scopes) && event.scopes.length > 0 ? event.scopes : ["once", "deny"];
+  var record = { el: card, resolved: false };
+  scopes.forEach(function (scope) {
+    if (typeof scope !== "string" || scope.length === 0) return;
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "button";
+    button.textContent = approvalDecisionLabel(scope);
+    button.disabled = approvalId.length === 0;
+    button.addEventListener("click", function () {
+      decideApproval(record, approvalId, scope);
+    });
+    actions.appendChild(button);
+  });
+  card.appendChild(actions);
+  transcript.appendChild(card);
+  pendingApprovalCards.push(record);
+  scrollTranscript();
+}
+
+function updateChatComposer() {
+  var sendButton = byId("chat-send");
+  var steerButton = byId("chat-steer");
+  var queueButton = byId("chat-queue");
+  if (sendButton && steerButton && queueButton) {
+    if (chatBusy) {
+      sendButton.hidden = true;
+      steerButton.hidden = false;
+      queueButton.hidden = false;
+    } else {
+      sendButton.hidden = false;
+      steerButton.hidden = true;
+      queueButton.hidden = true;
+    }
+  }
+  var hasChat = currentChatId !== null && currentChatId.length > 0;
+  var stopButton = byId("chat-stop");
+  if (stopButton) stopButton.disabled = !hasChat;
+  var undoButton = byId("chat-undo");
+  if (undoButton) undoButton.disabled = !hasChat;
+  var closeButton = byId("chat-close");
+  if (closeButton) closeButton.disabled = !hasChat;
+}
+
+async function refreshCurrentChatRecord() {
+  if (!currentChatId) return;
+  try {
+    var record = await fetchJson("/v1/chat/" + encodeURIComponent(currentChatId));
+    if (!currentChatId) return;
+    currentChatRecord = record;
+    setText("chat-status-line", chatRecordLine(record));
+    chatBusy = Boolean(record && record.status === "running");
+    updateChatComposer();
+  } catch (err) {
+    setText("chat-status-line", "Could not load chat status: " + err.message);
+  }
+}
+
+function flushQueuedChatText() {
+  if (!queuedChatText || !currentChatId || chatBusy) return;
+  var item = queuedChatText;
+  queuedChatText = null;
+  setText("chat-form-state", "");
+  sendComposedChatText(item.text, item.display);
+}
+
+function handleChatResult(event) {
+  lastChatResult = event;
+  chatBusy = false;
+  updateChatComposer();
+  resolveApprovalCards("Resolved.");
+  var parts = ["Result: " + (typeof event.status === "string" && event.status.length > 0 ? event.status : "finished") + "."];
+  if (typeof event.sessionId === "string" && event.sessionId.length > 0) parts.push("Session: " + event.sessionId + ".");
+  if (typeof event.runId === "string" && event.runId.length > 0) parts.push("Run: " + event.runId + ".");
+  if (typeof event.steps === "number") parts.push("Steps: " + event.steps + ".");
+  var changed = journalChangedOf(event);
+  if (changed !== null) parts.push("Files changed (journaled): " + changed + ".");
+  appendChatSystem(parts.join(" "));
+  if (event.output !== undefined && event.output !== null) {
+    var outputText = valueText(event.output);
+    if (outputText.length > 0) appendChatAssistant(outputText);
+  }
+  refreshCurrentChatRecord();
+  loadChats();
+  loadSessions();
+  flushQueuedChatText();
+}
+
+function renderChatEvent(event) {
+  if (!event || typeof event !== "object") return;
+  var type = event.type;
+  if (type === "started") {
+    appendChatSystem(typeof event.sessionId === "string" && event.sessionId.length > 0 ? "Session started: " + event.sessionId : "Session started.");
+    refreshCurrentChatRecord();
+  } else if (type === "line") {
+    renderLineDetails(event.text);
+  } else if (type === "approval") {
+    renderApprovalCard(event);
+  } else if (type === "result") {
+    handleChatResult(event);
+  } else if (type === "stopped") {
+    // A result event follows when the harness settles the stopped run;
+    // queued text flushes on that result, not here, so it cannot race
+    // a still-settling run.
+    appendChatSystem("Run stopped.");
+    chatBusy = false;
+    updateChatComposer();
+    resolveApprovalCards("Run stopped.");
+    refreshCurrentChatRecord();
+  } else if (type === "error") {
+    var codeText = typeof event.code === "string" && event.code.length > 0 ? " (" + event.code + ")" : "";
+    var messageText = typeof event.message === "string" && event.message.length > 0 ? event.message : "Unknown error.";
+    appendChatError("Error" + codeText + ": " + messageText);
+    if (event.code === "harness_exited") {
+      chatBusy = false;
+      updateChatComposer();
+      refreshCurrentChatRecord();
+      loadChats();
+    }
+  } else if (type === "undo") {
+    appendChatSystem("Undo: " + valueText(event.result));
+  } else if (type === "mode") {
+    appendChatSystem("Mode: " + valueText(event.mode));
+  } else if (type === "closed") {
+    appendChatSystem("Chat closed.");
+  } else {
+    var unknownText = valueText(event);
+    appendChatSystem(unknownText.length > 2000 ? unknownText.slice(0, 2000) : unknownText);
+  }
+  scrollTranscript();
+}
+
+function closeChatSource() {
+  if (currentChatSource !== null) {
+    try { currentChatSource.close(); } catch (err) { /* already closed */ }
+    currentChatSource = null;
+  }
+}
+
+function setCurrentChat(chatId) {
+  closeChatSource();
+  currentChatId = chatId;
+  currentChatRecord = null;
+  chatBusy = false;
+  queuedChatText = null;
+  lastChatResult = null;
+  pendingApprovalCards = [];
+  var transcript = byId("chat-transcript");
+  if (transcript) transcript.textContent = "";
+  setText("chat-form-state", "");
+  setText("chat-status-line", "Loading chat…");
+  updateChatComposer();
+  chatSourceOpened = false;
+  // EventSource is a same-origin GET (it cannot set the core header);
+  // the server-side Host allowlist guard still applies to this route.
+  // On a reconnect the server replays the event buffer, so the view is
+  // rebuilt from the replay instead of duplicating lines.
+  var source = new EventSource("/v1/chat/" + encodeURIComponent(chatId) + "/events");
+  currentChatSource = source;
+  source.onopen = function () {
+    if (chatSourceOpened && transcript) {
+      transcript.textContent = "";
+      pendingApprovalCards = [];
+    }
+    chatSourceOpened = true;
+    refreshCurrentChatRecord();
+  };
+  source.onmessage = function (messageEvent) {
+    var parsed = null;
+    try { parsed = JSON.parse(messageEvent.data); } catch (err) { parsed = null; }
+    if (parsed && typeof parsed === "object") {
+      renderChatEvent(parsed);
+    } else {
+      renderLineDetails(messageEvent.data);
+    }
+  };
+  source.onerror = function () {
+    refreshCurrentChatRecord();
+  };
+  refreshCurrentChatRecord();
+}
+
+async function loadChats() {
+  setText("chat-list-state", "Loading chats…");
+  renderList("chat-list", [], function () {});
+  try {
+    var payload = await fetchJson("/v1/chat");
+    if (!payload || typeof payload !== "object" || !Array.isArray(payload.chats)) {
+      setText("chat-list-state", "The open chats list was not understood. Choose “Check again” to retry.");
+      return;
+    }
+    if (payload.chats.length === 0) {
+      setText("chat-list-state", "No open chats yet. Choose “New chat” to start one.");
+      return;
+    }
+    setText("chat-list-state", payload.chats.length === 1 ? "1 open chat:" : payload.chats.length + " open chats:");
+    renderList("chat-list", payload.chats, function (li, item) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "session-open";
+      button.textContent = item && typeof item.agentEntry === "string" && item.agentEntry.length > 0 ? item.agentEntry : "Default agent";
+      var meta = document.createElement("span");
+      meta.className = "agent-path";
+      meta.textContent = chatStatusLabel(item && item.status) + " · " + sessionDate(item && (item.lastEventAt || item.createdAt));
+      button.appendChild(meta);
+      button.addEventListener("click", function () {
+        if (item && typeof item.id === "string" && item.id.length > 0) setCurrentChat(item.id);
+      });
+      li.appendChild(button);
+      var closeButton = document.createElement("button");
+      closeButton.type = "button";
+      closeButton.className = "button resume-button";
+      closeButton.textContent = "Close";
+      closeButton.addEventListener("click", function () {
+        if (item && typeof item.id === "string" && item.id.length > 0) closeChatById(item.id);
+      });
+      li.appendChild(closeButton);
+    });
+  } catch (err) {
+    setText("chat-list-state", "Could not load open chats: " + err.message);
+  }
+}
+
+function syncAgentSelectFromEntry() {
+  var select = byId("chat-agent-select");
+  var entryEl = byId("chat-agent-entry");
+  if (!select || !entryEl) return;
+  var value = entryEl.value.trim();
+  var found = false;
+  for (var i = 0; i < select.options.length; i += 1) {
+    if (select.options[i].value === value) { found = true; break; }
+  }
+  select.value = found ? value : "";
+}
+
+async function startNewChat(opts) {
+  opts = opts || {};
+  var entryEl = byId("chat-agent-entry");
+  var modeEl = byId("chat-mode");
+  var entry = typeof opts.agentEntry === "string" ? opts.agentEntry.trim() : entryEl ? entryEl.value.trim() : "";
+  var payload = {};
+  if (entry.length > 0) payload.agentEntry = entry;
+  payload.mode = typeof opts.mode === "string" && opts.mode.length > 0 ? opts.mode : modeEl ? modeEl.value : "ask";
+  if (typeof opts.cwd === "string" && opts.cwd.length > 0) payload.cwd = opts.cwd;
+  setText("chat-form-state", "Starting chat…");
+  try {
+    var record = await postJson("/v1/chat", payload);
+    setText("chat-form-state", "");
+    if (record && typeof record.id === "string" && record.id.length > 0) {
+      setCurrentChat(record.id);
+      loadChats();
+      if (typeof opts.note === "string" && opts.note.length > 0) appendChatSystem(opts.note);
+      var input = byId("chat-input");
+      if (input) input.focus();
+      return record;
+    }
+    setText("chat-form-state", "Chat started but its id was not understood. The open chats list may show it.");
+    loadChats();
+    return null;
+  } catch (err) {
+    setText("chat-form-state", "Could not start chat: " + err.message);
+    return null;
+  }
+}
+
+function resumeSessionInChat(item) {
+  switchTab("chat");
+  var validModes = ["plan", "ask", "edit", "auto", "restricted"];
+  var modeEl = byId("chat-mode");
+  var entryEl = byId("chat-agent-entry");
+  var mode = item && typeof item.mode === "string" && validModes.indexOf(item.mode) >= 0
+    ? item.mode
+    : modeEl ? modeEl.value : "ask";
+  if (modeEl) modeEl.value = mode;
+  if (entryEl && typeof item.agentEntry === "string") entryEl.value = item.agentEntry;
+  syncAgentSelectFromEntry();
+  startNewChat({
+    cwd: typeof item.projectPath === "string" ? item.projectPath : "",
+    agentEntry: typeof item.agentEntry === "string" ? item.agentEntry : "",
+    mode: mode,
+    note: "Continuing saved session",
+  });
+}
+
+async function closeChatById(chatId) {
+  try {
+    await deleteJson("/v1/chat/" + encodeURIComponent(chatId));
+    if (currentChatId === chatId) {
+      closeChatSource();
+      currentChatId = null;
+      currentChatRecord = null;
+      chatBusy = false;
+      queuedChatText = null;
+      pendingApprovalCards = [];
+      var transcript = byId("chat-transcript");
+      if (transcript) transcript.textContent = "";
+      setText("chat-status-line", "Chat closed.");
+      updateChatComposer();
+    }
+    loadChats();
+  } catch (err) {
+    setText("chat-form-state", "Could not close chat: " + err.message);
+  }
+}
+
+async function stopCurrentChat() {
+  if (!currentChatId) return;
+  try {
+    await postJson("/v1/chat/" + encodeURIComponent(currentChatId) + "/stop", {});
+    appendChatSystem("Stop requested.");
+    refreshCurrentChatRecord();
+  } catch (err) {
+    appendChatSystem("Could not stop run: " + err.message);
+  }
+}
+
+async function undoCurrentChat() {
+  if (!currentChatId) {
+    appendChatSystem("No active chat to undo in.");
+    return;
+  }
+  try {
+    await postJson("/v1/chat/" + encodeURIComponent(currentChatId) + "/undo", {});
+  } catch (err) {
+    appendChatSystem("Undo could not be sent: " + err.message);
+  }
+}
+
+function isTextAttachment(file) {
+  var type = file && typeof file.type === "string" ? file.type : "";
+  if (type.indexOf("text/") === 0) return true;
+  var name = file && typeof file.name === "string" ? file.name.toLowerCase() : "";
+  var exts = [".txt", ".md", ".markdown", ".json", ".csv", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rb", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".html", ".css", ".xml", ".yaml", ".yml", ".toml", ".ini", ".log", ".sh"];
+  for (var i = 0; i < exts.length; i += 1) {
+    if (name.slice(-exts[i].length) === exts[i]) return true;
+  }
+  return false;
+}
+
+function updateAttachNote() {
+  var note = byId("chat-attach-note");
+  if (!note) return;
+  if (pendingAttachments.length === 0) {
+    note.textContent = "";
+    return;
+  }
+  var names = pendingAttachments.map(function (att) { return att.name; });
+  note.textContent = "Attached: " + names.join(", ") + " — included when you send.";
+}
+
+function readAttachment(file) {
+  var name = file && typeof file.name === "string" && file.name.length > 0 ? file.name : "attachment";
+  var textLike = isTextAttachment(file);
+  if (!textLike || file.size > MAX_ATTACH_FILE_BYTES) {
+    pendingAttachments.push({ name: name, content: null, tooLarge: textLike });
+    updateAttachNote();
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function () {
+    pendingAttachments.push({ name: name, content: String(reader.result || ""), tooLarge: false });
+    updateAttachNote();
+  };
+  reader.onerror = function () {
+    pendingAttachments.push({ name: name, content: null, tooLarge: false });
+    updateAttachNote();
+  };
+  reader.readAsText(file);
+}
+
+function onAttachmentsChosen() {
+  var input = byId("chat-attach");
+  if (!input || !input.files) return;
+  for (var i = 0; i < input.files.length; i += 1) readAttachment(input.files[i]);
+}
+
+function clearAttachments() {
+  pendingAttachments = [];
+  var input = byId("chat-attach");
+  if (input) input.value = "";
+  updateAttachNote();
+}
+
+function attachmentDisplayText(userText) {
+  if (pendingAttachments.length === 0) return userText;
+  var names = pendingAttachments.map(function (att) { return att.name; });
+  return userText + NL + "[Attachments: " + names.join(", ") + "]";
+}
+
+function composeChatText(userText) {
+  var text = userText;
+  var truncated = false;
+  pendingAttachments.forEach(function (att) {
+    if (att.content === null) {
+      text += att.tooLarge
+        ? NL + NL + "[Attachment: " + att.name + " (too large, not sent)]"
+        : NL + NL + "[Attachment: " + att.name + " (binary, not sent)]";
+      return;
+    }
+    var header = NL + NL + "[Attachment: " + att.name + "]" + NL;
+    var budget = Math.min(MAX_ATTACH_TOTAL_CHARS, MAX_CHAT_TEXT_CHARS);
+    var room = budget - text.length - header.length;
+    if (room <= 0) {
+      text += NL + "[Attachment omitted: size limit reached]";
+      truncated = true;
+      return;
+    }
+    if (att.content.length > room) {
+      text += header + att.content.slice(0, room) + NL + "[Attachment truncated: size limit reached]";
+      truncated = true;
+    } else {
+      text += header + att.content;
+    }
+  });
+  if (text.length > MAX_CHAT_TEXT_CHARS) {
+    text = text.slice(0, MAX_CHAT_TEXT_CHARS - 64) + NL + "[Message truncated to the 10000 character limit]";
+    truncated = true;
+  }
+  return { text: text, truncated: truncated };
+}
+
+async function sendComposedChatText(composedText, displayText) {
+  if (!currentChatId) return false;
+  try {
+    await postJson("/v1/chat/" + encodeURIComponent(currentChatId) + "/messages", { text: composedText });
+    appendChatUser(displayText);
+    chatBusy = true;
+    updateChatComposer();
+    refreshCurrentChatRecord();
+    return true;
+  } catch (err) {
+    if (err && err.status === 409) {
+      chatBusy = true;
+      updateChatComposer();
+      appendChatSystem("This chat is busy. Use Steer (stop + send) or Queue.");
+    } else {
+      appendChatSystem("Message could not be sent: " + err.message);
+    }
+    return false;
+  }
+}
+
+function splitCommandWords(text) {
+  var cleaned = text.split(TAB_CHAR).join(" ");
+  var parts = cleaned.split(" ");
+  var words = [];
+  parts.forEach(function (part) {
+    if (part.length > 0) words.push(part);
+  });
+  return words;
+}
+
+function renderCostLine() {
+  if (!lastChatResult) {
+    appendChatSystem("No result yet in this chat, so there is no cost to show.");
+    return;
+  }
+  var changed = journalChangedOf(lastChatResult);
+  var session = typeof lastChatResult.sessionId === "string" && lastChatResult.sessionId.length > 0 ? lastChatResult.sessionId : "not reported";
+  var journalText = changed === null ? "journal not reported" : changed + " file(s) changed (journaled)";
+  if (typeof lastChatResult.costMinor === "number" && isFinite(lastChatResult.costMinor)) {
+    appendChatSystem("Last run cost: " + lastChatResult.costMinor + " minor units. Session: " + session + ". Journal: " + journalText + ".");
+  } else {
+    appendChatSystem("Cost was not measured for this run. Session: " + session + ". Journal: " + journalText + ".");
+  }
+}
+
+function handleSlashCommand(trimmed) {
+  var words = splitCommandWords(trimmed);
+  var cmd = words.length > 0 ? words[0].toLowerCase() : "";
+  if (cmd === "/help") {
+    appendChatSystem("Commands: /help shows this list. /new starts a new chat. /clear clears this transcript view. /mode <mode> sets the mode (plan, ask, edit, auto, restricted) for the next chat. /agent <entry> sets the agent entry for the next chat. /cost shows the last run cost, session, and journal summary. /doctor opens Settings. /undo undoes the last journaled run in this chat. /threads opens saved threads.");
+    return;
+  }
+  if (cmd === "/new") {
+    startNewChat({});
+    return;
+  }
+  if (cmd === "/clear") {
+    var transcript = byId("chat-transcript");
+    if (transcript) transcript.textContent = "";
+    appendChatSystem("Transcript cleared.");
+    return;
+  }
+  if (cmd === "/mode") {
+    var mode = words.length > 1 ? words[1].toLowerCase() : "";
+    var validModes = ["plan", "ask", "edit", "auto", "restricted"];
+    if (validModes.indexOf(mode) >= 0) {
+      var modeEl = byId("chat-mode");
+      if (modeEl) modeEl.value = mode;
+      appendChatSystem("Mode set to " + mode + " for the next chat." + (currentChatId ? " The current chat keeps its mode." : ""));
+    } else {
+      appendChatSystem("Usage: /mode <plan|ask|edit|auto|restricted>.");
+    }
+    return;
+  }
+  if (cmd === "/agent") {
+    var entry = words.slice(1).join(" ");
+    var entryEl = byId("chat-agent-entry");
+    if (entryEl) entryEl.value = entry;
+    syncAgentSelectFromEntry();
+    appendChatSystem(entry.length > 0 ? "Agent entry set for the next chat: " + entry : "Agent entry cleared; the default flagship will be used for the next chat.");
+    return;
+  }
+  if (cmd === "/cost") {
+    renderCostLine();
+    return;
+  }
+  if (cmd === "/doctor") {
+    switchTab("settings");
+    return;
+  }
+  if (cmd === "/undo") {
+    undoCurrentChat();
+    return;
+  }
+  if (cmd === "/threads") {
+    switchTab("threads");
+    return;
+  }
+  appendChatSystem("Unknown command: " + cmd + ". Try /help.");
+}
+
+async function waitForChatReady() {
+  // The harness answers task commands with not_started until its
+  // started event lands, so a just-created chat must reach "ready"
+  // before the first message is sent.
+  for (var attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      var record = await fetchJson("/v1/chat/" + encodeURIComponent(currentChatId));
+      currentChatRecord = record;
+      if (record && record.status === "ready") return true;
+      if (!record || record.status === "error") return false;
+    } catch (err) {
+      return false;
+    }
+    await new Promise(function (resolve) { setTimeout(resolve, 250); });
+  }
+  return false;
+}
+
+async function submitChatForm(event) {
+  event.preventDefault();
+  var input = byId("chat-input");
+  var raw = input.value;
+  var trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    setText("chat-form-state", "Type a message first.");
+    return;
+  }
+  if (trimmed.charAt(0) === "/" && trimmed.indexOf(NL) < 0 && pendingAttachments.length === 0) {
+    input.value = "";
+    handleSlashCommand(trimmed);
+    return;
+  }
+  if (chatBusy) {
+    setText("chat-form-state", "This chat is busy. Use Steer (stop + send) or Queue.");
+    return;
+  }
+  var display = attachmentDisplayText(trimmed);
+  var composed = composeChatText(raw);
+  if (!currentChatId) {
+    var created = await startNewChat({});
+    if (!created) return;
+  }
+  if (!currentChatRecord || currentChatRecord.status === "starting") {
+    setText("chat-form-state", "Waiting for the chat to start…");
+    var readyOk = await waitForChatReady();
+    setText("chat-form-state", "");
+    if (!readyOk) {
+      appendChatSystem("The chat did not become ready, so the message was not sent. It is still in the composer.");
+      return;
+    }
+  }
+  var sent = await sendComposedChatText(composed.text, display);
+  if (sent) {
+    input.value = "";
+    clearAttachments();
+    if (composed.truncated) appendChatSystem("Attachment content was truncated to fit the message size limit.");
+  }
+}
+
+async function steerChat() {
+  var input = byId("chat-input");
+  var raw = input.value;
+  if (raw.trim().length === 0) {
+    setText("chat-form-state", "Type the steering message first.");
+    return;
+  }
+  if (!currentChatId) {
+    setText("chat-form-state", "Start a chat first, then steer it.");
+    return;
+  }
+  var display = attachmentDisplayText(raw.trim());
+  var composed = composeChatText(raw);
+  try {
+    await postJson("/v1/chat/" + encodeURIComponent(currentChatId) + "/stop", {});
+  } catch (err) {
+    appendChatSystem("Could not stop the current run: " + err.message);
+    return;
+  }
+  var sent = await sendComposedChatText(composed.text, display);
+  if (sent) {
+    input.value = "";
+    clearAttachments();
+  } else {
+    setText("chat-form-state", "The steering message was not sent and is still in the composer.");
+  }
+}
+
+function queueChatText() {
+  var input = byId("chat-input");
+  var raw = input.value;
+  if (raw.trim().length === 0) {
+    setText("chat-form-state", "Type the message to queue first.");
+    return;
+  }
+  var display = attachmentDisplayText(raw.trim());
+  var composed = composeChatText(raw);
+  queuedChatText = { text: composed.text, display: display };
+  input.value = "";
+  clearAttachments();
+  setText("chat-form-state", "Queued. It will be sent when the current run finishes.");
+}
+
+/* ------------------------------ tabs + desktop actions ------------------------------ */
+
+function switchTab(name) {
+  var buttons = document.querySelectorAll(".tab-button");
+  buttons.forEach(function (btn) {
+    btn.setAttribute("aria-selected", btn.getAttribute("data-tab") === name ? "true" : "false");
+  });
+  ["chat", "threads", "agents", "tasks", "settings"].forEach(function (tab) {
+    var panel = byId("tab-" + tab);
+    if (panel) panel.hidden = tab !== name;
+  });
+}
+
+window.addEventListener("message", function (event) {
+  if (event.origin !== window.location.origin) return;
+  var data = event.data;
+  if (!data || typeof data !== "object" || data.type !== "agentstore-desktop") return;
+  if (data.action === "new-chat") {
+    switchTab("chat");
+    startNewChat({}).then(function () {
+      var input = byId("chat-input");
+      if (input) input.focus();
+    });
+  } else if (data.action === "focus-composer") {
+    switchTab("chat");
+    var composer = byId("chat-input");
+    if (composer) composer.focus();
+  } else if (data.action === "reload") {
+    window.location.reload();
+  }
+});
+
+/* ------------------------------ status ------------------------------ */
 
 function renderStatus(status) {
   var paired = Boolean(status && status.paired);
@@ -443,13 +1894,25 @@ function renderStatus(status) {
   setText("status-cloud", status && status.cloudReachable ? "Reachable" : "Not reachable right now");
   setText("status-cloud-url", status && typeof status.cloudBaseUrl === "string" ? status.cloudBaseUrl : "Not reported");
   setText("status-local-count", status && typeof status.localAgents === "number" ? String(status.localAgents) : "Not reported");
+  var policyState = status && status.policy && typeof status.policy.state === "string" ? status.policy.state : "unknown";
+  setText("status-policy-state", policyState);
+  setText("header-policy-chip", "Policy: " + policyState);
+  var deviceState = status && status.device && typeof status.device.state === "string" ? status.device.state : "unknown";
+  setText("status-device-state", status && status.device && typeof status.device.deviceId === "string"
+    ? deviceState + " (" + status.device.deviceId + ")"
+    : deviceState);
+  setText("header-device-chip", "Device: " + deviceState);
+  setText("status-sessions-count", status && status.sessions && typeof status.sessions.count === "number" ? String(status.sessions.count) : "Not reported");
+  setText("status-core-version", status && typeof status.version === "string" ? status.version : "Not reported");
+  setText("core-status-pill", "Core: " + (paired ? "paired" : "not paired"));
+  setText("agents-note", paired ? "" : "Not paired yet. Pair this machine from a terminal (see Settings), then your cloud catalog will appear here.");
 
   var notPaired = byId("not-paired");
   var pairedContent = byId("paired-content");
   if (paired) {
     notPaired.hidden = true;
     pairedContent.hidden = false;
-    setText("status-summary", "Paired. Your catalog and local projects are listed below.");
+    setText("status-summary", "Paired. Your catalog and local projects are listed in the Agents tab.");
   } else {
     notPaired.hidden = false;
     pairedContent.hidden = true;
@@ -472,14 +1935,81 @@ async function loadStatus() {
     setText("status-summary", "Could not load Local Core status: " + err.message + " Choose “Check again” to retry.");
     setText("status-paired", "Unknown");
     setText("status-cloud", "Unknown");
+    setText("core-status-pill", "Core: unknown");
   }
   // Threads are device-local (no pairing needed), so always refresh them.
   loadSessions();
+  // Recent tasks are device-local too, so always refresh them.
+  loadTasks();
+  // Open chats are device-local too, so always refresh them.
+  loadChats();
 }
 
 byId("retry-button").addEventListener("click", function () {
   loadStatus();
 });
 
+byId("task-form").addEventListener("submit", function (event) {
+  startTaskFromForm(event);
+});
+
+byId("task-stop").addEventListener("click", function () {
+  stopCurrentTask();
+});
+
+byId("chat-form").addEventListener("submit", function (event) {
+  submitChatForm(event);
+});
+
+byId("chat-new").addEventListener("click", function () {
+  startNewChat({});
+});
+
+byId("chat-stop").addEventListener("click", function () {
+  stopCurrentChat();
+});
+
+byId("chat-undo").addEventListener("click", function () {
+  undoCurrentChat();
+});
+
+byId("chat-close").addEventListener("click", function () {
+  if (currentChatId) closeChatById(currentChatId);
+});
+
+byId("chat-steer").addEventListener("click", function () {
+  steerChat();
+});
+
+byId("chat-queue").addEventListener("click", function () {
+  queueChatText();
+});
+
+byId("chat-attach-button").addEventListener("click", function () {
+  var fileInput = byId("chat-attach");
+  if (fileInput) fileInput.click();
+});
+
+byId("chat-attach").addEventListener("change", function () {
+  onAttachmentsChosen();
+});
+
+byId("chat-agent-select").addEventListener("change", function () {
+  var select = byId("chat-agent-select");
+  var entryEl = byId("chat-agent-entry");
+  if (select && entryEl) entryEl.value = select.value;
+});
+
+byId("chat-agent-entry").addEventListener("input", function () {
+  syncAgentSelectFromEntry();
+});
+
+document.querySelectorAll(".tab-button").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    switchTab(btn.getAttribute("data-tab"));
+  });
+});
+
+updateChatComposer();
 loadStatus();
 `;

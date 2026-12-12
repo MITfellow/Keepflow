@@ -22,6 +22,13 @@ export interface LocalCoreConfig {
   agentsDirs: string[];
   /** CLI session store dir (`<AGENTSTORE_HOME>/sessions`); read-only here. */
   sessionsDir: string;
+  /**
+   * Default working directory for spawned CLI tasks/chats
+   * (`$LOCAL_CORE_TASK_CWD`), when configured. Optional so manually
+   * constructed configs (tests) keep compiling; undefined means the
+   * process cwd at spawn time.
+   */
+  taskCwd?: string;
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -105,11 +112,13 @@ function parseAgentsDirs(raw: string | undefined): string[] {
 /** Parse and validate Local Core config from the environment. Throws on invalid values. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): LocalCoreConfig {
   const cloudRaw = nonEmpty(env["LOCAL_CORE_CLOUD_URL"]) ?? DEFAULT_CLOUD_BASE_URL;
+  const taskCwdRaw = nonEmpty(env["LOCAL_CORE_TASK_CWD"]);
   return {
     port: parsePort(env["LOCAL_CORE_PORT"]),
     cloudBaseUrl: normalizeCloudBaseUrl(cloudRaw),
     dataDir: path.resolve(nonEmpty(env["LOCAL_CORE_DATA_DIR"]) ?? defaultDataDir(env)),
     agentsDirs: parseAgentsDirs(env["LOCAL_CORE_AGENTS_DIRS"]),
     sessionsDir: resolveSessionsDir(env),
+    taskCwd: taskCwdRaw !== undefined ? path.resolve(taskCwdRaw) : undefined,
   };
 }
