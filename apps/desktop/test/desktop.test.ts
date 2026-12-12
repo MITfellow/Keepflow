@@ -20,9 +20,12 @@ import {
   isAllowedNavigation,
   isDesktopAction,
   isExternalHttpsUrl,
+  parseCoreTokenArgument,
   parseSavedWindowState,
+  resolveCoreDataDir,
   resolveCoreSpawn,
   resolveCoreTarget,
+  resolveCoreTokenFilePath,
   resolveIconPath,
   resolveInitialBounds,
   shouldEnableDevTools,
@@ -424,5 +427,37 @@ describe("resolveInitialBounds", () => {
       minWidth: 900,
       minHeight: 600,
     });
+  });
+});
+
+describe("core token path helpers", () => {
+  it("resolves the Windows data dir from LOCALAPPDATA, homedir fallback otherwise", () => {
+    expect(resolveCoreDataDir({ LOCALAPPDATA: "C:\\Apps\\Local" }, "win32", "C:\\Users\\x")).toBe(
+      path.join("C:\\Apps\\Local", "AgentStore", "local-core"),
+    );
+    expect(resolveCoreDataDir({}, "win32", "C:\\Users\\x")).toBe(
+      path.join("C:\\Users\\x", "AppData", "Local", "AgentStore", "local-core"),
+    );
+  });
+
+  it("uses ~/.local/share on POSIX platforms including darwin (core parity, no Library branch)", () => {
+    for (const platform of ["darwin", "linux"]) {
+      expect(resolveCoreDataDir({}, platform, "/home/x")).toBe(
+        path.join("/home/x", ".local", "share", "agentstore-local-core"),
+      );
+    }
+  });
+
+  it("env override wins and token path appends core-token.txt", () => {
+    expect(
+      resolveCoreTokenFilePath({ LOCAL_CORE_DATA_DIR: "D:\\data\\core" }, "win32", "C:\\Users\\x"),
+    ).toBe(path.join("D:\\data\\core", "core-token.txt"));
+  });
+
+  it("parses the token from additionalArguments", () => {
+    expect(parseCoreTokenArgument(["--agentstore-version=1", "--agentstore-core-token=abc123"])).toBe("abc123");
+    expect(parseCoreTokenArgument(["--agentstore-core-token="])).toBeNull();
+    expect(parseCoreTokenArgument(["--other"])).toBeNull();
+    expect(parseCoreTokenArgument([])).toBeNull();
   });
 });

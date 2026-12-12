@@ -605,3 +605,68 @@ describe("agentstore local token", () => {
     expect(b.err.join("\n")).toContain("Known: status, pair, token.");
   });
 });
+
+describe("local status/pair send the per-install core token (D-01 gate)", () => {
+  function tokenDir(): string {
+    const dir = mkdtempSync(path.join(tmpdir(), "agentstore-core-token-"));
+    writeFileSync(path.join(dir, "core-token.txt"), "tok-from-file-123\n", "utf8");
+    return dir;
+  }
+
+  it("status: x-agentstore-core-token header sent from the token file", async () => {
+    const seen: string[] = [];
+    const { url } = await startStub((req, res) => {
+      if (req.url?.includes("/v1/status")) seen.push(String(req.headers["x-agentstore-core-token"] ?? ""));
+      void coreStub()(req, res);
+    });
+    const dir = tokenDir();
+    try {
+      const { io } = captureIO();
+      const code = await main(["local", "status"], io, {
+        env: { LOCAL_CORE_URL: url, LOCAL_CORE_DATA_DIR: dir },
+      });
+      expect(code).toBe(0);
+      expect(seen).toEqual(["tok-from-file-123"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("pair: x-agentstore-core-token header sent alongside x-agentstore-core", async () => {
+    const seen: string[] = [];
+    const { url } = await startStub((req, res) => {
+      if (req.url?.includes("/v1/pair")) seen.push(String(req.headers["x-agentstore-core-token"] ?? ""));
+      void coreStub()(req, res);
+    });
+    const dir = tokenDir();
+    try {
+      const { io } = captureIO();
+      const code = await main(["local", "pair", "--token-env", "AGENTSTORE_TOKEN"], io, {
+        env: { LOCAL_CORE_URL: url, LOCAL_CORE_DATA_DIR: dir, AGENTSTORE_TOKEN: TOKEN },
+      });
+      expect(code).toBe(0);
+      expect(seen).toEqual(["tok-from-file-123"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("no token file: requests still go out (older cores), no header invented", async () => {
+    const seen: string[] = [];
+    const { url } = await startStub((req, res) => {
+      if (req.url?.includes("/v1/status")) seen.push(String(req.headers["x-agentstore-core-token"] ?? "ABSENT"));
+      void coreStub()(req, res);
+    });
+    const dir = mkdtempSync(path.join(tmpdir(), "agentstore-core-token-"));
+    try {
+      const { io } = captureIO();
+      const code = await main(["local", "status"], io, {
+        env: { LOCAL_CORE_URL: url, LOCAL_CORE_DATA_DIR: dir },
+      });
+      expect(code).toBe(0);
+      expect(seen).toEqual(["ABSENT"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -2,6 +2,15 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-12 — Security wave landed: core token gate + CLI trust/approvals + API device auth; Desktop relaunched token-bridged
+
+- **Core (D-01/D-02+mediums):** per-install `core-token.txt` (generated pre-listen) gates all `/v1/*` except health (timingSafe; health gets loopback-only CORS echo — unblocks Portal card); execution endpoints fail-closed on policy + paired-only (`LOCAL_CORE_ALLOW_UNPAIRED_TASKS=1` dev escape); entry allowlist w/ realpath containment; tree-kill + 64KiB line caps; https-or-loopback cloud URLs. Suite 84/84.
+- **CLI (D-03/D-04/D-07):** trust relocated to home-keyed store (`<home>/trust/<sha256(path)[:32]>.json`); in-repo planted trust ignored with boot note; plan/restricted deny before remembered scopes; Auto never trusts request-supplied risk; approval provenance (`agent-supplied` labelled vs host-recorded sha) + id-binding fail-closed; `agentstore local token` verb. Suite 168/168.
+- **API (D-05):** devices/policy bearer = token-org workspace (creator must be member) + scope table (`agents:read/write`, 403 `token_scope_insufficient`); coordinator fallback for null-org signup workspaces pinned by regression test (multi-org pinning intact). Flows 28/28.
+- **Token wiring (coordinator):** CLI `local status|pair` send `x-agentstore-core-token` from token file; Electron main reads token file → preload `getCoreToken()` → shell fetch/SSE (browser fallback: paste prompt via `agentstore local token`). Live-verified: health open+ACAO, status 401 without token, 200 with, CLI status exit 0, Desktop window created with `core token loaded: true`, zero accelerator warnings (CmdOrCtrl fixed).
+- **Residual (recorded):** D-06 device-token credential upgrade + sync-route bearer scoping (next slices); FIFO binding partial when wire params lack approval_id (needs runtime-host recording); edit-mode low-risk auto-approve retained for host-recorded views; darwin data-dir discrepancy CLI-vs-core (core has no Library branch — CLI spec list kept, reconcile when macOS matters).
+- Next: full verify + security re-review; then C-3 storefront badge wiring + L2 kernel parity planning.
+
 ## 2026-12-12 — C-3 manifest local block + Portal/Review UI polish landed
 
 - **C-3 (ADR-0021 vocabulary enforced):** contracts gain `runtimeLocations` + strict `local` block (OS/arch, projectAccess, commands, network destinations, tools, installers) + `manifestRunsLocally` helper; API validator Layer-2 codes (`manifest_local_block_required`, traversal/secret-like/command/network rules — secrets rejected in public block); preserved verbatim through import/store/summary incl. search summaries (coordinator pass-through fix). Contracts 24/24, validator pure 53/53, catalog live-DB 11/11, codegen snapshot still in sync. Tier-3 review mapping intentionally not enforced in validation (review lane).

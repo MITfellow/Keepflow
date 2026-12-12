@@ -31,6 +31,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import {
@@ -50,6 +51,7 @@ import {
   parseSavedWindowState,
   resolveCoreSpawn,
   resolveCoreTarget,
+  resolveCoreTokenFilePath,
   resolveIconPath,
   resolveInitialBounds,
   shouldEnableDevTools,
@@ -66,6 +68,8 @@ const WINDOW_STATE_SAVE_DEBOUNCE_MS = 500;
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let spawnedCore: ChildProcess | null = null;
+/** Per-install core token, read once at start; handed to preload only (never logged). */
+let loadedCoreToken: string | null = null;
 let coreUrlForAbout = "";
 let initialWindowBounds: ResolvedWindowBounds | null = null;
 let windowStateSaveTimer: NodeJS.Timeout | null = null;
@@ -337,6 +341,7 @@ async function createWindow(
       additionalArguments: [
         `--agentstore-version=${app.getVersion()}`,
         `--agentstore-core-url=${coreUrl}`,
+        ...(loadedCoreToken !== null ? [`--agentstore-core-token=${loadedCoreToken}`] : []),
       ],
     },
   });
@@ -440,6 +445,23 @@ async function start(): Promise<void> {
     }
     console.log(`spawned core healthy at ${coreUrl}`);
   }
+
+  // Core token (D-01 gate): the core generates core-token.txt before it
+  // starts listening, so by health-ok it exists; brief retry covers FS
+  // settling. Boolean-only log — the token itself is never printed.
+  const tokenPath = resolveCoreTokenFilePath(process.env, process.platform, homedir());
+  for (let attempt = 0; attempt < 10 && loadedCoreToken === null; attempt += 1) {
+    try {
+      const raw = readFileSync(tokenPath, "utf8").trim();
+      if (raw) loadedCoreToken = raw;
+    } catch {
+      // not written yet — retry below
+    }
+    if (loadedCoreToken === null) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  console.log(`core token loaded: ${loadedCoreToken !== null}`);
 
   const iconPath = resolveIconPath({ desktopDir, fileExists: existsSync });
   Menu.setApplicationMenu(buildMenu(shouldEnableDevTools(process.env)));

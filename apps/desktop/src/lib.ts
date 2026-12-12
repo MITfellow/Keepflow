@@ -435,3 +435,48 @@ export function resolveInitialBounds(
   if (y !== undefined) bounds.y = y;
   return bounds;
 }
+
+/** Per-install core token filename inside the Local Core data dir. */
+export const CORE_TOKEN_FILENAME = "core-token.txt";
+
+/** `additionalArguments` prefix carrying the core token main → preload. */
+export const CORE_TOKEN_ARGUMENT = "--agentstore-core-token=";
+
+/**
+ * Local Core data dir, mirroring `services/local-core/src/config.ts`
+ * `defaultDataDir` exactly (including NO darwin Library branch — macOS
+ * cores use ~/.local/share too): env override wins (resolved); Windows
+ * uses %LOCALAPPDATA%/AgentStore/local-core with homedir fallback.
+ */
+export function resolveCoreDataDir(
+  env: Record<string, string | undefined>,
+  platform: string,
+  homeDir: string,
+): string {
+  const override = env[CORE_DATA_DIR_ENV]?.trim();
+  if (override) return path.resolve(override);
+  if (platform === "win32") {
+    const localAppData = env["LOCALAPPDATA"]?.trim();
+    return localAppData
+      ? path.join(localAppData, "AgentStore", "local-core")
+      : path.join(homeDir, "AppData", "Local", "AgentStore", "local-core");
+  }
+  return path.join(homeDir, ".local", "share", "agentstore-local-core");
+}
+
+/** Core token file path (`<dataDir>/core-token.txt`); see resolveCoreDataDir. */
+export function resolveCoreTokenFilePath(
+  env: Record<string, string | undefined>,
+  platform: string,
+  homeDir: string,
+): string {
+  return path.join(resolveCoreDataDir(env, platform, homeDir), CORE_TOKEN_FILENAME);
+}
+
+/** Extract the core token passed via additionalArguments, or null. */
+export function parseCoreTokenArgument(argv: readonly string[]): string | null {
+  const hit = argv.find((arg) => arg.startsWith(CORE_TOKEN_ARGUMENT));
+  if (hit === undefined) return null;
+  const value = hit.slice(CORE_TOKEN_ARGUMENT.length);
+  return value.length > 0 ? value : null;
+}

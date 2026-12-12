@@ -24,6 +24,7 @@ function argumentValue(prefix: string): string | undefined {
 
 const version = argumentValue("--agentstore-version=") ?? "0.1.0";
 const coreUrl = argumentValue("--agentstore-core-url=") ?? "";
+const coreToken = argumentValue("--agentstore-core-token=") ?? null;
 
 contextBridge.exposeInMainWorld(
   "agentstoreDesktop",
@@ -31,6 +32,9 @@ contextBridge.exposeInMainWorld(
     version,
     platform: process.platform,
     coreUrl,
+    // Per-install core token for the served shell's API calls (D-01 gate).
+    // Read fresh via this call; never persisted by the preload itself.
+    getCoreToken: () => coreToken,
   }),
 );
 

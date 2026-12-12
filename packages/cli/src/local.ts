@@ -11,6 +11,7 @@
  * exists for the operator who asked for it and its help warns it must
  * never be shared or committed.
  */
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 export const DEFAULT_LOCAL_CORE_URL = "http://127.0.0.1:4317";
@@ -121,6 +122,20 @@ export function resolveCoreTokenFilePath(
 /** Alias for resolveCoreTokenFilePath. */
 export const coreTokenFilePath = resolveCoreTokenFilePath;
 
+/**
+ * `x-agentstore-core-token` header from the on-disk per-install token
+ * when present (post-D-01 cores gate every /v1 route except health).
+ * Missing/unreadable file → no header (older cores still work).
+ */
+function readCoreTokenHeader(env: Record<string, string | undefined>): Record<string, string> {
+  try {
+    const token = readFileSync(resolveCoreTokenFilePath(env), "utf8").trim();
+    return token ? { "x-agentstore-core-token": token } : {};
+  } catch {
+    return {};
+  }
+}
+
 const defaultFetch: LocalFetchFn = (url, init) => fetch(url, init);
 
 function redactToken(text: string, token: string): string {
@@ -211,7 +226,7 @@ export async function probeLocalCore(
   try {
     response = await doFetch(`${base}/v1/status`, {
       method: "GET",
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", ...readCoreTokenHeader(env) },
       signal: AbortSignal.timeout(2000),
     });
   } catch (err) {
@@ -327,6 +342,7 @@ export async function pairLocalCore(options: {
         accept: "application/json",
         "content-type": "application/json",
         "x-agentstore-core": "1",
+        ...readCoreTokenHeader(options.env),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(5000),
