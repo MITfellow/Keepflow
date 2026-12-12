@@ -38,7 +38,7 @@ export function Shelf({
   };
 
   const btn =
-    "flex h-10 w-10 items-center justify-center rounded-full bg-bar text-ink shadow-e2 backdrop-blur-xl transition-opacity duration-fast focus-visible:outline-2 focus-visible:outline-accent";
+    "flex h-11 w-11 items-center justify-center rounded-full bg-bar text-ink shadow-e2 backdrop-blur-xl transition-opacity duration-fast focus-visible:outline-2 focus-visible:outline-accent";
 
   return (
     <div className={cn("group relative", className)}>

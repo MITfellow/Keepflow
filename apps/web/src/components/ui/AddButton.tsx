@@ -34,8 +34,9 @@ export interface AddButtonProps {
 }
 
 const SIZES = {
-  small: "h-7 px-3 type-subhead",
-  medium: "h-9 px-4 type-subhead",
+  // 44px touch floor (FABLE §10) at every size; small/medium differ by padding/type only.
+  small: "min-h-11 px-3 type-subhead",
+  medium: "min-h-11 px-4 type-subhead",
   large: "h-12 px-6 type-headline",
 } as const;
 
