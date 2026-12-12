@@ -10,6 +10,7 @@ import {
   Gear,
   Globe,
   Heart,
+  Laptop,
   ListChecks,
   Lock,
   Play,
@@ -189,6 +190,7 @@ export function WorkspaceHub({ onNavigate }: { onNavigate?: () => void }) {
       <GroupedList label={tn("workspace")}>
         <GroupedRows>
           <ListRow icon={<UsersThree size={17} aria-hidden />} title={th("teamMembers")} onClick={nav("/workspace/team")} />
+          <ListRow icon={<Laptop size={17} aria-hidden />} title="Devices" onClick={nav("/workspace/devices")} />
           <ListRow icon={<ListChecks size={17} aria-hidden />} title={th("auditLog")} onClick={nav("/workspace/audit")} />
           <ListRow icon={<Lock size={17} aria-hidden />} title={th("privacyData")} onClick={nav("/workspace/privacy")} />
         </GroupedRows>

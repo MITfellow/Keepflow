@@ -82,6 +82,10 @@ export function isRealPath(path: string, realBase: string = BASE): boolean {
   if (/^\/v1\/runs\/[^/?]+(\/(events|resume|stop))?(\?.*)?$/.test(path)) return true;
   if (/^\/v1\/approvals\/[^/]+\/decide$/.test(path)) return true;
   if (/^\/v1\/workspaces\/[^/]+\/approvals(\?.*)?$/.test(path)) return true;
+  // Device registry (C-2): the workspace Devices page reads/revokes
+  // paired installs. Session cookie auth (credentials: include).
+  if (path === "/v1/devices" || path.startsWith("/v1/devices?")) return true;
+  if (/^\/v1\/devices\/[^/?]+\/revoke$/.test(path)) return true;
   return false;
 }
 
@@ -175,6 +179,75 @@ const ChartsPage = z.object({
   hasMore: z.boolean(),
   nextCursor: z.string().nullable(),
 });
+
+/**
+ * Device registry (C-2), typed locally on purpose: the API contract is
+ * `GET /v1/devices → { devices, total }` and
+ * `POST /v1/devices/:id/revoke → { deviceId, status: "revoked" }`
+ * (apps/api/src/routes/devices.ts). `updatedAt` is optional because
+ * the list response schema there does not declare it. Session-cookie
+ * auth like every other workspace call — no bearer handling in web.
+ */
+export const DeviceStatusSchema = z.enum(["active", "revoked"]);
+export type DeviceStatus = z.infer<typeof DeviceStatusSchema>;
+
+export const DeviceSchema = z.object({
+  deviceId: z.string(),
+  name: z.string(),
+  os: z.string(),
+  arch: z.string(),
+  coreVersion: z.string().nullable(),
+  publicKeyFingerprint: z.string(),
+  status: DeviceStatusSchema,
+  lastSeenAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string().optional(),
+});
+export type Device = z.infer<typeof DeviceSchema>;
+
+export const DeviceListSchema = z.object({
+  devices: z.array(DeviceSchema),
+  total: z.number().int(),
+});
+export type DeviceList = z.infer<typeof DeviceListSchema>;
+
+export const RevokeDeviceResultSchema = z.object({
+  deviceId: z.string(),
+  status: z.literal("revoked"),
+});
+export type RevokeDeviceResult = z.infer<typeof RevokeDeviceResultSchema>;
+
+/** First 8 … last 4 of a public-key fingerprint (full value stays in `title`). */
+export function shortFingerprint(fingerprint: string): string {
+  const fp = fingerprint.trim();
+  if (fp.length <= 12) return fp;
+  return `${fp.slice(0, 8)}…${fp.slice(-4)}`;
+}
+
+/** Plain-language status text — chips always pair this with a dot, never color alone. */
+export function deviceStatusLabel(status: string): string {
+  if (status === "active") return "Active";
+  if (status === "revoked") return "Revoked";
+  return status;
+}
+
+/** 401 from the device routes means signed out: the page shows the sign-in gate. */
+export function isDeviceUnauthorized(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
+}
+
+/**
+ * Apply a server-confirmed revoke result to a cached list (post-await,
+ * never optimistic). Pure: the input list is not mutated.
+ */
+export function applyDeviceRevoke(list: DeviceList, result: RevokeDeviceResult): DeviceList {
+  return {
+    total: list.total,
+    devices: list.devices.map((d) =>
+      d.deviceId === result.deviceId ? { ...d, status: result.status } : d,
+    ),
+  };
+}
 
 /**
  * Rank real catalog agents for a chart kind (M3: charts from stored
@@ -380,6 +453,9 @@ export const api = {
     request(`/v1/auth/recovery/request`, z.object({ sent: z.boolean() }), { method: "POST", body: JSON.stringify({ email }) }),
   logout: () =>
     request(`/v1/auth/logout`, z.object({ signedOut: z.boolean() }), { method: "POST", body: JSON.stringify({}) }),
+  listDevices: () => request(`/v1/devices`, DeviceListSchema),
+  revokeDevice: (deviceId: string) =>
+    request(`/v1/devices/${deviceId}/revoke`, RevokeDeviceResultSchema, { method: "POST" }),
 };
 
 export { ChartKindSchema };

@@ -67,3 +67,5 @@ export const useNotifications = () =>
   useQuery({ queryKey: ["notifications"], queryFn: () => api.notifications() });
 export const useSubscriptions = () =>
   useQuery({ queryKey: ["subscriptions"], queryFn: () => api.subscriptions() });
+export const useDevices = () =>
+  useQuery({ queryKey: ["devices"], queryFn: () => api.listDevices() });
