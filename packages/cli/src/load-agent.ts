@@ -3,14 +3,18 @@
  *
  * Workspace packages (`@agentstore/agent`, `@agentstore/runtime-host`,
  * `@agentstore/arp-spec`) export TypeScript sources that plain Node cannot
- * load. This module therefore loads them through dynamic import with two
+ * load. This module therefore loads them through dynamic import with
  * honest resolution paths, in order:
+ *   0. when this CLI itself runs from `dist/` (plain Node), repo-relative
+ *      built entries (`services/runtime-host/dist/index.js`,
+ *      `packages/sdk-ts/dist/index.js`) — plain Node cannot load the
+ *      TypeScript sources below;
  *   1. the bare specifier (works under tsx/vitest and once pnpm links the
  *      workspace), then
- *   2. repo-relative file URLs derived from this module's location
+ *   2. repo-relative source file URLs derived from this module's location
  *      (`packages/cli/src|dist` -> repo root), which works in a checkout
  *      without an install.
- * Every failure surfaces as a typed CliError naming both paths tried; no
+ * Every failure surfaces as a typed CliError naming the paths tried; no
  * command pretends a module loaded when it did not.
  */
 import { existsSync } from "node:fs";
@@ -84,15 +88,43 @@ export function discoverEntry(explicit: string | undefined, cwd: string): string
 }
 
 /**
+ * True when this module was loaded from the CLI's built output
+ * (`packages/cli/dist/load-agent.js`), where plain Node cannot import
+ * the TypeScript workspace sources. Detected via this file's parent
+ * directory name so src (tsx/vitest) runs keep the historical order.
+ */
+const RUNNING_FROM_DIST = ((): boolean => {
+  try {
+    return path.basename(path.dirname(fileURLToPath(import.meta.url))) === "dist";
+  } catch {
+    return false;
+  }
+})();
+
+/**
  * Dynamically import a workspace module by bare specifier, falling back to
  * repo-relative source files. `repoRelative` paths are relative to the
- * repo root (e.g. "packages/sdk-ts/src/index.ts").
+ * repo root (e.g. "packages/sdk-ts/src/index.ts"). When running from
+ * `dist/`, optional `distRelative` built entries are tried first (plain
+ * Node cannot load the TypeScript sources); src runs ignore them.
  */
 export async function loadWorkspaceModule(
   specifier: string,
   repoRelative: readonly string[],
+  distRelative?: readonly string[],
 ): Promise<Record<string, unknown>> {
   const errors: string[] = [];
+  const distCandidates = RUNNING_FROM_DIST ? (distRelative ?? []) : [];
+  for (const rel of distCandidates) {
+    const url = repoFileUrl(rel);
+    if (url === null) continue;
+    try {
+      const mod = (await import(url.href)) as Record<string, unknown>;
+      return mod;
+    } catch (err) {
+      errors.push(`${rel}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   try {
     const mod = (await import(specifier)) as Record<string, unknown>;
     return mod;
@@ -109,9 +141,13 @@ export async function loadWorkspaceModule(
       errors.push(`${rel}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  const tried =
+    distCandidates.length > 0
+      ? `tried repo dist (${distCandidates.join(", ")}), bare specifier and repo sources (${repoRelative.join(", ")})`
+      : `tried bare specifier and repo sources: ${repoRelative.join(", ")}`;
   throw new CliError(
     "module_unavailable",
-    `could not load ${specifier} (tried bare specifier and repo sources: ${repoRelative.join(", ")}). ` +
+    `could not load ${specifier} (${tried}). ` +
       `Run inside this repo after \`pnpm install\`, or via tsx. Details: ${errors.join("; ")}`,
   );
 }
@@ -224,9 +260,11 @@ let sdkPromise: Promise<SdkModule> | null = null;
 
 /** Load @agentstore/agent (cached). */
 export function loadSdk(): Promise<SdkModule> {
-  sdkPromise ??= loadWorkspaceModule("@agentstore/agent", [
-    "packages/sdk-ts/src/index.ts",
-  ]) as Promise<SdkModule>;
+  sdkPromise ??= loadWorkspaceModule(
+    "@agentstore/agent",
+    ["packages/sdk-ts/src/index.ts"],
+    ["packages/sdk-ts/dist/index.js"],
+  ) as Promise<SdkModule>;
   return sdkPromise;
 }
 
@@ -234,9 +272,11 @@ let runtimeHostPromise: Promise<Record<string, unknown>> | null = null;
 
 /** Load @agentstore/runtime-host (cached). */
 export function loadRuntimeHost(): Promise<Record<string, unknown>> {
-  runtimeHostPromise ??= loadWorkspaceModule("@agentstore/runtime-host", [
-    "services/runtime-host/src/index.ts",
-  ]);
+  runtimeHostPromise ??= loadWorkspaceModule(
+    "@agentstore/runtime-host",
+    ["services/runtime-host/src/index.ts"],
+    ["services/runtime-host/dist/index.js"],
+  );
   return runtimeHostPromise;
 }
 

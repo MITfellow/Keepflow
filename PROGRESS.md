@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-11 — TS CLI dist packaging fixed (plain-Node harness runs); full verify exit 0
+
+- **Packaging:** runtime-host + sdk-ts gained `tsc` dist builds (`tsconfig.build.json`; runtime-host needs `"paths": {}` override — its dev paths pull arp-spec sources outside rootDir, TS6059); CLI loader prefers built dist entries when running from dist, unchanged src order under tsx/vitest. `pnpm --filter @agentstore/cli build` now chains all three. Verified: clean rebuild → `node packages/cli/dist/cli.js -p …` exit 0 completed + approval exit 3; src-fallback tests green with dists deleted.
+- **Known limit:** sdk dist host-load under plain Node still blocked by arp-spec exports→src (pre-existing, unowned; subprocess bootstrap via tsx unaffected). Standalone-npm bundling remains follow-up.
+- **Verified:** root `pnpm verify` **exit 0** (re-run after session restart).
+- Next (owner: full focus Desktop): Local Core task spawning (headless harness over SSE) + shell composer, and Electron desktop shell (ADR-0022 to record Electron-vs-Tauri with measurements; installer/signing deferred — no certs, disk measured).
+
 ## 2026-12-11 — C-2 Devices v1: registry + per-install identity + revocation gating; full verify exit 0
 
 - **Cloud:** migration 0034 `devices` (unique workspace+fingerprint, journal idx34) + `POST /v1/devices/register` (upsert-touch), `GET /v1/devices`, `POST /v1/devices/:id/revoke` (404 no-leak, idempotent); policy endpoint gains optional `deviceStatus` via `x-agentstore-device-id` (known→active/revoked + lastSeen touch; unknown→"unknown"; absent→omitted, back-compat). Flow 13/13.

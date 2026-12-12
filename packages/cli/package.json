@@ -11,7 +11,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/copy-console.mjs",
+    "build": "tsc -p ../../services/runtime-host/tsconfig.build.json && tsc -p ../../packages/sdk-ts/tsconfig.build.json && tsc -p tsconfig.build.json && node scripts/copy-console.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
