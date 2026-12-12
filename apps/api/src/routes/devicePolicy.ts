@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import { workspaceMembers, workspaces } from "../db/schema.js";
 import { requireAuth } from "../auth.js";
-import { extractBearerToken, type DevTokenPrincipal } from "../auth/devTokenAuth.js";
+import { extractBearerToken, requiredScopesFor, type DevTokenPrincipal } from "../auth/devTokenAuth.js";
 import { verifyToken } from "../orgs/tokens.js";
 import { getWorkspacePolicyState } from "../kernel/policy.js";
 import { getDeviceStatus, touchDeviceLastSeen } from "../devices/service.js";
@@ -12,20 +12,19 @@ import { z } from "zod";
 
 /**
  * Device revocation policy (ADR-0020 v1): `GET /v1/devices/policy`
- * returns the kill-switch state of the caller's newest workspace so a
+ * returns the kill-switch state of the resolved workspace so a
  * paired Local Core can fail closed within one fetch. Read-only; no
  * mutation, no new tables.
  *
  * Auth mirrors the threads routes (routes/threads.ts): session-cookie
  * resolution via `requireAuth`, plus bearer API tokens — the
- * credential a paired Local Core actually holds. The shared
- * `devTokenPreHandler` cannot be reused as-is because its scope table
- * (auth/devTokenAuth.ts SCOPE_REQUIREMENTS) has no entry for this
- * path and would 403 every token; instead this route-local preHandler
- * verifies the bearer with the same `verifyToken` seam, stamps
- * `req.devToken` (which `requireAuth` honours as authenticated), and
- * resolves the token creator's user id — the token's workspace is the
- * creator's newest workspace, exactly like the session aliases.
+ * credential a paired Local Core actually holds. Session requests
+ * resolve to the caller's newest workspace; bearer requests are
+ * scope-checked (agents:read, SCOPE_REQUIREMENTS) and resolve by the
+ * token's organizationId to the workspace linked to that org
+ * (creator must still be a member) — no creator-newest fallback for
+ * tokens (D-05); a token with no org claim or no such workspace is
+ * 403 token_workspace_mismatch.
  *
  * Deliberately OMITTED fields (ADR-0020 allows omission over invented
  * state; see the slice report):
@@ -68,9 +67,9 @@ export function registerDevicePolicyRoutes(app: FastifyInstance, databaseUrl: st
   // used by the threads routes. Bearer present → verifyToken seam
   // (unknown/revoked/expired = hard 401, never fall through to
   // another identity); success stamps req.devToken + req.authUser the
-  // same way devTokenPreHandler does, minus its scope table (see the
-  // module header). A missing DB delegates to requireAuth, which
-  // answers the honest 503 not_configured.
+  // same way devTokenPreHandler does (D-05: including its scope check
+  // via requiredScopesFor — see module header). A missing DB
+  // delegates to requireAuth, which answers honest 503 not_configured.
   const deviceAuth = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const bearer = extractBearerToken(req);
     if (!bearer) {
@@ -85,6 +84,13 @@ export function registerDevicePolicyRoutes(app: FastifyInstance, databaseUrl: st
     const verified = await verifyToken(db, bearer);
     if (!verified) {
       err(reply, 401, "unauthorized", "Sign in required.");
+      return;
+    }
+    // D-05 scope enforcement, mirroring routes/threads.ts exactly:
+    // policy reads require agents:read (SCOPE_REQUIREMENTS).
+    const required = requiredScopesFor(req.method, req.url);
+    if (!required || required.some((scope) => !verified.scopes.includes(scope))) {
+      err(reply, 403, "token_scope_insufficient", "This API token does not have the scope required for this operation.");
       return;
     }
     const principal: DevTokenPrincipal = {
@@ -105,12 +111,68 @@ export function registerDevicePolicyRoutes(app: FastifyInstance, databaseUrl: st
     }
   };
 
-  // Verbatim resolveNewest pattern from routes/threads.ts: the
-  // workspace-less alias resolves to the caller's newest workspace.
-  const resolveNewest = async (req: FastifyRequest, reply: FastifyReply) => {
+  // Workspace resolution (D-05): session requests keep the verbatim
+  // resolveNewest pattern — the caller's newest workspace. Bearer
+  // requests (req.devToken set by deviceAuth) resolve by the token's
+  // organizationId to the workspace linked to that org, requiring the
+  // token creator to still be a member; no org claim or no such
+  // workspace is 403 token_workspace_mismatch — never the creator's
+  // newest workspace.
+  const resolveWorkspace = async (req: FastifyRequest, reply: FastifyReply) => {
     const db = getDb(databaseUrl);
     if (!db || !req.authUser) {
       err(reply, 503, "not_configured", "Database is not configured.");
+      return null;
+    }
+    if (req.devToken) {
+      const organizationId = req.devToken.organizationId;
+      const rows = organizationId
+        ? await db
+            .select({ workspace: workspaces })
+            .from(workspaceMembers)
+            .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+            .where(
+              and(
+                eq(workspaceMembers.userId, req.devToken.userId),
+                eq(workspaces.organizationId, organizationId),
+              ),
+            )
+            .orderBy(desc(workspaces.createdAt))
+            .limit(1)
+        : [];
+      const ws = rows[0]?.workspace;
+      if (ws) {
+        return { db, workspaceId: ws.id };
+      }
+      // Legacy signup workspaces have organizationId = null (no org-linked
+      // workspace exists for this creator at all). Only then fall back to
+      // the creator's newest member workspace so pairing keeps working;
+      // creators WITH org-linked workspaces stay pinned (403 mismatch).
+      const linked = await db
+        .select({ id: workspaces.id })
+        .from(workspaceMembers)
+        .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+        .where(
+          and(
+            eq(workspaceMembers.userId, req.devToken.userId),
+            isNotNull(workspaces.organizationId),
+          ),
+        )
+        .limit(1);
+      if (!linked[0]) {
+        const anyRows = await db
+          .select({ workspace: workspaces })
+          .from(workspaceMembers)
+          .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+          .where(eq(workspaceMembers.userId, req.devToken.userId))
+          .orderBy(desc(workspaces.createdAt))
+          .limit(1);
+        const anyWs = anyRows[0]?.workspace;
+        if (anyWs) {
+          return { db, workspaceId: anyWs.id };
+        }
+      }
+      err(reply, 403, "token_workspace_mismatch", "This API token is not linked to a workspace for its organization.");
       return null;
     }
     const rows = await db
@@ -135,7 +197,7 @@ export function registerDevicePolicyRoutes(app: FastifyInstance, databaseUrl: st
       schema: { response: { 200: DevicePolicyOut, ...errorResponses } },
     },
     async (req, reply) => {
-      const ctx = await resolveNewest(req, reply);
+      const ctx = await resolveWorkspace(req, reply);
       if (!ctx) return;
       const state = await getWorkspacePolicyState(ctx.db, ctx.workspaceId);
       if (!state) return err(reply, 404, "not_found", "No workspace found.");

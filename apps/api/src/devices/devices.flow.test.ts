@@ -3,13 +3,17 @@ import { eq, inArray } from "drizzle-orm";
 import { buildApp, configFromEnv } from "../index.js";
 import { closeDb, getDb } from "../db/client.js";
 import {
+  apiTokens,
   auditEvents,
   devices,
+  organizationMembers,
+  organizations,
   sessions,
   users,
   workspaces,
   workspaceMembers,
 } from "../db/schema.js";
+import { mintToken } from "../orgs/tokens.js";
 
 /**
  * Device installs (C-2 v1, ADR-0020 follow-on) against the real
@@ -19,7 +23,11 @@ import {
  * leak), idempotent revoke, policy-passed `deviceStatus` (revoked +
  * touch, unknown id, absent header → field omitted), unauth 401,
  * bad fingerprint 422. A revoked device stays revoked on
- * re-register. Skipped honestly when DATABASE_URL is unset.
+ * re-register. D-05 bearer scoping: tokens resolve by token
+ * organizationId to the org-linked workspace (two workspaces, two
+ * orgs), read-only tokens cannot register, unlinked-org tokens are
+ * 403 token_workspace_mismatch. Session flows unchanged.
+ * Skipped honestly when DATABASE_URL is unset.
  */
 const url = process.env.DATABASE_URL;
 const describeDb = url ? describe : describe.skip;
@@ -35,6 +43,17 @@ describeDb("devices (live DB)", () => {
   let cookieB = "";
   let workspaceA = "";
   let deviceId = "";
+  // D-05 bearer fixtures (user C, two workspaces / two orgs).
+  const orgIds: string[] = [];
+  let bearerEmailC = "";
+  let cookieC = "";
+  let workspaceBId = "";
+  let tokenCWriteA = "";
+  let tokenCWriteB = "";
+  let tokenCReadB = "";
+  let tokenCOrphan = "";
+  let deviceIdC_A = "";
+  let deviceIdC_B = "";
 
   const registerPayload = (overrides: Record<string, unknown> = {}) => ({
     name: "Test Laptop",
@@ -81,6 +100,17 @@ describeDb("devices (live DB)", () => {
         await db.delete(auditEvents).where(inArray(auditEvents.workspaceId, wsIds));
         await db.delete(workspaceMembers).where(inArray(workspaceMembers.workspaceId, wsIds));
         await db.delete(workspaces).where(inArray(workspaces.id, wsIds));
+      }
+      // D-05 fixtures: orgs after workspaces (organization_id is
+      // restrict-on-delete); token-mint audit rows are workspace-null,
+      // cleaned by actor email.
+      if (orgIds.length) {
+        await db.delete(apiTokens).where(inArray(apiTokens.organizationId, orgIds));
+        await db.delete(organizationMembers).where(inArray(organizationMembers.organizationId, orgIds));
+        await db.delete(organizations).where(inArray(organizations.id, orgIds));
+      }
+      if (bearerEmailC) {
+        await db.delete(auditEvents).where(eq(auditEvents.actor, bearerEmailC));
       }
       if (userIds.length) {
         await db.delete(sessions).where(inArray(sessions.userId, userIds));
@@ -273,5 +303,264 @@ describeDb("devices (live DB)", () => {
     const body = res.json() as { deviceId: string; status: string };
     expect(body.deviceId).toBe(deviceId);
     expect(body.status).toBe("revoked");
+  });
+
+  it("D-05 setup: user C with two workspaces linked to two orgs, plus minted tokens", async () => {
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    const liveDb = db;
+    bearerEmailC = `devices-c-${stamp}@example.invalid`;
+    cookieC = await signup(bearerEmailC, "Devices C");
+    const userC = userIds[userIds.length - 1] as string;
+    // Signup workspace (older) → workspace A linked to orgC-A; a
+    // second, newer workspace linked to orgC-B. Creator-newest would
+    // resolve every bearer to B — the assertions below pin org
+    // resolution instead.
+    const [wsCA] = await db
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.ownerId, userC));
+    if (!wsCA) throw new Error("signup workspace missing");
+
+    async function makeOrg(label: string): Promise<string> {
+      const [org] = await liveDb
+        .insert(organizations)
+        .values({ slug: `devices-c-${label}-${stamp}`, name: `Devices C ${label} ${stamp}`, createdBy: userC })
+        .returning({ id: organizations.id });
+      if (!org) throw new Error("org insert failed");
+      orgIds.push(org.id);
+      await liveDb.insert(organizationMembers).values({ organizationId: org.id, userId: userC, role: "owner" });
+      return org.id;
+    }
+
+    const orgCA = await makeOrg("a");
+    const orgCB = await makeOrg("b");
+    const orgCOrphan = await makeOrg("orphan");
+    await db.update(workspaces).set({ organizationId: orgCA }).where(eq(workspaces.id, wsCA.id));
+    const [wsB] = await db
+      .insert(workspaces)
+      .values({ name: "Devices C B", ownerId: userC, organizationId: orgCB })
+      .returning({ id: workspaces.id });
+    if (!wsB) throw new Error("workspace B insert failed");
+    workspaceBId = wsB.id;
+    await db.insert(workspaceMembers).values({ workspaceId: wsB.id, userId: userC, role: "owner" });
+
+    tokenCWriteA = (
+      await mintToken(db, {
+        orgId: orgCA,
+        actorId: userC,
+        actorEmail: bearerEmailC,
+        name: "c-write-a",
+        scopes: ["agents:read", "agents:write"],
+      })
+    ).plaintext;
+    tokenCWriteB = (
+      await mintToken(db, {
+        orgId: orgCB,
+        actorId: userC,
+        actorEmail: bearerEmailC,
+        name: "c-write-b",
+        scopes: ["agents:read", "agents:write"],
+      })
+    ).plaintext;
+    tokenCReadB = (
+      await mintToken(db, {
+        orgId: orgCB,
+        actorId: userC,
+        actorEmail: bearerEmailC,
+        name: "c-read-b",
+        scopes: ["agents:read"],
+      })
+    ).plaintext;
+    tokenCOrphan = (
+      await mintToken(db, {
+        orgId: orgCOrphan,
+        actorId: userC,
+        actorEmail: bearerEmailC,
+        name: "c-orphan",
+        scopes: ["agents:read", "agents:write"],
+      })
+    ).plaintext;
+    expect(tokenCWriteA).toBeTruthy();
+    expect(tokenCWriteB).toBeTruthy();
+    expect(workspaceBId).toBeTruthy();
+  });
+
+  it("D-05: bearer register/list resolve by token org — B token sees only B's device, A device stays put", async () => {
+    const regA = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: registerPayload({ name: "C Laptop A", publicKeyFingerprint: "c".repeat(64) }),
+      headers: { authorization: `Bearer ${tokenCWriteA}` },
+    });
+    expect(regA.statusCode).toBe(201);
+    deviceIdC_A = (regA.json() as { deviceId: string }).deviceId;
+    expect(deviceIdC_A).toBeTruthy();
+
+    const regB = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: registerPayload({ name: "C Laptop B", publicKeyFingerprint: "b".repeat(64) }),
+      headers: { authorization: `Bearer ${tokenCWriteB}` },
+    });
+    expect(regB.statusCode).toBe(201);
+    deviceIdC_B = (regB.json() as { deviceId: string }).deviceId;
+    expect(deviceIdC_B).toBeTruthy();
+    expect(deviceIdC_B).not.toBe(deviceIdC_A);
+
+    // B token lists only B's device (org resolution, not newest/creator).
+    const listedB = await app.inject({
+      method: "GET",
+      url: "/v1/devices",
+      headers: { authorization: `Bearer ${tokenCWriteB}` },
+    });
+    expect(listedB.statusCode).toBe(200);
+    const bodyB = listedB.json() as { total: number; devices: Array<{ deviceId: string }> };
+    expect(bodyB.total).toBe(1);
+    expect(bodyB.devices.map((d) => d.deviceId)).toEqual([deviceIdC_B]);
+
+    // A token (older workspace) lists only A's device — creator-newest
+    // would wrongly return B's list here.
+    const listedA = await app.inject({
+      method: "GET",
+      url: "/v1/devices",
+      headers: { authorization: `Bearer ${tokenCWriteA}` },
+    });
+    expect(listedA.statusCode).toBe(200);
+    const bodyA = listedA.json() as { total: number; devices: Array<{ deviceId: string }> };
+    expect(bodyA.total).toBe(1);
+    expect(bodyA.devices.map((d) => d.deviceId)).toEqual([deviceIdC_A]);
+
+    // Session path unchanged: cookieC resolves to newest workspace (B).
+    const listedSession = await app.inject({ method: "GET", url: "/v1/devices", headers: { cookie: cookieC } });
+    expect(listedSession.statusCode).toBe(200);
+    expect((listedSession.json() as { devices: Array<{ deviceId: string }> }).devices.map((d) => d.deviceId)).toEqual([
+      deviceIdC_B,
+    ]);
+  });
+
+  it("D-05: B token revoking A's device is 404 (untouched); B token revoking its own device is 200", async () => {
+    const cross = await app.inject({
+      method: "POST",
+      url: `/v1/devices/${deviceIdC_A}/revoke`,
+      headers: { authorization: `Bearer ${tokenCWriteB}` },
+    });
+    expect(cross.statusCode).toBe(404);
+
+    const listedA = await app.inject({
+      method: "GET",
+      url: "/v1/devices",
+      headers: { authorization: `Bearer ${tokenCWriteA}` },
+    });
+    expect((listedA.json() as { devices: Array<{ status: string }> }).devices[0]?.status).toBe("active");
+
+    const own = await app.inject({
+      method: "POST",
+      url: `/v1/devices/${deviceIdC_B}/revoke`,
+      headers: { authorization: `Bearer ${tokenCWriteB}` },
+    });
+    expect(own.statusCode).toBe(200);
+    expect(own.json()).toEqual({ deviceId: deviceIdC_B, status: "revoked" });
+  });
+
+  it("D-05: read-only scope token can list (200) but register/revoke are 403 token_scope_insufficient", async () => {
+    const listed = await app.inject({
+      method: "GET",
+      url: "/v1/devices",
+      headers: { authorization: `Bearer ${tokenCReadB}` },
+    });
+    expect(listed.statusCode).toBe(200);
+
+    const reg = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: registerPayload({ publicKeyFingerprint: "d".repeat(64) }),
+      headers: { authorization: `Bearer ${tokenCReadB}` },
+    });
+    expect(reg.statusCode).toBe(403);
+    expect((reg.json() as { error: { code: string } }).error.code).toBe("token_scope_insufficient");
+
+    const revoke = await app.inject({
+      method: "POST",
+      url: `/v1/devices/${deviceIdC_A}/revoke`,
+      headers: { authorization: `Bearer ${tokenCReadB}` },
+    });
+    expect(revoke.statusCode).toBe(403);
+    expect((revoke.json() as { error: { code: string } }).error.code).toBe("token_scope_insufficient");
+  });
+
+  it("D-05: token whose org has no linked workspace is 403 token_workspace_mismatch (list and policy)", async () => {
+    const listed = await app.inject({
+      method: "GET",
+      url: "/v1/devices",
+      headers: { authorization: `Bearer ${tokenCOrphan}` },
+    });
+    expect(listed.statusCode).toBe(403);
+    expect((listed.json() as { error: { code: string } }).error.code).toBe("token_workspace_mismatch");
+
+    const policy = await app.inject({
+      method: "GET",
+      url: "/v1/devices/policy",
+      headers: { authorization: `Bearer ${tokenCOrphan}` },
+    });
+    expect(policy.statusCode).toBe(403);
+    expect((policy.json() as { error: { code: string } }).error.code).toBe("token_workspace_mismatch");
+  });
+
+  it("D-05 fallback: creator with only a null-org signup workspace resolves via newest (pairing keeps working)", async () => {
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    const emailD = `devices-d-${stamp}@example.invalid`;
+    await signup(emailD, "Devices D");
+    const userD = userIds[userIds.length - 1] as string;
+    const [wsD] = await db
+      .select({ id: workspaces.id, organizationId: workspaces.organizationId })
+      .from(workspaces)
+      .where(eq(workspaces.ownerId, userD));
+    if (!wsD) throw new Error("signup workspace missing");
+    expect(wsD.organizationId).toBeNull();
+
+    const [org] = await db
+      .insert(organizations)
+      .values({ slug: `devices-d-org-${stamp}`, name: `Devices D Org ${stamp}`, createdBy: userD })
+      .returning({ id: organizations.id });
+    if (!org) throw new Error("org insert failed");
+    orgIds.push(org.id);
+    await db.insert(organizationMembers).values({ organizationId: org.id, userId: userD, role: "owner" });
+    const tokenD = (
+      await mintToken(db, {
+        orgId: org.id,
+        actorId: userD,
+        actorEmail: emailD,
+        name: "d-write",
+        scopes: ["agents:read", "agents:write"],
+      })
+    ).plaintext;
+
+    const reg = await app.inject({
+      method: "POST",
+      url: "/v1/devices/register",
+      payload: registerPayload({ name: "D Laptop", publicKeyFingerprint: "e".repeat(64) }),
+      headers: { authorization: `Bearer ${tokenD}` },
+    });
+    expect(reg.statusCode).toBe(201);
+
+    const listed = await app.inject({
+      method: "GET",
+      url: "/v1/devices",
+      headers: { authorization: `Bearer ${tokenD}` },
+    });
+    expect(listed.statusCode).toBe(200);
+    expect((listed.json() as { total: number }).total).toBe(1);
+
+    const policy = await app.inject({
+      method: "GET",
+      url: "/v1/devices/policy",
+      headers: { authorization: `Bearer ${tokenD}` },
+    });
+    expect(policy.statusCode).toBe(200);
+    expect((policy.json() as { killSwitchEnabled: boolean }).killSwitchEnabled).toBe(false);
+
+    await db.delete(auditEvents).where(eq(auditEvents.actor, emailD));
   });
 });
