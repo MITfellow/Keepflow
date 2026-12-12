@@ -1580,12 +1580,20 @@ export const threads = pgTable(
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id),
+    // Client-side uuid for sync (C-6 v1, migration 0035, ADR-0024);
+    // NULL for rows created through /v1/threads.
+    clientId: text("client_id"),
     title: text("title").notNull().default(""),
     agentSlug: text("agent_slug"),
     status: text("status").notNull().default("active"), // active | archived
     ...timestamps,
   },
-  (table) => [index("threads_workspace_updated_idx").on(table.workspaceId, table.updatedAt.desc())],
+  (table) => [
+    index("threads_workspace_updated_idx").on(table.workspaceId, table.updatedAt.desc()),
+    uniqueIndex("threads_workspace_client_idx")
+      .on(table.workspaceId, table.clientId)
+      .where(sql`${table.clientId} IS NOT NULL`),
+  ],
 );
 
 export const messages = pgTable(
@@ -1595,12 +1603,20 @@ export const messages = pgTable(
     threadId: uuid("thread_id")
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
+    // Client-side uuid for sync (C-6 v1, migration 0035, ADR-0024);
+    // NULL for rows appended through /v1/threads/:id/messages.
+    clientId: text("client_id"),
     role: text("role").notNull(), // user | assistant | system
     body: text("body").notNull(),
     runId: text("run_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("messages_thread_created_idx").on(table.threadId, table.createdAt)],
+  (table) => [
+    index("messages_thread_created_idx").on(table.threadId, table.createdAt),
+    uniqueIndex("messages_thread_client_idx")
+      .on(table.threadId, table.clientId)
+      .where(sql`${table.clientId} IS NOT NULL`),
+  ],
 );
 
 /**
