@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">AgentStore app icon</title>
+  <desc id="desc">A white routed path forming an A-frame with node feet and a shelf crossbar on a near-black tile; the apex node is blue. Flat shapes only.</desc>
+  <!-- Tile: logo-tile token #0b0b0d (packages/ui/src/tokens.css). Radius 112 = 7 x 16-unit modules. -->
+  <rect width="512" height="512" rx="112" fill="#0b0b0d"/>
+  <!-- Routed agent path: two legs meeting at the apex node, flat paper strokes, round caps/joins. -->
+  <g fill="none" stroke="#f5f5f7" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 152 L148 372"/>
+    <path d="M256 152 L364 372"/>
+    <!-- Storefront shelf crossbar, attached between the legs at y=312. -->
+    <path d="M194 312 H318" stroke-width="40"/>
+  </g>
+  <!-- Nodes: feet in paper; apex (agent origin) in dark-mode accent-text #2997ff for contrast on the dark tile. -->
+  <circle cx="148" cy="372" r="28" fill="#f5f5f7"/>
+  <circle cx="364" cy="372" r="28" fill="#f5f5f7"/>
+  <circle cx="256" cy="144" r="30" fill="#2997ff"/>
+</svg>
