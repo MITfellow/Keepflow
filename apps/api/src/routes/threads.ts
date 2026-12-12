@@ -1,9 +1,11 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { desc, eq } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import { workspaceMembers, workspaces } from "../db/schema.js";
 import { requireAuth } from "../auth.js";
+import { extractBearerToken, requiredScopesFor, type DevTokenPrincipal } from "../auth/devTokenAuth.js";
+import { verifyToken } from "../orgs/tokens.js";
 import {
   appendMessage,
   createThread,
@@ -20,6 +22,9 @@ import { errorResponses, jsonSchema } from "../openapi.js";
  * the same pattern as the /v1/installations aliases in
  * routes/installations.ts. Cross-workspace and unknown ids are a
  * plain 404 (never 403), so another workspace's threads are not leaked.
+ * Auth is session-cookie (`requireAuth`) plus scoped bearer API
+ * tokens via the route-local preHandler below (devicePolicy pattern);
+ * session-only requests are unchanged.
  */
 
 const CreateThreadSchema = z.object({
@@ -98,7 +103,56 @@ const err = (reply: import("fastify").FastifyReply, status: number, code: string
   reply.status(status).send({ error: { code, message } });
 
 export function registerThreadRoutes(app: FastifyInstance, databaseUrl: string | undefined): void {
-  const auth = requireAuth(databaseUrl);
+  const sessionAuth = requireAuth(databaseUrl);
+
+  // Session OR bearer-token auth, route-local like
+  // routes/devicePolicy.ts / routes/devices.ts (installations.ts has
+  // no bearer precedent — it is session-only). No bearer → the exact
+  // session `requireAuth` used before, byte-compatible. Bearer
+  // present → `verifyToken` seam (unknown/revoked/expired = hard 401,
+  // never fall through to another identity), scope-checked against
+  // the SCOPE_REQUIREMENTS /v1/threads entries (GET agents:read,
+  // writes agents:write); success stamps req.devToken + req.authUser
+  // so resolveNewest resolves the token creator's newest workspace.
+  // A missing DB delegates to requireAuth (honest 503 not_configured).
+  const auth = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const bearer = extractBearerToken(req);
+    if (!bearer) {
+      await sessionAuth(req, reply);
+      return;
+    }
+    const db = databaseUrl ? getDb(databaseUrl) : null;
+    if (!db) {
+      await sessionAuth(req, reply);
+      return;
+    }
+    const verified = await verifyToken(db, bearer);
+    if (!verified) {
+      err(reply, 401, "unauthorized", "Sign in required.");
+      return;
+    }
+    const required = requiredScopesFor(req.method, req.url);
+    if (!required || required.some((scope) => !verified.scopes.includes(scope))) {
+      err(reply, 403, "token_scope_insufficient", "This API token does not have the scope required for this operation.");
+      return;
+    }
+    const principal: DevTokenPrincipal = {
+      kind: "token",
+      userId: verified.createdBy,
+      organizationId: verified.organizationId,
+      scopes: verified.scopes,
+      tokenId: verified.tokenId,
+    };
+    req.devToken = principal;
+    if (!req.authUser) {
+      req.authUser = {
+        id: principal.userId,
+        email: "",
+        name: "API token",
+        role: "user",
+      };
+    }
+  };
 
   // Verbatim resolveNewest pattern from routes/installations.ts: the
   // workspace-less alias resolves to the caller's newest workspace.

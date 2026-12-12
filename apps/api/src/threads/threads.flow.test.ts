@@ -2,7 +2,19 @@ import { afterAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { buildApp, configFromEnv } from "../index.js";
 import { closeDb, getDb } from "../db/client.js";
-import { auditEvents, messages, sessions, threads, users, workspaces, workspaceMembers } from "../db/schema.js";
+import { mintToken } from "../orgs/tokens.js";
+import {
+  apiTokens,
+  auditEvents,
+  messages,
+  organizations,
+  organizationMembers,
+  sessions,
+  threads,
+  users,
+  workspaces,
+  workspaceMembers,
+} from "../db/schema.js";
 
 /**
  * Cloud threads (CP2, ADR-0019) against the real database: create,
@@ -222,5 +234,94 @@ describeDb("threads (live DB)", () => {
     if (!db) throw new Error("db missing");
     const rows = await db.select({ id: messages.id }).from(messages).where(eq(messages.threadId, threadId));
     expect(rows).toHaveLength(0);
+  });
+
+  it("bearer API token (agents scopes) can use thread routes; read-only token cannot write", async () => {
+    const db = getDb(url);
+    if (!db) throw new Error("db missing");
+    const userA = userIds[0] as string;
+    const [org] = await db
+      .insert(organizations)
+      .values({ slug: `threads-bearer-${stamp}`, name: `Threads Bearer ${stamp}`, createdBy: userA })
+      .returning({ id: organizations.id });
+    if (!org) throw new Error("org insert failed");
+    await db.insert(organizationMembers).values({ organizationId: org.id, userId: userA, role: "owner" });
+    const emailA = `threads-a-${stamp}@example.invalid`;
+    const writeToken = (
+      await mintToken(db, {
+        orgId: org.id,
+        actorId: userA,
+        actorEmail: emailA,
+        name: "threads-bearer-write",
+        scopes: ["agents:read", "agents:write"],
+      })
+    ).plaintext;
+    const readToken = (
+      await mintToken(db, {
+        orgId: org.id,
+        actorId: userA,
+        actorEmail: emailA,
+        name: "threads-bearer-read",
+        scopes: ["agents:read"],
+      })
+    ).plaintext;
+    let bearerThreadId = "";
+    try {
+      const created = await app.inject({
+        method: "POST",
+        url: "/v1/threads",
+        payload: { title: "Bearer thread" },
+        headers: { authorization: `Bearer ${writeToken}` },
+      });
+      expect(created.statusCode).toBe(201);
+      bearerThreadId = (created.json() as { id: string }).id;
+      expect(bearerThreadId).toBeTruthy();
+
+      const listed = await app.inject({
+        method: "GET",
+        url: "/v1/threads",
+        headers: { authorization: `Bearer ${writeToken}` },
+      });
+      expect(listed.statusCode).toBe(200);
+      expect((listed.json() as { items: Array<{ id: string }> }).items.map((t) => t.id)).toContain(bearerThreadId);
+
+      const appended = await app.inject({
+        method: "POST",
+        url: `/v1/threads/${bearerThreadId}/messages`,
+        payload: { role: "user", body: "via bearer token" },
+        headers: { authorization: `Bearer ${writeToken}` },
+      });
+      expect(appended.statusCode).toBe(201);
+
+      const detail = await app.inject({
+        method: "GET",
+        url: `/v1/threads/${bearerThreadId}`,
+        headers: { authorization: `Bearer ${writeToken}` },
+      });
+      expect(detail.statusCode).toBe(200);
+      expect((detail.json() as { messages: Array<{ body: string }> }).messages[0]?.body).toBe("via bearer token");
+
+      const readOnlyDenied = await app.inject({
+        method: "POST",
+        url: "/v1/threads",
+        payload: { title: "Nope" },
+        headers: { authorization: `Bearer ${readToken}` },
+      });
+      expect(readOnlyDenied.statusCode).toBe(403);
+
+      const unknownBearer = await app.inject({
+        method: "GET",
+        url: "/v1/threads",
+        headers: { authorization: "Bearer ask_live_not-a-real-token" },
+      });
+      expect(unknownBearer.statusCode).toBe(401);
+    } finally {
+      if (bearerThreadId) {
+        await db.delete(threads).where(eq(threads.id, bearerThreadId));
+      }
+      await db.delete(apiTokens).where(eq(apiTokens.organizationId, org.id));
+      await db.delete(organizationMembers).where(eq(organizationMembers.organizationId, org.id));
+      await db.delete(organizations).where(eq(organizations.id, org.id));
+    }
   });
 });

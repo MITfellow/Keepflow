@@ -20,7 +20,8 @@ client.create_preview_token(org_id, slug, version="1.0.0")
 Methods: `list_releases`, `submit_release_manifest`,
 `create_upload_session`, `put_part`, `complete_upload`,
 `upload_and_complete`, `create_preview_token`, `list_eval_suites`,
-`run_eval_suite`. Errors are `PortalClientError` (`status` + server
+`run_eval_suite`, `list_threads`, `create_thread`, `get_thread`,
+`append_message`, `list_devices`, `revoke_device`. Errors are `PortalClientError` (`status` + server
 `code`); the token never appears in error messages. Mutations send
 `Idempotency-Key`. Signing (Ed25519 envelope creation) stays with the
 caller — see the CLI `agentstore submit --sign-key` verb. OIDC token
@@ -55,6 +56,12 @@ agentstore evals list --org ID [--json]
 agentstore evals run --org ID --slug SLUG [--suite-slug SLUG] [--json]
 agentstore playground list --org ID --slug SLUG [--json]
 agentstore playground get --org ID --run-id ID [--json]
+agentstore threads list [--limit N] [--offset N] [--json]          # /v1, no --org
+agentstore threads create [--title T] [--agent-slug S] [--json]
+agentstore threads show <id> [--json]
+agentstore threads append <id> --role user|assistant|system --body TEXT [--run-id ID] [--json]
+agentstore devices list [--json]                                    # /v1, no --org
+agentstore devices revoke <id> [--json]
 agentstore doctor [--json] [--strict]
 agentstore local status [--json]
 agentstore local pair --token-env AGENTSTORE_TOKEN [--cloud-url <url>] [--json]

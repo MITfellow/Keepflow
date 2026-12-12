@@ -199,5 +199,82 @@ class TestNewMethods(unittest.TestCase):
         self.assertTrue(transport2.calls[0]["url"].endswith("/playground-runs/pg-1"))
 
 
+class TestThreadsAndDevices(unittest.TestCase):
+    def test_list_threads_paths_and_items(self):
+        transport = FakeTransport(lambda call: (200, {"items": [{"id": "t1"}], "total": 1}))
+        client = make_client(transport)
+        result = client.list_threads()
+        self.assertEqual(result, {"items": [{"id": "t1"}]})
+        call = transport.calls[0]
+        self.assertEqual(call["method"], "GET")
+        self.assertEqual(call["url"], "{}/v1/threads".format(BASE))
+        self.assertEqual(call["headers"]["Authorization"], "Bearer " + TOKEN)
+
+        transport2 = FakeTransport(lambda call: (200, {"items": [], "total": 0}))
+        make_client(transport2).list_threads(limit=5, offset=10)
+        self.assertEqual(transport2.calls[0]["url"], "{}/v1/threads?limit=5&offset=10".format(BASE))
+
+        transport3 = FakeTransport(lambda call: (200, {"items": [], "total": 0}))
+        make_client(transport3).list_threads(limit=3)
+        self.assertEqual(transport3.calls[0]["url"], "{}/v1/threads?limit=3".format(BASE))
+
+    def test_create_and_get_thread(self):
+        transport = FakeTransport(lambda call: (201, {"id": "t1", "title": "Hi"}))
+        client = make_client(transport)
+        result = client.create_thread(title="Hi", agent_slug="demo")
+        self.assertEqual(result["id"], "t1")
+        call = transport.calls[0]
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["url"], "{}/v1/threads".format(BASE))
+        self.assertEqual(json.loads(call["body"].decode("utf-8")), {"title": "Hi", "agentSlug": "demo"})
+        self.assertTrue(call["headers"]["Idempotency-Key"])
+
+        transport2 = FakeTransport(lambda call: (201, {"id": "t2", "title": ""}))
+        make_client(transport2).create_thread()
+        self.assertEqual(json.loads(transport2.calls[0]["body"].decode("utf-8")), {})
+
+        transport3 = FakeTransport(lambda call: (200, {"id": "a/b", "messages": []}))
+        make_client(transport3).get_thread("a/b")
+        self.assertEqual(transport3.calls[0]["url"], "{}/v1/threads/a%2Fb".format(BASE))
+
+    def test_append_message_bodies(self):
+        transport = FakeTransport(lambda call: (201, {"id": "m1", "role": "user", "runId": "r1"}))
+        client = make_client(transport)
+        result = client.append_message("t1", "user", "hello", run_id="r1")
+        self.assertEqual(result["id"], "m1")
+        call = transport.calls[0]
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["url"], "{}/v1/threads/t1/messages".format(BASE))
+        self.assertEqual(
+            json.loads(call["body"].decode("utf-8")), {"role": "user", "body": "hello", "runId": "r1"}
+        )
+
+        transport2 = FakeTransport(lambda call: (201, {"id": "m2"}))
+        make_client(transport2).append_message("t1", "assistant", "hi there")
+        self.assertEqual(
+            json.loads(transport2.calls[0]["body"].decode("utf-8")),
+            {"role": "assistant", "body": "hi there"},
+        )
+
+    def test_list_and_revoke_devices(self):
+        transport = FakeTransport(
+            lambda call: (200, {"devices": [{"deviceId": "d1", "name": "Mac"}], "total": 1})
+        )
+        client = make_client(transport)
+        result = client.list_devices()
+        self.assertEqual(result["items"][0]["deviceId"], "d1")
+        self.assertEqual(transport.calls[0]["method"], "GET")
+        self.assertEqual(transport.calls[0]["url"], "{}/v1/devices".format(BASE))
+
+        transport2 = FakeTransport(lambda call: (200, {"deviceId": "d1", "status": "revoked"}))
+        result2 = make_client(transport2).revoke_device("d1")
+        self.assertEqual(result2["status"], "revoked")
+        call2 = transport2.calls[0]
+        self.assertEqual(call2["method"], "POST")
+        self.assertEqual(call2["url"], "{}/v1/devices/d1/revoke".format(BASE))
+        self.assertEqual(json.loads(call2["body"].decode("utf-8")), {})
+        self.assertTrue(call2["headers"]["Idempotency-Key"])
+
+
 if __name__ == "__main__":
     unittest.main()

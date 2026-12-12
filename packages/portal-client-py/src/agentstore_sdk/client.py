@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 import uuid
 from typing import Any, Callable, Dict, Optional, Tuple
+from urllib.parse import urlencode
 
 DEFAULT_PART_SIZE = 4 * 1024 * 1024
 _DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -367,6 +368,72 @@ class AgentStoreDevClient:
     def get_playground_run(self, org_id: str, run_id: str) -> Dict[str, Any]:
         payload = self._request(
             "GET", "{}/playground-runs/{}".format(self._org_path(org_id), _quote(run_id))
+        )
+        return payload or {}
+
+    # -- threads (cloud session threads, /v1) ------------------------------
+
+    def list_threads(
+        self, limit: Optional[int] = None, offset: Optional[int] = None
+    ) -> Dict[str, Any]:
+        params = []
+        if limit is not None:
+            params.append(("limit", limit))
+        if offset is not None:
+            params.append(("offset", offset))
+        query = "?{}".format(urlencode(params)) if params else ""
+        payload = self._request("GET", "/v1/threads{}".format(query)) or {}
+        items = payload.get("items")
+        return {"items": items if isinstance(items, list) else []}
+
+    def create_thread(
+        self, title: Optional[str] = None, agent_slug: Optional[str] = None
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {}
+        if title is not None:
+            body["title"] = title
+        if agent_slug is not None:
+            body["agentSlug"] = agent_slug
+        payload = self._request("POST", "/v1/threads", json_body=body, idempotency_key=True)
+        return payload or {}
+
+    def get_thread(self, id: str) -> Dict[str, Any]:
+        payload = self._request("GET", "/v1/threads/{}".format(_quote(id)))
+        return payload or {}
+
+    def append_message(
+        self,
+        thread_id: str,
+        role: str,
+        body: str,
+        run_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        payload_body: Dict[str, Any] = {"role": role, "body": body}
+        if run_id is not None:
+            payload_body["runId"] = run_id
+        payload = self._request(
+            "POST",
+            "/v1/threads/{}/messages".format(_quote(thread_id)),
+            json_body=payload_body,
+            idempotency_key=True,
+        )
+        return payload or {}
+
+    # -- devices (/v1) ------------------------------------------------------
+
+    def list_devices(self) -> Dict[str, Any]:
+        payload = self._request("GET", "/v1/devices") or {}
+        items = payload.get("devices")
+        if not isinstance(items, list):
+            items = payload.get("items")
+        return {"items": items if isinstance(items, list) else []}
+
+    def revoke_device(self, id: str) -> Dict[str, Any]:
+        payload = self._request(
+            "POST",
+            "/v1/devices/{}/revoke".format(_quote(id)),
+            json_body={},
+            idempotency_key=True,
         )
         return payload or {}
 

@@ -133,6 +133,58 @@ class StubClient:
         self.calls.append(("get_playground_run", org_id, run_id))
         return {"id": run_id, "state": "recorded"}
 
+    def list_threads(self, limit=None, offset=None):
+        self.calls.append(("list_threads", limit, offset))
+        return {
+            "items": [
+                {
+                    "id": "t1",
+                    "title": "First thread",
+                    "agentSlug": "demo",
+                    "status": "active",
+                    "messageCount": 2,
+                }
+            ]
+        }
+
+    def create_thread(self, title=None, agent_slug=None):
+        self.calls.append(("create_thread", title, agent_slug))
+        return {"id": "t-new", "title": title or "", "agentSlug": agent_slug, "status": "active"}
+
+    def get_thread(self, thread_id):
+        self.calls.append(("get_thread", thread_id))
+        return {
+            "id": thread_id,
+            "title": "First thread",
+            "messages": [
+                {"id": "m1", "role": "user", "body": "hello there", "runId": None},
+                {"id": "m2", "role": "assistant", "body": "x" * 250, "runId": "r1"},
+            ],
+        }
+
+    def append_message(self, thread_id, role, body, run_id=None):
+        self.calls.append(("append_message", thread_id, role, body, run_id))
+        return {"id": "m-new", "role": role, "body": body, "runId": run_id}
+
+    def list_devices(self):
+        self.calls.append(("list_devices",))
+        return {
+            "items": [
+                {
+                    "deviceId": "d1",
+                    "name": "Studio Mac",
+                    "os": "macOS",
+                    "arch": "arm64",
+                    "status": "active",
+                    "lastSeenAt": "2026-01-01T00:00:00Z",
+                }
+            ]
+        }
+
+    def revoke_device(self, device_id):
+        self.calls.append(("revoke_device", device_id))
+        return {"deviceId": device_id, "status": "revoked"}
+
 
 def run(argv, env, factory=None):
     out, err = io.StringIO(), io.StringIO()
@@ -396,6 +448,102 @@ class TestFullVerbs(CliTestBase):
         self.assertEqual(code, 0)
         self.assertEqual(StubClient.last.base_url, "http://x.test/api")
         self.assertEqual(StubClient.last.token, "alt-secret-token")
+
+
+class TestThreadsDevices(CliTestBase):
+    def test_threads_list_human_and_json(self):
+        code, out, _ = run(["threads", "list"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("t1 First thread", out)
+        self.assertEqual(StubClient.last.calls[-1], ("list_threads", None, None))
+        code, out, _ = run(["threads", "list", "--limit", "5", "--offset", "10", "--json"], self.env)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["items"][0]["id"], "t1")
+        self.assertEqual(StubClient.last.calls[-1], ("list_threads", 5, 10))
+        code, _, err = run(["threads", "list", "--limit", "abc"], self.env)
+        self.assertEqual(code, 2)
+        self.assertIn("--limit", err)
+
+    def test_threads_list_missing_token_exit2(self):
+        env = dict(self.env)
+        del env["AGENTSTORE_TOKEN"]
+        code, _, err = run(["threads", "list"], env)
+        self.assertEqual(code, 2)
+        self.assertIn("AGENTSTORE_TOKEN", err)
+
+    def test_threads_create_prints_id_and_title(self):
+        code, out, _ = run(["threads", "create", "--title", "My thread", "--agent-slug", "demo"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("t-new", out)
+        self.assertIn("My thread", out)
+        self.assertEqual(StubClient.last.calls[-1], ("create_thread", "My thread", "demo"))
+        code, out, _ = run(["threads", "create", "--title", "Json thread", "--json"], self.env)
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["id"], "t-new")
+        self.assertEqual(payload["title"], "Json thread")
+        self.assertEqual(StubClient.last.calls[-1], ("create_thread", "Json thread", None))
+
+    def test_threads_show_lines_truncated_and_json(self):
+        code, out, _ = run(["threads", "show", "t1"], self.env)
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "user: hello there")
+        self.assertEqual(lines[1], "assistant: " + "x" * 200)
+        self.assertEqual(StubClient.last.calls[-1], ("get_thread", "t1"))
+        code, out, _ = run(["threads", "show", "t1", "--json"], self.env)
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["id"], "t1")
+        self.assertEqual(len(payload["messages"]), 2)
+        code, _, _ = run(["threads", "show"], self.env)
+        self.assertEqual(code, 2)
+
+    def test_threads_append(self):
+        code, out, _ = run(
+            ["threads", "append", "t1", "--role", "user", "--body", "hello thread", "--run-id", "r9"],
+            self.env,
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("id=m-new", out)
+        self.assertEqual(StubClient.last.calls[-1], ("append_message", "t1", "user", "hello thread", "r9"))
+        code, out, _ = run(
+            ["threads", "append", "t1", "--role", "assistant", "--body", "hi", "--json"], self.env
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["role"], "assistant")
+        self.assertEqual(StubClient.last.calls[-1], ("append_message", "t1", "assistant", "hi", None))
+        code, _, err = run(["threads", "append", "t1", "--role", "bogus", "--body", "hi"], self.env)
+        self.assertEqual(code, 2)
+        self.assertIn("--role", err)
+        code, _, _ = run(["threads", "append", "t1", "--role", "user"], self.env)
+        self.assertEqual(code, 2)
+        code, _, _ = run(["threads", "append", "--role", "user", "--body", "hi"], self.env)
+        self.assertEqual(code, 2)
+
+    def test_devices_list_and_revoke(self):
+        code, out, _ = run(["devices", "list"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("Studio Mac macOS/arm64 active 2026-01-01T00:00:00Z", out)
+        code, out, _ = run(["devices", "list", "--json"], self.env)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["items"][0]["deviceId"], "d1")
+        code, out, _ = run(["devices", "revoke", "d1"], self.env)
+        self.assertEqual(code, 0)
+        self.assertIn("d1 revoked", out)
+        self.assertEqual(StubClient.last.calls[-1], ("revoke_device", "d1"))
+        code, out, _ = run(["devices", "revoke", "d1", "--json"], self.env)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {"deviceId": "d1", "status": "revoked"})
+        code, _, _ = run(["devices", "revoke"], self.env)
+        self.assertEqual(code, 2)
+
+    def test_devices_missing_token_exit2(self):
+        env = dict(self.env)
+        del env["AGENTSTORE_TOKEN"]
+        code, _, err = run(["devices", "list"], env)
+        self.assertEqual(code, 2)
+        self.assertIn("AGENTSTORE_TOKEN", err)
 
 
 if __name__ == "__main__":

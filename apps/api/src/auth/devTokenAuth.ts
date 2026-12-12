@@ -186,6 +186,16 @@ export const SCOPE_REQUIREMENTS: readonly ScopeRequirement[] = [
   { method: "PUT", pattern: new RegExp(String.raw`^/dev/v1/organizations/${ORG}/agents(?:/.*)?$`), scopes: ["agents:write"] },
   { method: "PATCH", pattern: new RegExp(String.raw`^/dev/v1/organizations/${ORG}/agents(?:/.*)?$`), scopes: ["agents:write"] },
   { method: "DELETE", pattern: new RegExp(String.raw`^/dev/v1/organizations/${ORG}/agents(?:/.*)?$`), scopes: ["agents:write"] },
+
+  // Cloud session threads (/v1 workspace-less aliases): reads
+  // agents:read, writes (create/append/patch/delete) agents:write.
+  // Enforced route-locally in routes/threads.ts via requiredScopesFor
+  // (the /v1 pattern from routes/devicePolicy.ts), so token answers
+  // keep this file's { error: { code, message } } shape.
+  { method: "GET", pattern: /^\/v1\/threads(?:\/.*)?$/, scopes: ["agents:read"] },
+  { method: "POST", pattern: /^\/v1\/threads(?:\/.*)?$/, scopes: ["agents:write"] },
+  { method: "PATCH", pattern: /^\/v1\/threads(?:\/.*)?$/, scopes: ["agents:write"] },
+  { method: "DELETE", pattern: /^\/v1\/threads(?:\/.*)?$/, scopes: ["agents:write"] },
 ];
 
 /**

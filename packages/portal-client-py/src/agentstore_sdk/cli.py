@@ -10,6 +10,9 @@ agent-authoring verbs live in the TS CLI / ``agentstore-agent`` SDK):
   ``preview-link <slug>``, ``test <slug>`` (playground dry-run),
   ``releases list|submit``, ``agents list|get|package``,
   ``evals list|run``, ``playground list|get``
+- Cloud threads/devices (/v1, bearer token; no ``--org`` — the server
+  resolves the token creator's newest workspace):
+  ``threads list|create|show|append``, ``devices list|revoke``
 - Local Core (ADR-0017): ``local status``, ``local pair``
 - ``agentstore doctor [--json] [--strict]``
 
@@ -61,18 +64,27 @@ USAGE = """Usage:
                   [--version V] [--json]
   agentstore playground list --org ID --slug SLUG [--json]
   agentstore playground get --org ID --run-id ID [--json]
+  agentstore threads list [--limit N] [--offset N] [--json]
+  agentstore threads create [--title T] [--agent-slug S] [--json]
+  agentstore threads show <id> [--json]
+  agentstore threads append <id> --role user|assistant|system --body TEXT
+                  [--run-id ID] [--json]
+  agentstore devices list [--json]
+  agentstore devices revoke <id> [--json]
   agentstore local status [--json]
   agentstore local pair --token-env <VAR> [--cloud-url <url>] [--json]
   agentstore doctor [--json] [--strict]
 
 Portal flags (submit/status/preview-link/test/releases/agents/evals/playground):
   --org ID (required)  --api-url URL  --token-env VAR (default AGENTSTORE_TOKEN)
-  --json               machine-readable output"""
+  --json               machine-readable output
+threads/devices flags: --api-url URL  --token-env VAR (no --org)"""
 
 _VALUE_FLAGS = {
     "--org", "--slug", "--api-url", "--token-env", "--task", "--mode",
     "--version", "--ttl", "--suite-id", "--suite-slug", "--envelope",
     "--manifest", "--out", "--filename", "--run-id", "--cloud-url",
+    "--title", "--agent-slug", "--role", "--body", "--limit", "--offset",
 }
 
 
@@ -626,6 +638,144 @@ def _cmd_playground(args, env, out, err, factory) -> int:
 
 
 # --------------------------------------------------------------------------
+# threads + devices (/v1; bearer token, no --org)
+# --------------------------------------------------------------------------
+
+
+def _cmd_threads(args, env, out, err, factory) -> int:
+    sub = args[0]
+    sargs = args[1:]
+    pos = _positionals(sargs)
+    if sub == "show" and not pos:
+        err.write(USAGE + "\n")
+        return 2
+    if sub == "append" and not pos:
+        err.write(USAGE + "\n")
+        return 2
+    limit = offset = None
+    if sub == "list":
+        for name in ("--limit", "--offset"):
+            raw = _flag_value(sargs, name)
+            if raw is None:
+                continue
+            try:
+                value = int(raw)
+            except ValueError:
+                err.write("error: {} must be an integer\n".format(name))
+                return 2
+            if name == "--limit":
+                limit = value
+            else:
+                offset = value
+    role = body = None
+    if sub == "append":
+        role = _flag_value(sargs, "--role")
+        body = _flag_value(sargs, "--body")
+        if not role or body is None:
+            err.write(USAGE + "\n")
+            return 2
+        if role not in ("user", "assistant", "system"):
+            err.write("error: --role must be user, assistant or system\n")
+            return 2
+    client = _make_client(sargs, env, factory, err)
+    if client is None:
+        return 2
+    if sub == "list":
+        result, code = _call(lambda: client.list_threads(limit=limit, offset=offset), err)
+        if code is not None:
+            return code
+        items = result.get("items", [])
+        if "--json" in sargs:
+            out.write(json.dumps({"items": items}) + "\n")
+        elif not items:
+            out.write("No threads.\n")
+        else:
+            for item in items:
+                title = item.get("title") or ""
+                line = "{} {}".format(item.get("id", "?"), title) if title else "{}".format(item.get("id", "?"))
+                out.write(line + "\n")
+        return 0
+    if sub == "create":
+        resp, code = _call(
+            lambda: client.create_thread(
+                title=_flag_value(sargs, "--title"), agent_slug=_flag_value(sargs, "--agent-slug")
+            ),
+            err,
+        )
+        if code is not None:
+            return code
+        if "--json" in sargs:
+            out.write(json.dumps(resp or {}) + "\n")
+        else:
+            title = (resp or {}).get("title") or _flag_value(sargs, "--title") or ""
+            thread_id = (resp or {}).get("id", "?")
+            out.write("{} {}\n".format(thread_id, title) if title else "{}\n".format(thread_id))
+        return 0
+    if sub == "show":
+        resp, code = _call(lambda: client.get_thread(pos[0]), err)
+        if code is not None:
+            return code
+        if "--json" in sargs:
+            out.write(json.dumps(resp or {}) + "\n")
+            return 0
+        for message in (resp or {}).get("messages") or []:
+            text = str(message.get("body", ""))[:200]
+            out.write("{}: {}\n".format(message.get("role", "?"), text))
+        return 0
+    # append
+    resp, code = _call(
+        lambda: client.append_message(pos[0], role, body, run_id=_flag_value(sargs, "--run-id")),
+        err,
+    )
+    if code is not None:
+        return code
+    _emit(resp, sargs, out, "Message appended")
+    return 0
+
+
+def _cmd_devices(args, env, out, err, factory) -> int:
+    sub = args[0]
+    sargs = args[1:]
+    pos = _positionals(sargs)
+    if sub == "revoke" and not pos:
+        err.write(USAGE + "\n")
+        return 2
+    client = _make_client(sargs, env, factory, err)
+    if client is None:
+        return 2
+    if sub == "list":
+        result, code = _call(lambda: client.list_devices(), err)
+        if code is not None:
+            return code
+        items = result.get("items", [])
+        if "--json" in sargs:
+            out.write(json.dumps({"items": items}) + "\n")
+        elif not items:
+            out.write("No devices.\n")
+        else:
+            for item in items:
+                out.write(
+                    "{} {}/{} {} {}\n".format(
+                        item.get("name", "?"),
+                        item.get("os", "?"),
+                        item.get("arch", "?"),
+                        item.get("status", "?"),
+                        item.get("lastSeenAt") or "?",
+                    )
+                )
+        return 0
+    resp, code = _call(lambda: client.revoke_device(pos[0]), err)
+    if code is not None:
+        return code
+    if "--json" in sargs:
+        out.write(json.dumps(resp or {}) + "\n")
+    else:
+        device_id = (resp or {}).get("deviceId") or pos[0]
+        out.write("{} {}\n".format(device_id, (resp or {}).get("status", "?")))
+    return 0
+
+
+# --------------------------------------------------------------------------
 # local verbs (Local Core contract v1, ADR-0017)
 # --------------------------------------------------------------------------
 
@@ -830,6 +980,10 @@ def main(argv=None, env=None, client_factory=None, out=None, err=None) -> int:
         return _cmd_evals_run(rest[1:], environ, stdout, stderr, factory)
     if verb == "playground" and rest[:1] in (["list"], ["get"]):
         return _cmd_playground(rest, environ, stdout, stderr, factory)
+    if verb == "threads" and rest[:1] in (["list"], ["create"], ["show"], ["append"]):
+        return _cmd_threads(rest, environ, stdout, stderr, factory)
+    if verb == "devices" and rest[:1] in (["list"], ["revoke"]):
+        return _cmd_devices(rest, environ, stdout, stderr, factory)
 
     stderr.write(USAGE + "\n")
     return 2
