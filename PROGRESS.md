@@ -2,6 +2,12 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-12 — Sync v1 + Python 0.3.0 + harness-server protocol landed
+
+- **C-6 Sync v1** (`bb24cb2`, ADR-0024): migration 0035 client ids; `POST /v1/sync/push` (LWW threads, immutable messages, conflict reasons), `GET /v1/sync/pull` (since-cursor, client-preferred refs); sync flow 13/13. Client-side sync (Local Core offline queue) is next slice; tombstones deferred.
+- **Python CLI 0.3.0** (`0c83b34`): threads/devices verbs + client methods; `/v1/threads` bearer auth scope-checked (`agents:read/write`, session path unchanged); py suite 46/46, threads flow 11/11 live-DB (coordinator-run), artifacts twine-PASSED — **upload pending owner token** (previous token chat-exposed; set fresh token in own terminal: `twine upload packages/portal-client-py/dist/*`).
+- **Harness-server:** NDJSON RPC (`agentstore harness-server`) over the session engine — start/task/approve (once|deny|task|project, repl parity)/stop/undo/mode/agent/shutdown, busy serialized, persist via store when `home` sent; stream-json final now also carries `sessionId` (coordinator 1-line fix). CLI suite **159/159**, dist smoke exit 0. **Known mismatch:** in-flight Local Core chat sends `{type:...}` (server aliases it) and omits `home` (env-only) → chats currently get `sessionId:null`/no persist until core sends `home` — patch queued when chat builder lands. Security wave note: harness-server reuses repl in-repo trust read/write — D-04 fix (home-keyed trust) must cover this path too.
+
 ## 2026-12-12 — Security review (desktop surface): 0 Critical / 6 High — fix wave queued after fleet lands
 
 - **Review:** `docs/security-review-desktop.md` (18 findings D-01…; tree was moving mid-review, chat provisional). Verified strong: argv spawner, env scrub, loopback+Host guards, Electron sandbox/nav pinning, sanitizeTerminal, textContent-only UI, `pnpm audit --prod` clean.

@@ -59,6 +59,7 @@ import {
   type HarnessMode,
   type SessionFactory,
 } from "./harness.js";
+import { runHarnessServer } from "./harness-server.js";
 import { readTrust, resolveAgentstoreHome, runRepl } from "./repl.js";
 import { parseEvalSuiteFile, runEvalSuite } from "./eval.js";
 import { initAgentProject } from "./init.js";
@@ -115,8 +116,25 @@ const HELP_ROOT_JOURNAL_NOTE =
   "field, and the REPL gains /changes and /undo. Protected files (.env, keys, " +
   "credential dirs) are never copied. --no-persist also disables the journal.";
 
+/** Internal commands (not part of the public authoring surface). */
+const HELP_ROOT_INTERNAL_NOTE =
+  "\n\nInternal:\n" +
+  "  agentstore harness-server                 newline-delimited JSON RPC over stdin/stdout\n" +
+  "                                            for Desktop chat (stdout is protocol-only)";
+
+const HELP_HARNESS_SERVER =
+  "agentstore harness-server (internal)\n\n" +
+  "Newline-delimited JSON RPC over stdin/stdout for Desktop chat; stdout carries\n" +
+  "protocol events only (diagnostics go to stderr).\n" +
+  "In:  {\"cmd\":\"start\",\"entry\":\"...\",\"cwd\":\"...\",\"mode\":\"ask\",\"home\":\"...\"}\n" +
+  "     {\"cmd\":\"mode\",\"mode\":\"plan|ask|edit|auto|restricted\"} · {\"cmd\":\"agent\",\"entry\":\"...\"}\n" +
+  "     {\"cmd\":\"task\",\"text\":\"...\"} · {\"cmd\":\"approve\",\"approvalId\":\"...\",\"decision\":\"once|deny|task|project\"}\n" +
+  "     {\"cmd\":\"stop\"} · {\"cmd\":\"undo\"} · {\"cmd\":\"shutdown\"}\n" +
+  "Out: started | line | approval | result | mode | undo | stopped | error (JSON lines)\n" +
+  "Exits 0 on shutdown/EOF.";
+
 function printHelpRoot(io: CliIO): void {
-  io.stdout(`${HELP_ROOT}${HELP_ROOT_JOURNAL_NOTE}`);
+  io.stdout(`${HELP_ROOT}${HELP_ROOT_JOURNAL_NOTE}${HELP_ROOT_INTERNAL_NOTE}`);
 }
 
 function requireEntry(explicit: string | undefined, cwd: string, usage: string): string {
@@ -829,6 +847,17 @@ async function enterRepl(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<
   });
 }
 
+async function cmdHarnessServer(io: CliIO, deps: CliDeps): Promise<number> {
+  return runHarnessServer({
+    input: deps.stdin ?? process.stdin,
+    output: deps.stdoutStream ?? process.stdout,
+    ...(deps.sessionFactory !== undefined ? { createSessionFn: deps.sessionFactory } : {}),
+    ...(deps.env !== undefined ? { env: deps.env } : {}),
+    ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}),
+    stderr: (t) => io.stderr(t),
+  });
+}
+
 async function cmdPrint(parsed: ParsedArgs, io: CliIO, deps: CliDeps): Promise<number> {
   const cwd = deps.cwd ?? process.cwd();
   const task = flagValue(parsed, "print");
@@ -965,6 +994,13 @@ export async function main(argv: readonly string[], io: CliIO = defaultIO, deps:
         return 0;
       }
       return await cmdDoctor(parsed, io, deps, { extended: true });
+    }
+    if (top === "harness-server") {
+      if (flagBool(parsed, "help") || flagBool(parsed, "h")) {
+        io.stdout(HELP_HARNESS_SERVER);
+        return 0;
+      }
+      return await cmdHarnessServer(io, deps);
     }
     if (top !== "agent") {
       io.stderr(`error[unknown_command]: unknown command "${top}". Authoring commands live under \`agentstore agent ...\` (try --help).`);

@@ -1134,6 +1134,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
         status: result.status,
         steps: result.steps,
         runId: result.runId,
+        sessionId,
       };
       if (result.costMinor !== undefined) body["costMinor"] = result.costMinor;
       if (result.output !== undefined) body["output"] = result.output;
