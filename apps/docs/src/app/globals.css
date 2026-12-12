@@ -72,6 +72,19 @@ a:hover {
   top: 0;
 }
 
+main:focus {
+  outline: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .container {
   width: 100%;
   max-width: 1120px;
@@ -169,11 +182,19 @@ a:hover {
 .docs-nav-heading {
   margin: 0 0 var(--space-2);
   padding: 0 var(--space-3);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
-  color: var(--ink-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+
+/* Desktop: the <details> wrapper is transparent — summary hidden, nav
+   always visible even if it was collapsed at a narrower width. */
+.docs-nav-summary {
+  display: none;
+}
+
+.docs-nav-details:not([open]) > nav {
+  display: grid;
 }
 
 .docs-side a {
@@ -190,8 +211,10 @@ a:hover {
   text-decoration: none;
 }
 
+/* Current page is never color alone: inset bar + bold + aria-current. */
 .docs-side a[aria-current="page"] {
   background: var(--inset);
+  box-shadow: inset 3px 0 0 var(--ink);
   font-weight: 700;
   color: var(--ink);
 }
@@ -247,6 +270,8 @@ pre {
   padding: var(--space-4);
   max-width: 100%;
   overflow-x: auto;
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 /* Long commands wrap inside the block instead of forcing page scroll. */
@@ -271,9 +296,11 @@ pre code {
   vertical-align: top;
   padding: var(--space-3);
   border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 
 .api-table th {
+  background: var(--inset);
   color: var(--ink);
   font-weight: 700;
 }
@@ -336,6 +363,45 @@ pre code {
 .card-grid p {
   margin: 0;
   color: var(--ink-3);
+}
+
+.docs-pager {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  margin-top: var(--space-16);
+}
+
+.docs-pager-link {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-4) var(--space-6);
+  color: var(--ink-2);
+}
+
+.docs-pager-link:hover {
+  text-decoration: none;
+  border-color: var(--ink-3);
+}
+
+.docs-pager-link--next {
+  text-align: right;
+  justify-items: end;
+}
+
+.docs-pager-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.docs-pager-title {
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .site-footer {
@@ -442,6 +508,25 @@ pre code {
     min-width: 0;
   }
 
+  /* Collapsible sections panel: summary is the toggle, nav inside. */
+  .docs-nav-summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    font-weight: 700;
+    color: var(--ink);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .docs-nav-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .docs-nav-details:not([open]) > nav {
+    display: none;
+  }
+
   .docs-side a {
     background: var(--paper);
     border: 1px solid transparent;
@@ -449,7 +534,8 @@ pre code {
 
   .docs-side a[aria-current="page"] {
     background: var(--paper);
-    border: 1px solid var(--ink-3);
+    border-color: var(--ink);
+    box-shadow: inset 3px 0 0 var(--ink);
   }
 
   .card-grid {
@@ -461,6 +547,10 @@ pre code {
   .container {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
+  }
+
+  .docs-pager {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .site-nav {

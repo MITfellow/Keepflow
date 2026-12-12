@@ -77,6 +77,9 @@ curl http://127.0.0.1:8080/readyz
 
       <h2>Environment variables (API)</h2>
       <table className="api-table">
+        <caption className="visually-hidden">
+          API environment variables and what each one means
+        </caption>
         <thead>
           <tr>
             <th scope="col">Variable</th>

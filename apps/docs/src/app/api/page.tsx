@@ -131,6 +131,10 @@ export default function ApiPage() {
       </div>
 
       <table className="api-table">
+        <caption className="visually-hidden">
+          Shipped AgentStore API endpoints: method, path, authentication, and
+          description
+        </caption>
         <thead>
           <tr>
             <th scope="col">Method</th>

@@ -16,7 +16,7 @@ import { APP_URL, DOCS_URL } from "@/lib/site";
  */
 export default function HomePage() {
   return (
-    <main>
+    <main id="main" tabIndex={-1}>
       <section className="hero">
         <div className="container hero-grid">
           <div>
@@ -42,21 +42,29 @@ export default function HomePage() {
             <dl>
               <div>
                 <dt>Plain-language permissions</dt>
-                <dd>“Can read your calendar. Cannot send email.” No jargon, no fine print.</dd>
+                <dd>No jargon, no fine print — deny by default, scoped to exactly what you approve.</dd>
               </div>
               <div>
                 <dt>Approval for risky actions</dt>
-                <dd>Sending, spending, and deleting pause for your yes — every time you ask them to.</dd>
+                <dd>Sending, spending, and deleting pause with a preview of what will happen, and approvals expire.</dd>
               </div>
               <div>
                 <dt>An audit log you can scan</dt>
-                <dd>Every action an agent takes is logged and visible to you, with a tamper-evident record.</dd>
+                <dd>Every action is recorded — who, what, when, and the result — in a hash-chained log. Secrets are never written to it.</dd>
               </div>
               <div>
                 <dt>One-click revoke</dt>
                 <dd>Cut off any agent instantly. It keeps nothing it should not have.</dd>
               </div>
             </dl>
+            <p className="trust-example">
+              “Can read your calendar. Cannot send email.”
+            </p>
+            <p className="trust-card-note">
+              Installing pins an exact published version. Permissions are
+              revocable at any time, and adding a scope later needs fresh
+              approval.
+            </p>
           </aside>
         </div>
       </section>
@@ -122,6 +130,89 @@ export default function HomePage() {
               </p>
             </li>
           </ol>
+        </div>
+      </section>
+
+      <section className="section section-trust" id="trust" aria-labelledby="trust-heading">
+        <div className="container">
+          <h2 id="trust-heading">Trust you can inspect</h2>
+          <p className="sub">
+            These are platform rules, enforced server-side — not just described
+            in this page. The{" "}
+            <a href={`${DOCS_URL}/concepts`}>Concepts documentation</a>{" "}
+            describes the same rules in full.
+          </p>
+          <table className="trust-table">
+            <caption className="visually-hidden">
+              How permissions, approvals, the audit log, and versions work in
+              AgentStore
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">You control</th>
+                <th scope="col">What you see</th>
+                <th scope="col">What happens</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="You control">
+                  <strong>Permissions</strong>
+                </td>
+                <td data-label="What you see">
+                  “Can read your calendar. Cannot send email.”
+                </td>
+                <td data-label="What happens">
+                  Deny by default. An agent can do only what its approved
+                  scopes allow, and permissions never widen silently — adding
+                  a scope later requires fresh approval.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="You control">
+                  <strong>Approvals</strong>
+                </td>
+                <td data-label="What you see">
+                  A preview of exactly what will happen before a risky action
+                  runs.
+                </td>
+                <td data-label="What happens">
+                  Your workspace chooses the mode: ask every time, ask when
+                  risky, or autonomous for low-risk work. Approvals expire
+                  (30-minute default), and every decision — approved, edited,
+                  or denied — is logged.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="You control">
+                  <strong>Audit log</strong>
+                </td>
+                <td data-label="What you see">
+                  Who, what, when, a safe input summary, and the result for
+                  every agent action.
+                </td>
+                <td data-label="What happens">
+                  Entries are hash-chained: each entry commits to the previous
+                  entry&apos;s hash, so silent edits break the chain. Secrets
+                  and payload bodies are never written to the log.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="You control">
+                  <strong>Versions</strong>
+                </td>
+                <td data-label="What you see">
+                  The exact published version you are adding, pinned.
+                </td>
+                <td data-label="What happens">
+                  A published version never changes; fixes are new versions
+                  reviewed again. Updates are opt-in, with permission
+                  re-approval when scopes change, and grants stay revocable
+                  at any time.
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
 

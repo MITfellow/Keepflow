@@ -19,6 +19,9 @@ export default function ErrorsPage() {
       </pre>
 
       <table className="api-table">
+        <caption className="visually-hidden">
+          HTTP status codes and stable error codes returned by the API
+        </caption>
         <thead>
           <tr>
             <th scope="col">Status</th>

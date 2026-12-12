@@ -1,58 +1,36 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { DOCS_GROUPS, normalizePathname } from "@/lib/nav";
 
-const GROUPS: Array<{ heading: string; links: Array<{ href: string; label: string }> }> = [
-  {
-    heading: "Start",
-    links: [
-      { href: "/", label: "Getting started" },
-      { href: "/quickstart", label: "Local quickstart" },
-    ],
-  },
-  {
-    heading: "Guides",
-    links: [
-      { href: "/authentication", label: "Authentication" },
-      { href: "/workspaces", label: "Workspaces & members" },
-      { href: "/catalog", label: "Catalog" },
-      { href: "/search", label: "Search" },
-      { href: "/packages", label: "Agent packages" },
-    ],
-  },
-  {
-    heading: "Reference",
-    links: [
-      { href: "/api", label: "API reference" },
-      { href: "/errors", label: "Errors" },
-      { href: "/concepts", label: "Concepts" },
-      { href: "/security", label: "Security" },
-      { href: "/changelog", label: "Changelog" },
-    ],
-  },
-];
-
-/** Docs sidebar with current-page state (aria-current for AT). */
+/**
+ * Docs sidebar with current-page state (aria-current for AT).
+ * On narrow screens the same nav sits inside a native <details> panel
+ * (summary styled at <=860px) so readers can collapse it; on wider
+ * screens the summary is hidden and the nav is always shown.
+ */
 export function DocsNav() {
   const pathname = usePathname();
-  // Static export uses trailing slashes (/api/); normalize for matching.
-  const current = pathname.replace(/\/$/, "") || "/";
+  const current = normalizePathname(pathname);
   return (
-    <nav aria-label="Documentation">
-      {GROUPS.map((group) => (
-        <div key={group.heading} className="docs-nav-group">
-          <p className="docs-nav-heading">{group.heading}</p>
-          {group.links.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              aria-current={current === link.href ? "page" : undefined}
-            >
-              {link.label}
-            </a>
-          ))}
-        </div>
-      ))}
-    </nav>
+    <details className="docs-nav-details" open>
+      <summary className="docs-nav-summary">Documentation sections</summary>
+      <nav aria-label="Documentation">
+        {DOCS_GROUPS.map((group) => (
+          <div key={group.heading} className="docs-nav-group">
+            <p className="docs-nav-heading">{group.heading}</p>
+            {group.links.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                aria-current={current === link.href ? "page" : undefined}
+              >
+                {link.label}
+              </a>
+            ))}
+          </div>
+        ))}
+      </nav>
+    </details>
   );
 }

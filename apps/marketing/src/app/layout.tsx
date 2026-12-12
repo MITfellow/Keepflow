@@ -58,6 +58,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             title="Google Tag Manager"
           />
         </noscript>
+        <a className="skip-link" href="#main">
+          Skip to main content
+        </a>
         <header className="site-header">
           <div className="container header-row">
             <a className="brand" href="/" aria-label="AgentStore home">
@@ -67,6 +70,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <nav className="site-nav" aria-label="Primary">
               <a href="#product">Product</a>
               <a href="#how">How it works</a>
+              <a href="#trust">Trust</a>
               <a href="#agents">Agents</a>
               <a href="#pricing">Pricing</a>
               <a href={DOCS_URL}>Docs</a>
@@ -79,16 +83,34 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {children}
         <footer className="site-footer">
           <div className="container footer-row">
-            <span>© 2026 AgentStore. Early preview — new features ship milestone by milestone.</span>
-            <nav aria-label="Footer">
-              <a href="#product">Product</a>
-              <a href="#how">How it works</a>
-              <a href="#agents">Agents</a>
-              <a href="#pricing">Pricing</a>
-              <a href="#faq">Questions</a>
-              <a href={DOCS_URL}>Developer docs</a>
-              <a href={APP_URL}>Open the store</a>
-            </nav>
+            <div className="footer-brand">
+              <a className="brand" href="/" aria-label="AgentStore home">
+                <img src="/logo.png" alt="" width={28} height={28} />
+                AgentStore
+              </a>
+              <span>
+                © 2026 AgentStore. Early preview — new features ship milestone
+                by milestone. Anything not yet connected says so.
+              </span>
+            </div>
+            <div className="footer-groups">
+              <nav aria-label="Footer product">
+                <h2 className="footer-heading">Product</h2>
+                <a href="#product">Product</a>
+                <a href="#how">How it works</a>
+                <a href="#trust">Trust</a>
+                <a href="#agents">Agents</a>
+                <a href="#pricing">Pricing</a>
+                <a href="#faq">Questions</a>
+              </nav>
+              <nav aria-label="Footer resources">
+                <h2 className="footer-heading">Resources</h2>
+                <a href={APP_URL}>Open the store</a>
+                <a href={`${APP_URL}/agents`}>Browse agents</a>
+                <a href={DOCS_URL}>Developer docs</a>
+                <a href={`${DOCS_URL}/concepts`}>Concepts</a>
+              </nav>
+            </div>
           </div>
         </footer>
       </body>

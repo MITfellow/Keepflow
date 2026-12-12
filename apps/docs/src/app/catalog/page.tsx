@@ -30,6 +30,9 @@ export default function CatalogPage() {
 }`}</code>
       </pre>
       <table className="api-table">
+        <caption className="visually-hidden">
+          Query parameters for listing agents, and what each one means
+        </caption>
         <thead>
           <tr><th scope="col">Param</th><th scope="col">Meaning</th></tr>
         </thead>

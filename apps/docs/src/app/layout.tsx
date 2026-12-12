@@ -9,6 +9,7 @@ import {
   gtmBootstrap,
 } from "@/lib/site";
 import { DocsNav } from "@/components/DocsNav";
+import { DocsPager } from "@/components/DocsPager";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -76,12 +77,17 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </aside>
           <main className="docs-main" id="main" tabIndex={-1}>
             {children}
+            <DocsPager />
           </main>
         </div>
         <footer className="site-footer">
           <div className="container footer-row">
             <span>AgentStore Docs — documentation for an early-preview platform. Anything marked “Planned” is not yet available.</span>
             <nav aria-label="Footer">
+              <a href="/api">API reference</a>
+              <a href="/concepts">Concepts</a>
+              <a href="/security">Security</a>
+              <a href="/changelog">Changelog</a>
               <a href={SITE_URL}>keepflow.in</a>
               <a href={APP_URL}>Open the store</a>
             </nav>
