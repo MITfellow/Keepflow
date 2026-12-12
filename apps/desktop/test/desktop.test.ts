@@ -14,11 +14,15 @@ import {
   DESKTOP_CORE_URL_ENV,
   DESKTOP_DEVTOOLS_ENV,
   MENU_ACTIONS,
+  WINDOW_ACTIONS,
+  backgroundMaterialFor,
   buildHealthUrl,
+  clampWindowBoundsToDisplays,
   coreEntryRelativePath,
   iconCandidatePaths,
   isAllowedNavigation,
   isDesktopAction,
+  isDesktopWindowAction,
   isExternalHttpsUrl,
   parseCoreTokenArgument,
   parseSavedWindowState,
@@ -30,6 +34,7 @@ import {
   resolveIconPath,
   resolveInitialBounds,
   shouldEnableDevTools,
+  titleBarOverlayOptions,
 } from "../src/lib.js";
 
 const CORE_ORIGIN = "http://127.0.0.1:4317";
@@ -465,5 +470,264 @@ describe("core token path helpers", () => {
   it("injects the token only for a self-spawned core (N-02 fake-core guard)", () => {
     expect(shouldInjectCoreToken(true)).toBe(true);
     expect(shouldInjectCoreToken(false)).toBe(false);
+  });
+});
+
+describe("titleBarOverlayOptions", () => {
+  it("returns light options on win32", () => {
+    expect(titleBarOverlayOptions("win32", false)).toEqual({
+      color: "#f5f5f7",
+      symbolColor: "#1d1d1f",
+      height: 40,
+    });
+  });
+
+  it("returns dark options on win32", () => {
+    expect(titleBarOverlayOptions("win32", true)).toEqual({
+      color: "#1c1c1e",
+      symbolColor: "#f5f5f7",
+      height: 40,
+    });
+  });
+
+  it("returns null on darwin and linux in both modes", () => {
+    for (const platform of ["darwin", "linux", "freebsd", ""]) {
+      expect(titleBarOverlayOptions(platform, false), platform).toBeNull();
+      expect(titleBarOverlayOptions(platform, true), platform).toBeNull();
+    }
+  });
+});
+
+describe("backgroundMaterialFor", () => {
+  it("returns mica on win32", () => {
+    expect(backgroundMaterialFor("win32")).toBe("mica");
+  });
+
+  it("returns null on darwin, linux, and unknown platforms", () => {
+    for (const platform of ["darwin", "linux", "freebsd", ""]) {
+      expect(backgroundMaterialFor(platform), platform).toBeNull();
+    }
+  });
+});
+
+describe("clampWindowBoundsToDisplays", () => {
+  const primary = { x: 0, y: 0, width: 1920, height: 1080 };
+  const secondaryRight = { x: 1920, y: 0, width: 1920, height: 1080 };
+  const secondaryLeft = { x: -1920, y: 0, width: 1920, height: 1080 };
+
+  it("keeps x/y when the saved rect is fully inside a display", () => {
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 100, y: 100, width: 1280, height: 820 },
+        [primary],
+      ),
+    ).toEqual({
+      x: 100,
+      y: 100,
+      width: 1280,
+      height: 820,
+      minWidth: 900,
+      minHeight: 600,
+    });
+  });
+
+  it("keeps x/y on a partial overlap with a display", () => {
+    // 120px of width visible on the primary display.
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 1800, y: 100, width: 800, height: 600 },
+        [primary],
+      ),
+    ).toEqual({
+      x: 1800,
+      y: 100,
+      width: 800,
+      height: 600,
+      minWidth: 900,
+      minHeight: 600,
+    });
+    // Straddling the top-left corner, negative coordinates included.
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: -400, y: -200, width: 800, height: 600 },
+        [primary],
+      ),
+    ).toMatchObject({ x: -400, y: -200 });
+    // One pixel inside the right edge still overlaps.
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 1919, y: 0, width: 800, height: 600 },
+        [primary],
+      ),
+    ).toMatchObject({ x: 1919, y: 0 });
+  });
+
+  it("keeps x/y when the rect intersects any of several displays", () => {
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 2000, y: 100, width: 1280, height: 820 },
+        [primary, secondaryRight],
+      ),
+    ).toMatchObject({ x: 2000, y: 100 });
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: -1800, y: 100, width: 1280, height: 820 },
+        [primary, secondaryLeft],
+      ),
+    ).toMatchObject({ x: -1800, y: 100 });
+  });
+
+  it("drops x/y when the saved rect intersects no display", () => {
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 5000, y: 5000, width: 1280, height: 820 },
+        [primary],
+      ),
+    ).toEqual({ width: 1280, height: 820, minWidth: 900, minHeight: 600 });
+  });
+
+  it("treats edge-touching (zero-area overlap) as no intersection", () => {
+    // Left edge exactly on the display's right edge.
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 1920, y: 0, width: 1280, height: 820 },
+        [primary],
+      ),
+    ).toEqual({ width: 1280, height: 820, minWidth: 900, minHeight: 600 });
+    // Top edge exactly on the display's bottom edge.
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 0, y: 1080, width: 1280, height: 820 },
+        [primary],
+      ),
+    ).toEqual({ width: 1280, height: 820, minWidth: 900, minHeight: 600 });
+  });
+
+  it("drops x/y when no displays are known", () => {
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 100, y: 100, width: 1280, height: 820 },
+        [],
+      ),
+    ).toEqual({ width: 1280, height: 820, minWidth: 900, minHeight: 600 });
+  });
+
+  it("keeps the size clamped by the resolveInitialBounds rules", () => {
+    // No intersection: clamped size survives, position is dropped.
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 5000, y: 5000, width: 10000, height: 10 },
+        [primary],
+      ),
+    ).toEqual({ width: 3840, height: 300, minWidth: 900, minHeight: 600 });
+    // Intersection tested at the clamped size: 3840 wide from x=0 still
+    // overlaps the primary display, so the position is kept.
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 0, y: 0, width: 10000, height: 10 },
+        [primary],
+      ),
+    ).toEqual({
+      x: 0,
+      y: 0,
+      width: 3840,
+      height: 300,
+      minWidth: 900,
+      minHeight: 600,
+    });
+  });
+
+  it("returns the defaults untouched when nothing is saved", () => {
+    expect(clampWindowBoundsToDisplays(null, [primary])).toEqual({
+      width: 1280,
+      height: 820,
+      minWidth: 900,
+      minHeight: 600,
+    });
+    const defaults = { width: 1024, height: 640, minWidth: 800, minHeight: 500 };
+    expect(clampWindowBoundsToDisplays(null, [primary], defaults)).toEqual(
+      defaults,
+    );
+    expect(
+      clampWindowBoundsToDisplays(
+        { width: 100, height: 100 },
+        [primary],
+        defaults,
+      ),
+    ).toEqual({ width: 400, height: 300, minWidth: 800, minHeight: 500 });
+  });
+
+  it("drops both coordinates when only one is present or valid", () => {
+    expect(
+      clampWindowBoundsToDisplays({ x: 100, width: 1280, height: 820 }, [
+        primary,
+      ]),
+    ).toEqual({ width: 1280, height: 820, minWidth: 900, minHeight: 600 });
+    expect(
+      clampWindowBoundsToDisplays({ y: 100, width: 1280, height: 820 }, [
+        primary,
+      ]),
+    ).toEqual({ width: 1280, height: 820, minWidth: 900, minHeight: 600 });
+    // x out of the saved-coordinate range is dropped by
+    // resolveInitialBounds; y must not survive on its own.
+    expect(
+      clampWindowBoundsToDisplays(
+        { x: 20000, y: 100, width: 1280, height: 820 },
+        [primary],
+      ),
+    ).toEqual({ width: 1280, height: 820, minWidth: 900, minHeight: 600 });
+  });
+
+  it("ignores degenerate or non-finite display rects", () => {
+    const saved = { x: 100, y: 100, width: 1280, height: 820 };
+    expect(
+      clampWindowBoundsToDisplays(saved, [
+        { x: 0, y: 0, width: 0, height: 1080 },
+        { x: Number.NaN, y: 0, width: 1920, height: 1080 },
+      ]),
+    ).toEqual({ width: 1280, height: 820, minWidth: 900, minHeight: 600 });
+  });
+});
+
+describe("WINDOW_ACTIONS / isDesktopWindowAction", () => {
+  it("pins the frozen action list", () => {
+    expect(WINDOW_ACTIONS).toEqual([
+      "minimize",
+      "toggle-maximize",
+      "close",
+      "is-maximized",
+    ]);
+  });
+
+  it("accepts exactly the known window actions", () => {
+    for (const good of ["minimize", "toggle-maximize", "close", "is-maximized"]) {
+      expect(isDesktopWindowAction(good), `value ${good}`).toBe(true);
+    }
+  });
+
+  it("rejects everything else (guard matrix)", () => {
+    const bad: unknown[] = [
+      "new-chat",
+      "focus-composer",
+      "",
+      "MINIMIZE",
+      "minimize ",
+      " minimize",
+      "toggle_maximize",
+      "maximize",
+      "window-close",
+      null,
+      undefined,
+      0,
+      42,
+      true,
+      false,
+      {},
+      [],
+      ["minimize"],
+    ];
+    for (const value of bad) {
+      expect(isDesktopWindowAction(value), `value ${String(value)}`).toBe(false);
+    }
   });
 });

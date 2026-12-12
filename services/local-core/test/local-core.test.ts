@@ -1210,6 +1210,42 @@ describe("local sessions (threads view)", () => {
   });
 });
 
+describe("journal read (Changes panel)", () => {
+  const RUN_ID = "11111111-2222-4333-8444-555555555555";
+
+  it("GET /v1/journal/:runId returns after.json changes; bad/missing ids are 404 journal_not_found", async () => {
+    const core = await startCore();
+    const journalDir = path.join(path.dirname(core.sessionsDir), "journal", RUN_ID);
+    await mkdir(journalDir, { recursive: true });
+    await writeFile(
+      path.join(journalDir, "after.json"),
+      JSON.stringify({
+        runId: RUN_ID,
+        ts: "2026-12-12T00:00:00.000Z",
+        changes: [{ path: "a.txt", kind: "modified", beforeSize: 3, afterSize: 5 }],
+        protectedTouched: 1,
+      }),
+      "utf8",
+    );
+
+    const res = await rawRequest(core.port, { path: `/v1/journal/${RUN_ID}` });
+    expect(res.status).toBe(200);
+    const body = jsonRecord(res.json);
+    expect(body["runId"]).toBe(RUN_ID);
+    expect(body["protectedTouched"]).toBe(1);
+    expect(Array.isArray(body["changes"])).toBe(true);
+    expect(body["changes"]).toEqual([{ path: "a.txt", kind: "modified", beforeSize: 3, afterSize: 5 }]);
+
+    const missing = await rawRequest(core.port, { path: "/v1/journal/99999999-9999-4999-8999-999999999999" });
+    expect(missing.status).toBe(404);
+    expect(missing.text).toContain("journal_not_found");
+
+    const bad = await rawRequest(core.port, { path: "/v1/journal/not-a-uuid" });
+    expect(bad.status).toBe(404);
+    expect(bad.text).toContain("journal_not_found");
+  });
+});
+
 /* ------------------------------ device identity + registration (C-2 v1) ------------------------------ */
 
 async function statusDevice(core: CoreHandle): Promise<Record<string, unknown>> {

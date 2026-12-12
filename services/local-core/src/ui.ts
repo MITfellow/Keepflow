@@ -26,6 +26,14 @@
  * (`new-chat`, `focus-composer`, `reload`).
  */
 
+import { FRAGMENT as sidebarFragment } from "./ui-fragments/sidebar-threads.js";
+import { FRAGMENT as headerPickersFragment } from "./ui-fragments/header-pickers.js";
+import { FRAGMENT as threadsSearchFragment } from "./ui-fragments/threads-search.js";
+import { FRAGMENT as transcriptFragment } from "./ui-fragments/transcript.js";
+import { FRAGMENT as diffsFragment } from "./ui-fragments/diffs.js";
+import { FRAGMENT as keyboardFragment } from "./ui-fragments/keyboard.js";
+import { FRAGMENT as emptyStatesFragment } from "./ui-fragments/empty-states.js";
+
 export const SHELL_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -35,12 +43,14 @@ export const SHELL_HTML = `<!doctype html>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to main content</a>
 <header class="site-header">
   <span class="brand-mark" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="2"/><circle cx="14" cy="14" r="3.5" fill="currentColor"/><path d="M14 5v4M14 19v4M5 14h4M19 14h4" stroke="currentColor" stroke-width="2"/></svg></span>
   <p class="brand-name">AgentStore Desktop</p>
   <span id="core-status-pill" class="status-pill" role="status" aria-live="polite">Core: checking…</span>
   <span id="header-policy-chip" class="status-chip">Policy: unknown</span>
   <span id="header-device-chip" class="status-chip">Device: unknown</span>
+  ${headerPickersFragment.html}
 </header>
 <nav class="tab-bar" aria-label="Primary sections">
   <button type="button" class="tab-button" data-tab="chat" aria-selected="true" aria-controls="tab-chat">Chat</button>
@@ -49,7 +59,7 @@ export const SHELL_HTML = `<!doctype html>
   <button type="button" class="tab-button" data-tab="tasks" aria-selected="false" aria-controls="tab-tasks">Tasks</button>
   <button type="button" class="tab-button" data-tab="settings" aria-selected="false" aria-controls="tab-settings">Settings</button>
 </nav>
-<main class="shell">
+<main class="shell" id="main" tabindex="-1">
   <h1>Your machine, connected to AgentStore</h1>
   <p class="honest-note">Local Core companion — cloud agents run in the cloud sandbox; chats and tasks run on this device through the agentstore harness.</p>
 
@@ -69,18 +79,11 @@ export const SHELL_HTML = `<!doctype html>
   <section class="tab-panel" id="tab-chat" aria-labelledby="chat-heading">
     <h2 id="chat-heading">Chat</h2>
     <div class="chat-layout">
-      <aside class="chat-sidebar" aria-label="Open chats and saved threads">
-        <p><button type="button" id="chat-new" class="button button--primary">New chat</button></p>
-        <h3 class="transcript-title">Open chats</h3>
-        <p id="chat-list-state" role="status" aria-live="polite">No chats loaded yet.</p>
-        <ul id="chat-list" class="agent-list"></ul>
-        <h3 class="transcript-title">Threads</h3>
-        <p id="sidebar-sessions-state" role="status" aria-live="polite">Loading threads…</p>
-        <ul id="sidebar-sessions-list" class="agent-list"></ul>
-      </aside>
+      ${sidebarFragment.html}
       <div class="chat-main">
         <p id="chat-status-line" role="status" aria-live="polite">Start a new chat or pick one from the list.</p>
-        <div id="chat-transcript" class="chat-transcript" aria-label="Chat transcript"></div>
+        <p><button type="button" id="chat-changes-toggle" class="button" aria-controls="chat-changes-panel" aria-expanded="false">Changes</button></p>
+        <div id="chat-transcript" class="chat-transcript" aria-label="Chat transcript" tabindex="0"></div>
         <form id="chat-form">
           <div class="field">
             <label for="chat-input">Message</label>
@@ -120,6 +123,7 @@ export const SHELL_HTML = `<!doctype html>
           <p id="chat-form-state" role="status" aria-live="polite"></p>
         </form>
       </div>
+      <aside id="chat-changes-panel" class="chat-changes-panel" hidden aria-label="Changes">${diffsFragment.html}</aside>
     </div>
   </section>
 
@@ -127,6 +131,7 @@ export const SHELL_HTML = `<!doctype html>
     <div class="panel">
       <h2 id="sessions-heading">Threads on this device</h2>
       <p id="sessions-state" role="status" aria-live="polite">Loading threads…</p>
+      ${threadsSearchFragment.html}
       <ul id="sessions-list" class="agent-list"></ul>
       <div id="session-transcript" hidden>
         <h3 id="session-transcript-title" class="transcript-title">Transcript</h3>
@@ -227,6 +232,7 @@ export const SHELL_HTML = `<!doctype html>
 
   <p class="fine-print">Your paired token stays on this machine. This page never displays it, and the Local Core never logs it. Removing the token is a pairing change in the terminal. Tasks started in the New task section run locally through the agentstore CLI harness on this device; see that section for approval and journal notes.</p>
 </main>
+${keyboardFragment.html}
 <script src="/app.js" defer></script>
 </body>
 </html>
@@ -403,7 +409,7 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 .button:hover { background: var(--inset); }
 .button--primary { background: var(--ink); color: var(--paper); }
 .button--primary:hover { background: #3a3a3c; }
-.button:disabled { opacity: 0.55; cursor: not-allowed; }
+.button:disabled { opacity: 1; color: #6e6e73; cursor: not-allowed; }
 
 .chat-layout {
   display: grid;
@@ -516,6 +522,18 @@ code {
   h1 { font-size: 2.5rem; }
   .chat-controls { grid-template-columns: 1fr 1fr 1fr; }
 }
+
+.skip-link { position: absolute; left: -9999px; top: 0; background: var(--paper); color: var(--ink); padding: 0.75rem 1rem; z-index: 60; border-radius: 0 0 8px 0; }
+.skip-link:focus { left: 0; }
+.chat-changes-panel { min-width: 0; border-left: 1px solid var(--border); padding-left: 1rem; }
+@media (min-width: 1100px) { .chat-layout { grid-template-columns: 260px minmax(0, 1fr) 320px; } }
+${sidebarFragment.css}
+${headerPickersFragment.css}
+${threadsSearchFragment.css}
+${transcriptFragment.css}
+${diffsFragment.css}
+${keyboardFragment.css}
+${emptyStatesFragment.css}
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; }
@@ -1291,7 +1309,11 @@ function journalChangedOf(event) {
 
 function scrollTranscript() {
   var transcript = byId("chat-transcript");
-  if (transcript) transcript.scrollTop = transcript.scrollHeight;
+  if (!transcript) return;
+  var nearBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 90;
+  var last = transcript.lastElementChild;
+  var fromUser = last && typeof last.className === "string" && last.className.indexOf("--user") >= 0;
+  if (nearBottom || fromUser) transcript.scrollTop = transcript.scrollHeight;
 }
 
 function appendChatMessage(className, text) {
@@ -1433,6 +1455,33 @@ function renderApprovalCard(event) {
   transcript.appendChild(card);
   pendingApprovalCards.push(record);
   scrollTranscript();
+  var denyBtn = null;
+  var approveBtn = null;
+  Array.prototype.forEach.call(actions.querySelectorAll("button"), function (b) {
+    var label = b.textContent || "";
+    if (!denyBtn && label.indexOf("Deny") === 0) denyBtn = b;
+    if (!approveBtn && label.indexOf("Approve once") === 0) approveBtn = b;
+  });
+  var riskText = typeof event.risk === "string" ? event.risk.toLowerCase() : "";
+  var lowRisk = riskText === "low" || riskText === "none";
+  var focusTarget = lowRisk ? approveBtn : denyBtn;
+  if (focusTarget && !focusTarget.disabled) focusTarget.focus();
+  card.addEventListener("keydown", function (cardEvent) {
+    if (cardEvent.defaultPrevented || cardEvent.ctrlKey || cardEvent.metaKey || cardEvent.altKey) return;
+    var tag = cardEvent.target && cardEvent.target.tagName ? cardEvent.target.tagName : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    var scopesNow = Array.isArray(event.scopes) && event.scopes.length > 0 ? event.scopes : ["once", "deny"];
+    var keyLower = typeof cardEvent.key === "string" ? cardEvent.key.toLowerCase() : "";
+    var pick = null;
+    if (cardEvent.key === "Enter" || keyLower === "n") pick = "deny";
+    else if (keyLower === "y") pick = "once";
+    else if (keyLower === "t") pick = "task";
+    else if (keyLower === "p") pick = "project";
+    if (pick && scopesNow.indexOf(pick) >= 0 && approvalId.length > 0) {
+      cardEvent.preventDefault();
+      decideApproval(record, approvalId, pick);
+    }
+  });
 }
 
 function updateChatComposer() {
@@ -1492,6 +1541,7 @@ function handleChatResult(event) {
   if (typeof event.steps === "number") parts.push("Steps: " + event.steps + ".");
   var changed = journalChangedOf(event);
   if (changed !== null) parts.push("Files changed (journaled): " + changed + ".");
+  if (typeof event.runId === "string" && event.runId.length > 0) loadChatChanges(event.runId);
   appendChatSystem(parts.join(" "));
   if (event.output !== undefined && event.output !== null) {
     var outputText = valueText(event.output);
@@ -2034,11 +2084,22 @@ function queueChatText() {
 function switchTab(name) {
   var buttons = document.querySelectorAll(".tab-button");
   buttons.forEach(function (btn) {
-    btn.setAttribute("aria-selected", btn.getAttribute("data-tab") === name ? "true" : "false");
+    var selected = btn.getAttribute("data-tab") === name;
+    btn.setAttribute("aria-selected", selected ? "true" : "false");
+    btn.setAttribute("role", "tab");
+    btn.tabIndex = selected ? 0 : -1;
   });
+  var activeEl = document.activeElement;
   ["chat", "threads", "agents", "tasks", "settings"].forEach(function (tab) {
     var panel = byId("tab-" + tab);
-    if (panel) panel.hidden = tab !== name;
+    if (!panel) return;
+    var hiding = tab !== name;
+    if (hiding && activeEl && panel.contains(activeEl)) {
+      var selectedBtn = document.querySelector('.tab-button[data-tab="' + name + '"]');
+      if (selectedBtn) selectedBtn.focus();
+    }
+    panel.hidden = hiding;
+    panel.setAttribute("role", "tabpanel");
   });
 }
 
@@ -2199,6 +2260,76 @@ byId("core-token-form").addEventListener("submit", function (event) {
   hideCoreTokenPrompt();
   loadStatus();
 });
+
+${sidebarFragment.js}
+${headerPickersFragment.js}
+${threadsSearchFragment.js}
+${transcriptFragment.js}
+${diffsFragment.js}
+${keyboardFragment.js}
+${emptyStatesFragment.js}
+
+/* ---------------- fragment integration adapters ---------------- */
+
+async function loadChatChanges(runId) {
+  var panel = byId("chat-changes-panel");
+  var toggle = byId("chat-changes-toggle");
+  if (!panel) return;
+  try {
+    var payload = await fetchJson("/v1/journal/" + encodeURIComponent(runId));
+    panel.hidden = false;
+    if (toggle) toggle.setAttribute("aria-expanded", "true");
+    if (window.dxRenderChanges) window.dxRenderChanges(panel, payload);
+  } catch (err) {
+    panel.hidden = false;
+    if (toggle) toggle.setAttribute("aria-expanded", "true");
+    if (window.dxRenderChanges) window.dxRenderChanges(panel, null);
+  }
+}
+
+document.addEventListener("dx-resume-session", function (event) {
+  var d = event.detail || {};
+  if (typeof d.sessionId !== "string" || d.sessionId.length === 0) return;
+  resumeSessionInChat({
+    id: d.sessionId,
+    agentEntry: typeof d.entry === "string" ? d.entry : "",
+    projectPath: typeof d.cwd === "string" ? d.cwd : "",
+  });
+});
+
+document.addEventListener("dx-undo-request", function () {
+  undoCurrentChat();
+});
+
+var dxChangesToggleEl = byId("chat-changes-toggle");
+if (dxChangesToggleEl) {
+  dxChangesToggleEl.addEventListener("click", function () {
+    var panel = byId("chat-changes-panel");
+    if (!panel) return;
+    panel.hidden = !panel.hidden;
+    dxChangesToggleEl.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
+  });
+}
+
+var dxTabNavEl = document.querySelector(".tab-bar");
+if (dxTabNavEl) {
+  dxTabNavEl.addEventListener("keydown", function (event) {
+    var names = ["chat", "threads", "agents", "tasks", "settings"];
+    var sel = document.querySelector(".tab-button[aria-selected='true']");
+    var current = sel ? names.indexOf(sel.getAttribute("data-tab")) : 0;
+    if (current < 0) current = 0;
+    var next = null;
+    if (event.key === "ArrowRight") next = names[(current + 1) % names.length];
+    else if (event.key === "ArrowLeft") next = names[(current + names.length - 1) % names.length];
+    else if (event.key === "Home") next = names[0];
+    else if (event.key === "End") next = names[names.length - 1];
+    if (next === null) return;
+    event.preventDefault();
+    switchTab(next);
+    var btn = document.querySelector('.tab-button[data-tab="' + next + '"]');
+    if (btn) btn.focus();
+  });
+}
 
 initCoreToken();
 updateChatComposer();

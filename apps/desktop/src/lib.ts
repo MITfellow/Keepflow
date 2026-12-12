@@ -490,3 +490,124 @@ export function parseCoreTokenArgument(argv: readonly string[]): string | null {
 export function shouldInjectCoreToken(spawnedByUs: boolean): boolean {
   return spawnedByUs;
 }
+
+// ---------------------------------------------------------------------------
+// Native window chrome helpers (additive; main-process integration follows)
+// ---------------------------------------------------------------------------
+
+export interface TitleBarOverlayOptions {
+  color: string;
+  symbolColor: string;
+  height: number;
+}
+
+/**
+ * Electron `titleBarOverlay` options for the frameless Windows shell.
+ * Windows-only: every other platform returns `null` (native title bar).
+ * Colors mirror the shell palette (light `#f5f5f7`/`#1d1d1f`, dark
+ * `#1c1c1e`/`#f5f5f7`); height is the 40px caption-button band.
+ */
+export function titleBarOverlayOptions(
+  platform: string,
+  dark: boolean,
+): TitleBarOverlayOptions | null {
+  if (platform !== "win32") return null;
+  return dark
+    ? { color: "#1c1c1e", symbolColor: "#f5f5f7", height: 40 }
+    : { color: "#f5f5f7", symbolColor: "#1d1d1f", height: 40 };
+}
+
+/** Electron `backgroundMaterial` values this shell may request. */
+export type DesktopBackgroundMaterial = "mica" | "acrylic";
+
+/** Windows backdrop material: Mica on win32, none elsewhere. */
+export function backgroundMaterialFor(
+  platform: string,
+): DesktopBackgroundMaterial | null {
+  return platform === "win32" ? "mica" : null;
+}
+
+/** A display work-area rect, in the same coordinate space as a window. */
+export interface DisplayRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function displayHasPositiveOverlap(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  display: DisplayRect,
+): boolean {
+  if (
+    !Number.isFinite(display.x) ||
+    !Number.isFinite(display.y) ||
+    !Number.isFinite(display.width) ||
+    !Number.isFinite(display.height) ||
+    display.width <= 0 ||
+    display.height <= 0
+  ) {
+    return false;
+  }
+  const overlapWidth =
+    Math.min(x + width, display.x + display.width) - Math.max(x, display.x);
+  const overlapHeight =
+    Math.min(y + height, display.y + display.height) - Math.max(y, display.y);
+  return overlapWidth > 0 && overlapHeight > 0;
+}
+
+/**
+ * Resolve initial bounds like {@link resolveInitialBounds}, then drop
+ * `x`/`y` (both fields, size kept and still clamped by the
+ * `resolveInitialBounds` rules) when the saved rect — at its clamped
+ * size — does not intersect any display with positive overlap area
+ * (touching an edge is zero-area overlap and counts as no intersection).
+ * An empty `displays` list, or a saved state missing either coordinate,
+ * also drops `x`/`y`: Electron then centres the window on the primary
+ * display instead of reopening it off-screen after a monitor change.
+ * Partial overlap keeps the saved position unchanged.
+ */
+export function clampWindowBoundsToDisplays(
+  saved: SavedWindowState | null,
+  displays: readonly DisplayRect[],
+  defaults: WindowBoundsDefaults = DEFAULT_WINDOW_BOUNDS,
+): ResolvedWindowBounds {
+  const bounds = resolveInitialBounds(saved, defaults);
+  const { x, y } = bounds;
+  if (x === undefined || y === undefined) {
+    delete bounds.x;
+    delete bounds.y;
+    return bounds;
+  }
+  const intersects = displays.some((display) =>
+    displayHasPositiveOverlap(x, y, bounds.width, bounds.height, display),
+  );
+  if (!intersects) {
+    delete bounds.x;
+    delete bounds.y;
+  }
+  return bounds;
+}
+
+/** Window-control actions the served page may request via the preload. */
+export const WINDOW_ACTIONS = [
+  "minimize",
+  "toggle-maximize",
+  "close",
+  "is-maximized",
+] as const;
+
+export type DesktopWindowAction = (typeof WINDOW_ACTIONS)[number];
+
+/**
+ * Runtime guard for untrusted window-action payloads. The sandboxed
+ * preload duplicates this check inline (it must stay self-contained,
+ * as with {@link isDesktopAction} / `MENU_ACTIONS` in `preload.ts`) —
+ * keep the accepted set and exact-string semantics identical there.
+ */
+export function isDesktopWindowAction(value: unknown): value is DesktopWindowAction {
+  return typeof value === "string" && WINDOW_ACTIONS.some((action) => action === value);
+}

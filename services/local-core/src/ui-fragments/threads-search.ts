@@ -1,0 +1,424 @@
+/**
+ * UI fragment: threads-search.
+ *
+ * A search box that filters the already-rendered thread rows in the
+ * shell (see ui.ts `loadSessions()`: `#sessions-list` in the Threads
+ * tab and `#sidebar-sessions-list` in the chat sidebar) by title,
+ * project path, and agent entry. Filtering is client-side over the
+ * `/v1/sessions` data the integrator has already fetched and cached
+ * on `window.dxThreadsCache`; this fragment makes no network calls
+ * and never re-renders rows, so each row's existing click handlers
+ * (open transcript / resume in chat) stay attached. Matching rows
+ * stay visible; non-matching `<li>` rows get the `hidden` property.
+ *
+ * Integrator contract
+ * -------------------
+ * Inbound (the integrator provides):
+ * - `window.dxThreadsCache`: array of
+ *   `{ id, title, projectPath, agentEntry, status }` (all strings),
+ *   in the same order the rows were rendered. Refreshed whenever
+ *   `/v1/sessions` is re-fetched. Optional but recommended: set
+ *   `data-thread-id` (the thread id) on each rendered `<li>` or its
+ *   `.session-open` button so rows resolve to cache entries exactly.
+ *   Without it, rows are resolved by rendered title text, then by
+ *   row position. If the cache is absent entirely, rows are matched
+ *   against their own rendered text (title + meta line) instead.
+ *
+ * Outbound (this fragment provides):
+ * - `window.dxThreadsSearch`: `{ apply, clear, focus }`.
+ *   `apply()` re-runs the current query against the rendered rows
+ *   (call after re-rendering the lists, though a MutationObserver
+ *   on both lists also re-applies automatically). `clear()` empties
+ *   the input and re-applies immediately. `focus()` focuses the
+ *   input and selects its text.
+ * - `window.dxThreadsSearchApply`: alias for `apply()`.
+ *
+ * Search semantics: case-insensitive; the query is split on
+ * whitespace and every term must appear in the combined
+ * title + projectPath + agentEntry text of one thread.
+ *
+ * Keyboard: Ctrl/Cmd+K focuses the search input (ignored while the
+ * user is typing in any other input, textarea, select, or editable
+ * element, so the chat composer keeps its own shortcuts). Escape
+ * inside the search input clears the query; Escape again (empty
+ * input) blurs it. Input events are debounced by 120 ms; clear,
+ * Escape, and `apply()` run immediately.
+ *
+ * All dynamic text (count line, empty state) is written with
+ * textContent only. No dependencies.
+ */
+
+/** Shape of one entry in the integrator-provided `window.dxThreadsCache`. */
+export interface DxThreadCacheEntry {
+  id: string;
+  title: string;
+  projectPath: string;
+  agentEntry: string;
+  status: string;
+}
+
+/** Shape every UI fragment in this folder must export. */
+export interface UiFragment {
+  id: string;
+  html: string;
+  css: string;
+  js: string;
+}
+
+const THREADS_SEARCH_HTML = `<div class="threads-search" data-threads-search>
+  <div class="threads-search-field">
+    <label class="threads-search-label" for="threads-search-input">Search threads</label>
+    <input id="threads-search-input" class="threads-search-input" type="search" maxlength="200" placeholder="Search by title, project, or agent" autocomplete="off" spellcheck="false" aria-describedby="threads-search-count threads-search-hint" aria-keyshortcuts="Control+K Meta+K">
+    <button id="threads-search-clear" class="threads-search-clear" type="button" hidden>Clear</button>
+  </div>
+  <p id="threads-search-count" class="threads-search-count" role="status" aria-live="polite">No threads loaded yet.</p>
+  <p id="threads-search-hint" class="threads-search-hint">Press Ctrl+K (Cmd+K on Mac) to search. Esc clears.</p>
+  <p id="threads-search-empty" class="threads-search-empty" role="status" hidden></p>
+</div>`;
+
+const THREADS_SEARCH_CSS = `.threads-search { margin: 0 0 1rem; }
+.threads-search-field { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.threads-search-label { flex: 1 1 100%; font-weight: 600; }
+.threads-search-input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border-strong, #86868b);
+  border-radius: 8px;
+  background: var(--paper, #ffffff);
+  color: var(--ink, #1d1d1f);
+  font: inherit;
+}
+.threads-search-input:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+.threads-search-clear {
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--ink, #1d1d1f);
+  border-radius: 10px;
+  background: var(--paper, #ffffff);
+  color: var(--ink, #1d1d1f);
+  font: inherit;
+  cursor: pointer;
+}
+.threads-search-clear:hover { background: var(--inset, #f5f5f7); }
+.threads-search-clear:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+.threads-search-count { margin: 0.5rem 0 0; color: var(--muted, #515154); font-size: 0.875rem; }
+.threads-search-hint { margin: 0.25rem 0 0; color: var(--muted, #515154); font-size: 0.875rem; }
+.threads-search-empty { margin: 0.5rem 0 0; }
+.threads-search [hidden] { display: none !important; }`;
+
+// Vanilla browser JS in an IIFE, following the ui.ts APP_JS style:
+// string concatenation only (no template literals), so this file can
+// embed it in a template string safely. Exposes window.dxThreadsSearch
+// and reads window.dxThreadsCache; see the header comment.
+const THREADS_SEARCH_JS = `(function () {
+  "use strict";
+  if (window.dxThreadsSearch && window.dxThreadsSearch.__v === 1) return;
+
+  var DEBOUNCE_MS = 120;
+  var INPUT_ID = "threads-search-input";
+  var CLEAR_ID = "threads-search-clear";
+  var COUNT_ID = "threads-search-count";
+  var EMPTY_ID = "threads-search-empty";
+  var LIST_IDS = ["sessions-list", "sidebar-sessions-list"];
+
+  var timer = null;
+  var applying = false;
+  var installed = false;
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function inputEl() {
+    return byId(INPUT_ID);
+  }
+
+  function cacheEntries() {
+    var cache = window.dxThreadsCache;
+    return Array.isArray(cache) ? cache : null;
+  }
+
+  function textField(entry, key) {
+    return entry && typeof entry[key] === "string" ? entry[key] : "";
+  }
+
+  function haystackFor(entry, row) {
+    if (entry) {
+      return (
+        textField(entry, "title") + " " +
+        textField(entry, "projectPath") + " " +
+        textField(entry, "agentEntry")
+      ).toLowerCase();
+    }
+    return row && typeof row.textContent === "string" ? row.textContent.toLowerCase() : "";
+  }
+
+  function queryTerms(raw) {
+    var terms = [];
+    var current = "";
+    var value = typeof raw === "string" ? raw : "";
+    for (var i = 0; i < value.length; i += 1) {
+      var ch = value.charAt(i);
+      if (ch === " " || ch === String.fromCharCode(9) || ch === String.fromCharCode(10) || ch === String.fromCharCode(13)) {
+        if (current.length > 0) { terms.push(current.toLowerCase()); current = ""; }
+      } else {
+        current += ch;
+      }
+    }
+    if (current.length > 0) terms.push(current.toLowerCase());
+    return terms;
+  }
+
+  function matchesAll(haystack, terms) {
+    for (var i = 0; i < terms.length; i += 1) {
+      if (haystack.indexOf(terms[i]) < 0) return false;
+    }
+    return true;
+  }
+
+  function rowThreadId(row) {
+    var direct = row.getAttribute("data-thread-id") || row.getAttribute("data-session-id") || row.getAttribute("data-id");
+    if (direct) return direct;
+    var el = row.querySelector("[data-thread-id],[data-session-id],[data-id]");
+    if (!el) return "";
+    return el.getAttribute("data-thread-id") || el.getAttribute("data-session-id") || el.getAttribute("data-id") || "";
+  }
+
+  function rowTitle(row) {
+    var button = row.querySelector(".session-open") || row.querySelector("button");
+    if (!button) return "";
+    for (var i = 0; i < button.childNodes.length; i += 1) {
+      var node = button.childNodes[i];
+      if (node && node.nodeType === 3 && typeof node.nodeValue === "string") {
+        return node.nodeValue.trim();
+      }
+    }
+    return typeof button.textContent === "string" ? button.textContent.trim() : "";
+  }
+
+  function resolveEntry(row, index, entries, used) {
+    if (!entries) return null;
+    var i;
+    var id = rowThreadId(row);
+    if (id) {
+      for (i = 0; i < entries.length; i += 1) {
+        if (entries[i] && entries[i].id === id) { used.push(i); return entries[i]; }
+      }
+      return null;
+    }
+    var title = rowTitle(row);
+    if (title) {
+      var wanted = title === "(untitled)" ? "" : title;
+      for (i = 0; i < entries.length; i += 1) {
+        if (used.indexOf(i) >= 0) continue;
+        if (entries[i] && textField(entries[i], "title").trim() === wanted) {
+          used.push(i);
+          return entries[i];
+        }
+      }
+    }
+    if (index >= 0 && index < entries.length && used.indexOf(index) < 0) {
+      used.push(index);
+      return entries[index];
+    }
+    return null;
+  }
+
+  function ensureObserved(list) {
+    if (!list || list.__dxThreadsSearchObserved) return;
+    if (typeof MutationObserver === "undefined") return;
+    list.__dxThreadsSearchObserved = true;
+    var observer = new MutationObserver(function () {
+      if (!applying) applyFilter();
+    });
+    observer.observe(list, { childList: true });
+  }
+
+  function updateClearButton(input) {
+    var clearButton = byId(CLEAR_ID);
+    if (clearButton) clearButton.hidden = !input || input.value.length === 0;
+  }
+
+  function applyFilter() {
+    if (applying) return;
+    applying = true;
+    try {
+      var input = inputEl();
+      var raw = input ? input.value : "";
+      var terms = queryTerms(raw);
+      var entries = cacheEntries();
+      var sawList = false;
+      var primaryTotal = 0;
+      var primaryVisible = 0;
+
+      LIST_IDS.forEach(function (listId) {
+        var list = byId(listId);
+        if (!list) return;
+        ensureObserved(list);
+        var used = [];
+        var totalHere = 0;
+        var visibleHere = 0;
+        var rowIndex = 0;
+        for (var r = 0; r < list.children.length; r += 1) {
+          var row = list.children[r];
+          if (!row || row.tagName !== "LI") continue;
+          var entry = resolveEntry(row, rowIndex, entries, used);
+          rowIndex += 1;
+          totalHere += 1;
+          var matched = matchesAll(haystackFor(entry, row), terms);
+          row.hidden = !matched;
+          if (matched) visibleHere += 1;
+        }
+        if (!sawList) {
+          sawList = true;
+          primaryTotal = totalHere;
+          primaryVisible = visibleHere;
+        }
+      });
+
+      var total = primaryTotal;
+      var visible = primaryVisible;
+      if (!sawList && entries) {
+        total = entries.length;
+        visible = 0;
+        entries.forEach(function (entry) {
+          if (matchesAll(haystackFor(entry, null), terms)) visible += 1;
+        });
+      }
+
+      updateClearButton(input);
+
+      var countEl = byId(COUNT_ID);
+      if (countEl) {
+        if (total === 0) {
+          countEl.textContent = "No threads loaded yet.";
+        } else if (terms.length === 0) {
+          countEl.textContent = total === 1 ? "1 thread" : total + " threads";
+        } else {
+          countEl.textContent =
+            "Showing " + visible + " of " + total + (total === 1 ? " thread" : " threads");
+        }
+      }
+
+      var emptyEl = byId(EMPTY_ID);
+      if (emptyEl) {
+        if (terms.length > 0 && total > 0 && visible === 0) {
+          emptyEl.textContent =
+            "No threads match \\"" + raw.trim() + "\\". Clear the search to see all threads.";
+          emptyEl.hidden = false;
+        } else {
+          emptyEl.textContent = "";
+          emptyEl.hidden = true;
+        }
+      }
+    } finally {
+      applying = false;
+    }
+  }
+
+  function cancelPending() {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  }
+
+  function clearSearch(focusAfter) {
+    cancelPending();
+    var input = inputEl();
+    if (input) input.value = "";
+    applyFilter();
+    if (focusAfter && input && typeof input.focus === "function") input.focus();
+  }
+
+  function focusSearch() {
+    var input = inputEl();
+    if (!input) return;
+    if (typeof input.focus === "function") input.focus();
+    if (typeof input.select === "function") {
+      try { input.select(); } catch (err) { /* selection unsupported */ }
+    }
+  }
+
+  function onInput() {
+    updateClearButton(inputEl());
+    cancelPending();
+    timer = setTimeout(function () {
+      timer = null;
+      applyFilter();
+    }, DEBOUNCE_MS);
+  }
+
+  function onInputKeydown(event) {
+    if (!event || event.key !== "Escape") return;
+    var input = inputEl();
+    if (input && input.value.length > 0) {
+      event.preventDefault();
+      clearSearch(false);
+    } else if (input && typeof input.blur === "function") {
+      input.blur();
+    }
+  }
+
+  function isTypingTarget(target) {
+    if (!target) return false;
+    var tag = target.tagName ? String(target.tagName).toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return target.isContentEditable === true;
+  }
+
+  function onDocumentKeydown(event) {
+    if (!event || event.repeat) return;
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    if (typeof event.key !== "string" || event.key.toLowerCase() !== "k") return;
+    var input = inputEl();
+    if (!input) return;
+    if (isTypingTarget(event.target) && event.target !== input) return;
+    event.preventDefault();
+    focusSearch();
+  }
+
+  function init() {
+    if (installed) return;
+    var input = inputEl();
+    if (!input) return;
+    installed = true;
+    input.addEventListener("input", onInput);
+    input.addEventListener("keydown", onInputKeydown);
+    var clearButton = byId(CLEAR_ID);
+    if (clearButton) {
+      clearButton.addEventListener("click", function () {
+        clearSearch(true);
+      });
+    }
+    document.addEventListener("keydown", onDocumentKeydown);
+    LIST_IDS.forEach(function (listId) {
+      var list = byId(listId);
+      if (list) ensureObserved(list);
+    });
+    applyFilter();
+  }
+
+  window.dxThreadsSearch = {
+    __v: 1,
+    apply: applyFilter,
+    clear: function () { clearSearch(true); },
+    focus: focusSearch,
+  };
+  window.dxThreadsSearchApply = applyFilter;
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init, { once: true });
+  } else {
+    init();
+  }
+})();`;
+
+export const FRAGMENT: UiFragment = {
+  id: "threads-search",
+  html: THREADS_SEARCH_HTML,
+  css: THREADS_SEARCH_CSS,
+  js: THREADS_SEARCH_JS,
+};

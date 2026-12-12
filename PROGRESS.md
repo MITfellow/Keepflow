@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-12 — Codex-style Desktop integration: fragments wired into shell + journal endpoint + Electron window IPC
+
+- **Shell integration** (`services/local-core/src/ui.ts`, per `docs/design/codex-integration-plan.md`): sidebar fragment replaces chat aside (search + grouped threads, legacy renderers still target reused ids), header pickers in header bar, threads-search above sessions list, transcript fragment CSS/JS appended, Changes right-panel (`#chat-changes-panel` + toggle) fed by new `GET /v1/journal/:runId` (token-gated, 5MB cap, uuid-guarded; core tests 90/90 incl. journal route), keyboard fragment (Cmd/Ctrl+Enter send, Ctrl+K, ? dialog, approval keys) + empty-states helpers appended, skip link + tabbable transcript + tab roving/focus-rescue in `switchTab`, scroll-hold (near-bottom or own-message pinning), approval focus (Deny at medium+, keys Y/N/T/P + Enter=deny on the existing card), disabled-button contrast fixed (A11Y-08).
+- **Deferred fragments (exist in `src/ui-fragments/`, not yet wired):** composer (send-path migration risk — legacy attach works), approvals renderer (existing card kept + surgical focus/keys), settings/store/agents/tasks-activity (existing surfaces cover; backend gaps: journal diff lines beyond counts come via journal endpoint now, settings writes absent).
+- **Electron:** `desktop-window` ipcMain handler (sender+origin+allowlist validated, fail-soft false), window-controls preload bridge, Mica background + live page-title sync, bounds/theme pure helpers; desktop suite 64/64. Relaunched spawn-mode: `core token loaded: true`, all integration markers verified in served shell/JS.
+- A11y audit (`docs/design/codex-analysis/a11y.md`) criticals addressed in this pass except: multi-status-region consolidation + transcript focusability beyond tabindex (transcript div now focusable) — track follow-ups there.
+
 ## 2026-12-12 — Production gate checkpoint: full verify exit 0; security wave complete incl. D-06; Desktop live spawn-mode
 
 - **D-06 device credentials** (`9373f5d`): register requires Ed25519 PoP (SPKI hash == fingerprint, ±5min signature), device token issued once (SHA-256 at rest), policy auth by device token (id-only → 401), core persists/sends token; migration 0036 journal idx36. API flows 35/35, core 89/89. **Live proof:** minted-token pair → device registered (no credential fields in list response) → task completed → session revoke 200 → next task **403 device_revoked**.

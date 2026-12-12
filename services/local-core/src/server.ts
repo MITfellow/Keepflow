@@ -22,7 +22,7 @@
  * token is ever returned by any route or logged.
  */
 import { timingSafeEqual } from "node:crypto";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readFile, readdir, stat } from "node:fs/promises";
 import http from "node:http";
 import { hostname } from "node:os";
 import path from "node:path";
@@ -796,6 +796,39 @@ export function createLocalCoreServer(
         return;
       }
       sendJson(res, 200, session);
+      return;
+    }
+
+    // Journal read for the Changes panel: after.json written by the
+    // harness journal per run. Token-gated like sessions above.
+    const journalMatch =
+      method === "GET" ? pathname.match(/^\/v1\/journal\/([^/]+)$/) : null;
+    if (journalMatch !== null) {
+      let runId = "";
+      try {
+        runId = decodeURIComponent(journalMatch[1] ?? "");
+      } catch {
+        sendError(res, 404, "journal_not_found", "No journal record for this run.");
+        return;
+      }
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runId)) {
+        sendError(res, 404, "journal_not_found", "No journal record for this run.");
+        return;
+      }
+      const journalPath = path.join(path.dirname(config.sessionsDir), "journal", runId, "after.json");
+      try {
+        const info = await stat(journalPath);
+        if (!info.isFile() || info.size > 5 * 1024 * 1024) throw new Error("bad journal file");
+        const parsed = JSON.parse(await readFile(journalPath, "utf8")) as Record<string, unknown>;
+        sendJson(res, 200, {
+          runId,
+          ts: typeof parsed["ts"] === "string" ? parsed["ts"] : null,
+          changes: Array.isArray(parsed["changes"]) ? parsed["changes"] : [],
+          protectedTouched: typeof parsed["protectedTouched"] === "number" ? parsed["protectedTouched"] : 0,
+        });
+      } catch {
+        sendError(res, 404, "journal_not_found", "No journal record for this run.");
+      }
       return;
     }
 

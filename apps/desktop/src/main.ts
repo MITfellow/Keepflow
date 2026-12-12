@@ -38,6 +38,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  ipcMain,
   Menu,
   nativeImage,
   shell,
@@ -47,6 +48,7 @@ import {
 
 import {
   isAllowedNavigation,
+  isDesktopWindowAction,
   isExternalHttpsUrl,
   parseSavedWindowState,
   resolveCoreSpawn,
@@ -65,6 +67,18 @@ const HEALTH_WAIT_TIMEOUT_MS = 10_000;
 const HEALTH_POLL_INTERVAL_MS = 250;
 const HEALTH_PROBE_TIMEOUT_MS = 750;
 const WINDOW_STATE_SAVE_DEBOUNCE_MS = 500;
+
+/** Default window title; the page title replaces it live via `page-title-updated`. */
+const DEFAULT_WINDOW_TITLE = "AgentStore Desktop";
+
+/**
+ * BrowserWindow `backgroundColor`, matching the Local Core shell's
+ * `--paper` token (`services/local-core/src/ui.ts`, APP_CSS `:root`
+ * `--paper: #ffffff;`) so the pre-paint window matches the shell
+ * surface instead of flashing the Electron default. Hardcoded here
+ * because main.ts must not import the shell CSS at runtime.
+ */
+const WINDOW_BACKGROUND_COLOR = "#ffffff";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -323,29 +337,53 @@ async function createWindow(
     return;
   }
   const bounds = initialWindowBounds ?? resolveInitialBounds(null);
-  const win = new BrowserWindow({
-    ...(bounds.x !== undefined ? { x: bounds.x } : {}),
-    ...(bounds.y !== undefined ? { y: bounds.y } : {}),
-    width: bounds.width,
-    height: bounds.height,
-    minWidth: bounds.minWidth,
-    minHeight: bounds.minHeight,
-    title: "AgentStore Desktop",
-    ...(iconPath !== null ? { icon: iconPath } : {}),
-    show: false,
-    autoHideMenuBar: false,
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-      preload: path.join(__dirname, "preload.js"),
-      additionalArguments: [
-        `--agentstore-version=${app.getVersion()}`,
-        `--agentstore-core-url=${coreUrl}`,
-        ...(loadedCoreToken !== null ? [`--agentstore-core-token=${loadedCoreToken}`] : []),
-      ],
-    },
-  });
+  // backgroundMaterial (win32, Electron 32+): try "mica", then "acrylic",
+  // then no material key (plain). Options are declarative — a build/OS
+  // that does not support a material is expected to ignore it, but the
+  // try/catch retry guarantees an unsupported value can never strand
+  // the app without a window. Non-win32 never sends the key.
+  const backgroundMaterials: readonly ("mica" | "acrylic")[] =
+    process.platform === "win32" ? ["mica", "acrylic"] : [];
+  let win: BrowserWindow | null = null;
+  let lastWindowError: unknown = null;
+  for (const material of [...backgroundMaterials, undefined] as const) {
+    try {
+      win = new BrowserWindow({
+        ...(bounds.x !== undefined ? { x: bounds.x } : {}),
+        ...(bounds.y !== undefined ? { y: bounds.y } : {}),
+        width: bounds.width,
+        height: bounds.height,
+        minWidth: bounds.minWidth,
+        minHeight: bounds.minHeight,
+        title: DEFAULT_WINDOW_TITLE,
+        ...(iconPath !== null ? { icon: iconPath } : {}),
+        backgroundColor: WINDOW_BACKGROUND_COLOR,
+        ...(material !== undefined ? { backgroundMaterial: material } : {}),
+        show: false,
+        autoHideMenuBar: false,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          preload: path.join(__dirname, "preload.js"),
+          additionalArguments: [
+            `--agentstore-version=${app.getVersion()}`,
+            `--agentstore-core-url=${coreUrl}`,
+            ...(loadedCoreToken !== null ? [`--agentstore-core-token=${loadedCoreToken}`] : []),
+          ],
+        },
+      });
+      break;
+    } catch (err: unknown) {
+      lastWindowError = err;
+      win = null;
+    }
+  }
+  if (win === null) {
+    throw lastWindowError instanceof Error
+      ? lastWindowError
+      : new Error("failed to create BrowserWindow");
+  }
   mainWindow = win;
 
   const { session } = win.webContents;
@@ -369,6 +407,14 @@ async function createWindow(
   });
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription) => {
     console.error(`page load failed code=${errorCode} ${errorDescription}`);
+  });
+  win.webContents.on("page-title-updated", (event, title) => {
+    // Window title follows the page title live; a blank page title
+    // falls back to the default instead of leaving an empty title bar.
+    event.preventDefault();
+    if (win.isDestroyed()) return;
+    const trimmedTitle = title.trim();
+    win.setTitle(trimmedTitle.length > 0 ? trimmedTitle : DEFAULT_WINDOW_TITLE);
   });
 
   win.once("ready-to-show", () => {
@@ -421,6 +467,37 @@ async function start(): Promise<void> {
   const { coreUrl, healthUrl } = target;
   const coreOrigin = new URL(coreUrl).origin;
   coreUrlForAbout = coreUrl;
+
+  // Window-controls bridge (preload windowControls): sender must be the
+  // main window's webContents on the core origin; action allowlisted.
+  // Invalid sender/action resolves false (preload also fails soft).
+  ipcMain.handle("desktop-window", async (event, action: unknown): Promise<boolean> => {
+    try {
+      const win = mainWindow;
+      if (win === null || win.isDestroyed() || event.sender !== win.webContents) return false;
+      const frameUrl = event.senderFrame?.url;
+      if (frameUrl && new URL(frameUrl).origin !== coreOrigin) return false;
+      if (!isDesktopWindowAction(action)) return false;
+      switch (action) {
+        case "minimize":
+          win.minimize();
+          return !win.isDestroyed();
+        case "toggle-maximize":
+          if (win.isMaximized()) win.unmaximize();
+          else win.maximize();
+          return !win.isDestroyed();
+        case "close":
+          win.close();
+          return true;
+        case "is-maximized":
+          return win.isMaximized();
+        default:
+          return false;
+      }
+    } catch {
+      return false;
+    }
+  });
 
   let healthy = await probeCore(healthUrl);
   if (healthy) {
