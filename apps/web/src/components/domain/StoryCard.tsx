@@ -44,7 +44,7 @@ export function StoryCard({
             className="absolute inset-0 opacity-25"
           />
           <div className="relative">
-            <p className="type-caption eyebrow-caps">{story.label}</p>
+            <p className="type-caption font-medium">{story.label}</p>
             <h2 className="type-display mt-2 max-w-2xl">{story.title}</h2>
             <p className="type-subhead mt-2 max-w-xl">{story.subtitle}</p>
           </div>
@@ -64,8 +64,8 @@ export function StoryCard({
       >
         <AgentArt seed={story.slug} hue={story.hue} className="h-16 w-16 shrink-0 rounded-md" />
         <div className="min-w-0">
-          <p className="type-caption eyebrow-caps text-ink-2">{story.label}</p>
-          <h3 className="type-headline mt-0.5 line-clamp-2">{story.title}</h3>
+          <p className="type-caption font-medium text-ink-2">{story.label}</p>
+          <h3 className="type-headline mt-0.5 line-clamp-2 [overflow-wrap:anywhere]">{story.title}</h3>
           <p className="type-subhead line-clamp-1 text-ink-2">{story.subtitle}</p>
         </div>
       </Link>
@@ -91,8 +91,8 @@ export function StoryCard({
           )}
         />
       </motion.div>
-      <p className="type-caption eyebrow-caps mt-3 text-ink-2">{story.label}</p>
-      <h3 className="type-title-3 mt-1 line-clamp-2">{story.title}</h3>
+      <p className="type-caption mt-3 font-medium text-ink-2">{story.label}</p>
+      <h3 className="type-title-3 mt-1 line-clamp-2 [overflow-wrap:anywhere]">{story.title}</h3>
       <p className="type-subhead mt-1 line-clamp-2 text-ink-2">{story.subtitle}</p>
     </Link>
   );

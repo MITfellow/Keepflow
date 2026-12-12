@@ -55,10 +55,10 @@ export function AgentCard({
       </div>
       <div className="pointer-events-none px-5 pt-4 pb-20">
         {label ? (
-          <p className="type-caption eyebrow-caps text-ink-2">{label}</p>
+          <p className="type-caption font-medium text-ink-2">{label}</p>
         ) : null}
-        <h3 className="type-title-1 mt-1">{agent.name}</h3>
-        <p className="type-subhead mt-1 line-clamp-2 text-ink-2">{agent.tagline}</p>
+        <h3 className="type-title-1 mt-1 line-clamp-2 [overflow-wrap:anywhere]">{agent.name}</h3>
+        <p className="type-subhead mt-1 line-clamp-2 [overflow-wrap:anywhere] text-ink-2">{agent.tagline}</p>
       </div>
       <div
         className="absolute right-3 bottom-3 left-3 flex items-center gap-3 rounded-lg bg-bar px-3 py-2 shadow-e1 backdrop-blur-xl"

@@ -58,7 +58,7 @@ export function TrustBadge({
     <Tooltip label={explanation}>
       <span
         tabIndex={0}
-        className="inline-flex items-center gap-1.5 rounded-pill bg-surface-2 px-2.5 py-1 type-footnote font-medium text-ink focus-visible:outline-2 focus-visible:outline-accent"
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-pill bg-surface-2 px-3 py-1 type-footnote font-medium text-ink focus-visible:outline-2 focus-visible:outline-accent"
       >
         <span aria-hidden className="text-ink-2">{icon}</span>
         {label}
@@ -97,9 +97,9 @@ export function StatsStrip({ cells }: { cells: StatCell[] }) {
           )}
         >
           <span className="type-caption text-ink-2">{cell.label}</span>
-          <span className="type-title-3 mt-0.5 tabular-nums">{cell.value}</span>
+          <span className="type-title-3 mt-0.5 [overflow-wrap:anywhere] tabular-nums">{cell.value}</span>
           {cell.sub ? (
-            <span className="type-caption text-ink-2">{cell.sub}</span>
+            <span className="type-caption [overflow-wrap:anywhere] text-ink-2">{cell.sub}</span>
           ) : null}
         </div>
       ))}

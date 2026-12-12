@@ -51,7 +51,7 @@ export default function VersionsPage() {
       <div className="flex items-center gap-4">
         <AgentAvatar agentId={a.avatarSeed} size={64} className="shrink-0" />
         <div className="min-w-0">
-          <h2 className="type-title-2 truncate">{a.name}</h2>
+          <h2 className="type-title-2 [overflow-wrap:anywhere]">{a.name}</h2>
           <p className="type-subhead text-ink-2">Published versions are immutable. Changes ship as new versions.</p>
         </div>
       </div>
@@ -59,24 +59,26 @@ export default function VersionsPage() {
         <ol className="mt-8 divide-y divide-line border-y border-line">
           {a.versions.map((v) => (
             <li key={v.version} className="py-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="type-title-3 tabular-nums">Version {v.version}</span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="type-title-3 [overflow-wrap:anywhere] tabular-nums">Version {v.version}</span>
                 {v.current ? (
-                  <span className="rounded-pill bg-ink px-2 py-0.5 type-caption font-semibold text-bg">Current</span>
+                  <span className="shrink-0 rounded-pill bg-ink px-2 py-0.5 type-caption font-semibold text-bg">Current</span>
                 ) : null}
-                <span className="type-footnote ml-auto text-ink-2" title={formatExactDate(v.publishedAt)}>
-                  {formatRelative(v.publishedAt)}
+                <span className="type-footnote ml-auto text-right text-ink-2 tabular-nums">
+                  Published {formatExactDate(v.publishedAt)} · {formatRelative(v.publishedAt)}
                 </span>
               </div>
-              <p className="type-body mt-1.5 max-w-2xl text-ink-2">{v.changelog}</p>
+              <p className="type-body mt-1.5 max-w-2xl [overflow-wrap:anywhere] text-ink-2">{v.changelog}</p>
             </li>
           ))}
         </ol>
       ) : (
-        <p className="type-subhead mt-8 text-ink-2">No published versions yet.</p>
+        <p className="type-subhead mt-8 rounded-lg border border-line bg-surface-2 px-4 py-3 text-ink-2">
+          No published versions yet.
+        </p>
       )}
-      <p className="type-subhead mt-5">
-        <Link href={`/agents/${a.slug}`} className="font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+      <p className="type-subhead mt-4">
+        <Link href={`/agents/${a.slug}`} className="inline-flex min-h-11 items-center font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
           Back to agent overview
         </Link>
       </p>

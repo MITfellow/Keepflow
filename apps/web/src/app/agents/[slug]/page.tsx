@@ -295,6 +295,43 @@ export default function AgentDetailPage() {
     .slice(0, 6);
   const oftenTogether = list.filter((x) => x.id !== a.id).sort((x, y) => y.ratingCount - x.ratingCount).slice(0, 6);
 
+  // "Before you install" summary: only values the data model provides,
+  // each with its sample size or an honest "not enough yet".
+  const retentionText =
+    a.dataHandling.retention === "none"
+      ? "No retention period"
+      : a.dataHandling.retention === "30d"
+        ? "Kept for 30 days"
+        : "Kept indefinitely";
+  const dataPracticesText = `${retentionText}. ${
+    a.dataHandling.thirdPartySharing
+      ? `Shared with ${(a.dataHandling.sharedWith ?? []).join(", ") || "third parties"}.`
+      : "Not shared with third parties."
+  } ${a.dataHandling.usedForTraining ? "May be used to train models." : "Not used to train models."}`;
+  const trackRecordText =
+    a.successRate !== null && a.successSample >= 20
+      ? `${a.successRate.toFixed(0)}% of ${formatNumber(a.successSample)} measured runs succeeded`
+      : `Not enough runs yet to publish a rate (${formatNumber(a.successSample)} ${a.successSample === 1 ? "run" : "runs"} so far)`;
+  const priceText =
+    a.trialRunsLeft !== null && a.trialRunsLeft > 0
+      ? `${a.pricing.displayText} · includes ${a.trialRunsLeft} free trial ${a.trialRunsLeft === 1 ? "run" : "runs"}`
+      : a.costPerTaskMinor !== null
+        ? `${a.pricing.displayText} · typical cost ${formatMoney(a.costPerTaskMinor, a.pricing.currency ?? "USD")} per task`
+        : a.pricing.displayText;
+  const trustRows: Array<{ label: string; value: string }> = [
+    {
+      label: "Publisher",
+      value: a.publisher.verified
+        ? `${a.publisher.name} — verified by AgentStore`
+        : `${a.publisher.name} — not verified by AgentStore`,
+    },
+    { label: "Price", value: priceText },
+    { label: "Permissions", value: summarizePermissions(a.permissions) },
+    { label: "Your data", value: dataPracticesText },
+    { label: "Track record", value: trackRecordText },
+    { label: "Current version", value: `Version ${a.version} · updated ${formatRelative(a.updatedAt)}` },
+  ];
+
   const menuItem =
     "flex h-9 items-center gap-2.5 rounded-md px-3 type-subhead text-ink outline-none data-[highlighted]:bg-surface-2";
 
@@ -314,9 +351,18 @@ export default function AgentDetailPage() {
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <AgentAvatar agentId={a.avatarSeed} size={28} className="shrink-0" />
-          <span className="type-headline min-w-0 truncate">{a.name}</span>
+          <span className="flex min-w-0 flex-col">
+            <span className="type-headline truncate">{a.name}</span>
+            <span className="type-footnote hidden truncate text-ink-2 sm:block">{a.pricing.displayText}</span>
+          </span>
         </div>
-        <AddButton agentId={a.id} idleLabel={idleLabelFor(a)} reserveLabel="Join Waitlist" size="small" onAdd={openAdd} onOpen={() => router.push(`/runs/new?agent=${a.slug}`)} />
+        {a.suspended ? (
+          <Button variant="tonal" size="small" disabled>
+            Unavailable
+          </Button>
+        ) : (
+          <AddButton agentId={a.id} idleLabel={idleLabelFor(a)} reserveLabel="Join Waitlist" size="medium" onAdd={openAdd} onOpen={() => router.push(`/runs/new?agent=${a.slug}`)} />
+        )}
       </div>
 
       {/* 1. Header band */}
@@ -326,7 +372,7 @@ export default function AgentDetailPage() {
           <h1 className="type-large-title">{a.name}</h1>
           <p className="type-body mt-1 text-ink-2">{a.tagline}</p>
           <p className="type-subhead mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1">
-            <Link href={`/publishers/${a.publisher.slug}`} className="max-w-full min-w-0 truncate font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+            <Link href={`/publishers/${a.publisher.slug}`} className="max-w-full min-w-0 [overflow-wrap:anywhere] font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
               {a.publisher.name}
             </Link>
             {a.publisher.verified ? (
@@ -427,7 +473,37 @@ export default function AgentDetailPage() {
         </div>
       ) : null}
 
-      {/* 2. Stats */}
+      {/* Before you install — trust essentials, scannable in seconds */}
+      <section aria-label="Before you install" className="mt-6 rounded-lg border border-line bg-surface-2 p-4 md:p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 className="type-title-3">Before you install</h2>
+          <p className="type-subhead text-ink-2">The essentials, in plain words.</p>
+        </div>
+        <dl className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2">
+          {trustRows.map((row) => (
+            <div key={row.label} className="min-w-0">
+              <dt className="type-caption font-medium text-ink-2">{row.label}</dt>
+              <dd className="type-subhead mt-0.5 font-medium [overflow-wrap:anywhere]">{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-4 flex flex-wrap gap-x-5">
+          <Link
+            href={`/agents/${a.slug}/permissions`}
+            className="type-subhead inline-flex min-h-11 items-center font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            {td("seeFullPermissions")}
+          </Link>
+          <Link
+            href={`/agents/${a.slug}/versions`}
+            className="type-subhead inline-flex min-h-11 items-center font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            {td("versionHistory")}
+          </Link>
+        </div>
+      </section>
+
+      {/* Stats */}
       <div className="mt-10 border-y border-line py-4">
         <StatsStrip cells={stats} />
       </div>
@@ -461,12 +537,12 @@ export default function AgentDetailPage() {
       {/* 6. Description */}
       <section aria-label="Description" className="mt-12 border-t border-line pt-10 md:mt-16 md:pt-12">
         <h2 className="type-title-2">{td("about")}</h2>
-        <p className={cn("type-body mt-3 max-w-3xl", !descOpen && "line-clamp-6")}>{a.description}</p>
+        <p className={cn("type-body mt-3 max-w-3xl [overflow-wrap:anywhere]", !descOpen && "line-clamp-6")}>{a.description}</p>
         <button
           type="button"
           onClick={() => setDescOpen((v) => !v)}
           aria-expanded={descOpen}
-          className="type-subhead mt-2 inline-flex items-center gap-1 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+          className="type-subhead mt-1 inline-flex min-h-11 items-center gap-1 font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
         >
           {descOpen ? "Show less" : "Read more"}
           <CaretDown size={14} className={cn("transition-transform duration-fast", descOpen && "rotate-180")} aria-hidden />
@@ -531,7 +607,7 @@ export default function AgentDetailPage() {
         </div>
         <Link
           href={`/agents/${a.slug}/permissions`}
-          className="type-subhead mt-3 inline-block font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+          className="type-subhead mt-2 inline-flex min-h-11 items-center font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
         >
           {td("seeFullPermissions")}
         </Link>
@@ -622,7 +698,7 @@ export default function AgentDetailPage() {
                 onClick={() => setSampleOpen(true)}
                 className="rounded-lg border border-line p-4 text-left transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
               >
-                <span className="type-headline block line-clamp-2">{task}</span>
+                <span className="type-headline block line-clamp-2 [overflow-wrap:anywhere]">{task}</span>
                 <span className="type-footnote mt-2 block text-ink-2 tabular-nums">
                   {steps} steps · {mins} min · {formatMoney(cost, a.pricing.currency ?? "USD")}
                 </span>
@@ -639,10 +715,13 @@ export default function AgentDetailPage() {
           <span className="font-semibold">Version {a.version}</span>{" "}
           <span className="text-ink-2">· {formatRelative(a.updatedAt)}</span>
         </p>
-        <p className="type-body mt-1 max-w-2xl">{a.versions.find((v) => v.current)?.changelog}</p>
+        <p className="type-body mt-1 max-w-2xl [overflow-wrap:anywhere]">{a.versions.find((v) => v.current)?.changelog}</p>
+        <p className="type-subhead mt-2 max-w-2xl text-ink-2">
+          Published versions cannot be edited. Changes ship as a new version and pass review again.
+        </p>
         <Link
           href={`/agents/${a.slug}/versions`}
-          className="type-subhead mt-2 inline-block font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
+          className="type-subhead mt-1 inline-flex min-h-11 items-center font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent"
         >
           {td("versionHistory")}
         </Link>
@@ -885,7 +964,7 @@ export default function AgentDetailPage() {
                 ["other", "Something else"],
               ] as const
             ).map(([v, label]) => (
-              <label key={v} className="flex items-center gap-3">
+              <label key={v} className="flex min-h-11 items-center gap-3">
                 <input
                   type="radio"
                   name="report-reason"

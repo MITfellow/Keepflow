@@ -73,9 +73,9 @@ export default function AgentReviewsPage() {
             <AgentAvatar agentId={a.avatarSeed} size={64} />
           </Link>
           <div className="min-w-0 flex-1">
-            <h2 className="type-title-2 truncate">{a.name}</h2>
-            <p className="type-subhead truncate text-ink-2">{a.tagline}</p>
-            <Link href={`/agents/${a.slug}`} className="type-subhead mt-0.5 inline-block font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
+            <h2 className="type-title-2 [overflow-wrap:anywhere]">{a.name}</h2>
+            <p className="type-subhead line-clamp-2 [overflow-wrap:anywhere] text-ink-2">{a.tagline}</p>
+            <Link href={`/agents/${a.slug}`} className="type-subhead inline-flex min-h-11 items-center font-medium text-accent-text focus-visible:outline-2 focus-visible:outline-accent">
               Back to agent overview
             </Link>
           </div>

@@ -131,7 +131,9 @@ export default function AgentsPage() {
               ))}
         </Shelf>
       ) : (
-        <p className="type-subhead text-ink-2">No agents yet.</p>
+        <p className="type-subhead rounded-lg border border-line bg-surface-2 px-4 py-3 text-ink-2">
+          No agents yet. Check back soon.
+        </p>
       )}
 
       {/* Browse by use case — two chip rows */}
@@ -140,8 +142,12 @@ export default function AgentsPage() {
         {categories.length > 0 ? (
           <div className="shelf-scroll -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
             {categories.slice(0, 8).map((c) => (
-              <Link key={c} href={`/agents/categories/${encodeURIComponent(c.toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`} className="shrink-0">
-                <Chip selected={false}>{c}</Chip>
+              <Link
+                key={c}
+                href={`/agents/categories/${encodeURIComponent(c.toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`}
+                className="inline-flex min-h-11 shrink-0 items-center rounded-pill bg-surface-2 px-4 type-subhead font-medium whitespace-nowrap transition-colors duration-fast hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                {c}
               </Link>
             ))}
           </div>
@@ -149,8 +155,12 @@ export default function AgentsPage() {
         {categories.length > 8 ? (
           <div className="shelf-scroll -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 pb-1 md:-mx-6 md:px-6 lg:-mx-10 lg:px-10">
             {categories.slice(8).map((c) => (
-              <Link key={c} href={`/agents/categories/${encodeURIComponent(c.toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`} className="shrink-0">
-                <Chip selected={false}>{c}</Chip>
+              <Link
+                key={c}
+                href={`/agents/categories/${encodeURIComponent(c.toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`}
+                className="inline-flex min-h-11 shrink-0 items-center rounded-pill bg-surface-2 px-4 type-subhead font-medium whitespace-nowrap transition-colors duration-fast hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                {c}
               </Link>
             ))}
           </div>
@@ -181,9 +191,14 @@ export default function AgentsPage() {
         />
       ) : filtering ? (
         <section aria-label="Filtered agents" className="mt-6">
-          <p className="type-subhead text-ink-2 tabular-nums">
-            {ta("agentsCount", { count: filtered.length })}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="type-subhead text-ink-2 tabular-nums">
+              {ta("agentsCount", { count: filtered.length })}
+            </p>
+            <Button variant="plain" size="small" onClick={() => setActive(new Set())}>
+              {ta("clearFilters")}
+            </Button>
+          </div>
           {filtered.length === 0 ? (
             <StateBlock
               icon={<Warning size={64} weight="light" aria-hidden />}

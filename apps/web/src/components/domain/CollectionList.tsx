@@ -11,7 +11,6 @@ import { StateBlock } from "@/components/ui/Feedback";
 import { useAgents } from "@/lib/api/hooks";
 import type { AgentSummary } from "@/lib/api/contract";
 import { formatNumber } from "@/lib/format";
-import { Chip } from "@/components/ui/Controls";
 import { cn } from "@/lib/cn";
 
 type SortKey = "relevance" | "rating" | "success_rate" | "newest" | "cheapest";
@@ -109,8 +108,16 @@ export function CollectionList({
             const slug = c.toLowerCase().replace(/[^a-z0-9]+/g, "-");
             const isActive = activeCategory === slug;
             return (
-              <Link key={c} href={`/agents/categories/${slug}`} className="shrink-0">
-                <Chip selected={isActive}>{c}</Chip>
+              <Link
+                key={c}
+                href={`/agents/categories/${slug}`}
+                aria-current={isActive ? "true" : undefined}
+                className={cn(
+                  "inline-flex min-h-11 shrink-0 items-center rounded-pill px-4 type-subhead font-medium whitespace-nowrap transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent",
+                  isActive ? "bg-ink text-bg" : "bg-surface-2 text-ink hover:bg-surface-3",
+                )}
+              >
+                {c}
               </Link>
             );
           })}
@@ -133,7 +140,7 @@ export function CollectionList({
                 <Skeleton className="h-4 w-1/3" />
                 <Skeleton className="h-4 w-2/3" />
               </div>
-              <Skeleton className="h-9 w-20 rounded-pill" />
+              <Skeleton className="h-11 w-20 rounded-pill" />
             </div>
           ))}
         </div>
@@ -155,6 +162,11 @@ export function CollectionList({
           ))}
         </div>
       )}
+      {shown.length > 0 && shown.length < items.length ? (
+        <p className="type-footnote mt-4 text-ink-2 tabular-nums">
+          Showing {formatNumber(shown.length)} of {formatNumber(items.length)} agents — keep scrolling for more.
+        </p>
+      ) : null}
       <div ref={sentinelRef} aria-hidden className="h-px" />
     </>
   );

@@ -53,8 +53,11 @@ export default function PermissionsPage() {
       <div className="flex items-center gap-4">
         <AgentAvatar agentId={a.avatarSeed} size={64} className="shrink-0" />
         <div className="min-w-0">
-          <h2 className="type-title-2 truncate">{a.name}</h2>
-          <p className="type-subhead truncate text-ink-2">by {a.publisher.name}</p>
+          <h2 className="type-title-2 [overflow-wrap:anywhere]">{a.name}</h2>
+          <p className="type-subhead text-ink-2 [overflow-wrap:anywhere]">
+            by {a.publisher.name}
+            {a.publisher.verified ? " · Verified by AgentStore" : " · Not verified by AgentStore"}
+          </p>
         </div>
       </div>
       <p className="type-body mt-5 max-w-2xl">{summarizePermissions(a.permissions)}</p>

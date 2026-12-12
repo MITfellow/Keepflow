@@ -10,6 +10,7 @@ import { AddButton } from "@/components/ui/AddButton";
 import { idleLabelFor } from "./AgentRow";
 import { useToast } from "@/components/ui/Feedback";
 import { useTranslations } from "next-intl";
+import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
 /**
@@ -64,6 +65,22 @@ export function TryIt({
         <p className="type-subhead">
           {td("sandboxBanner")}
         </p>
+        <ul className="type-footnote mt-2 flex flex-wrap gap-x-5 gap-y-1 text-ink-2">
+          <li>
+            Runs on sample data only — your prompt is not sent to your accounts.
+          </li>
+          <li>
+            Price: <span className="font-medium text-ink">{agent.pricing.displayText}</span>
+          </li>
+          {agent.costPerTaskMinor !== null ? (
+            <li>
+              Typical cost per task:{" "}
+              <span className="font-medium text-ink tabular-nums">
+                {formatMoney(agent.costPerTaskMinor, agent.pricing.currency ?? "USD")}
+              </span>
+            </li>
+          ) : null}
+        </ul>
       </div>
 
       <div className="mt-4 rounded-lg border border-line p-4">
@@ -95,10 +112,11 @@ export function TryIt({
                 <button
                   key={s}
                   type="button"
+                  disabled={starting}
                   onClick={() => void start(s)}
-                  className="inline-flex min-h-11 max-w-full items-center rounded-pill bg-surface-2 px-4 py-2 text-left type-subhead transition-colors duration-fast hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent"
+                  className="inline-flex min-h-11 max-w-full items-center rounded-pill bg-surface-2 px-4 py-2 text-left type-subhead transition-colors duration-fast hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40"
                 >
-                  <span className="min-w-0">{s}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{s}</span>
                 </button>
               ))}
             </div>
@@ -117,11 +135,13 @@ export function TryIt({
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder="Describe a task to try…"
-                className="h-11 flex-1 rounded-md bg-surface-2 px-3 type-body placeholder:text-ink-3 focus:outline-none focus:ring-2 focus:ring-accent"
+                aria-describedby={starting ? "try-starting" : undefined}
+                className="h-11 min-w-0 flex-1 rounded-md bg-surface-2 px-3 type-body placeholder:text-ink-3 focus:outline-none focus:ring-2 focus:ring-accent"
               />
               <button
                 type="submit"
                 disabled={starting || !prompt.trim()}
+                aria-busy={starting || undefined}
                 aria-label="Run trial"
                 className={cn(
                   "flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-opacity focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40",
@@ -130,6 +150,11 @@ export function TryIt({
                 <PaperPlaneTilt size={18} weight="fill" aria-hidden />
               </button>
             </form>
+            {starting ? (
+              <p id="try-starting" role="status" className="type-footnote text-ink-2">
+                Starting trial run…
+              </p>
+            ) : null}
             {total > 0 ? (
               <p className="type-footnote text-ink-2">
                 {td("trialsLeft", { left, total })}

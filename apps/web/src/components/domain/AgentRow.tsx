@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Star } from "phosphor-react";
+import { ShieldCheck, Star } from "phosphor-react";
 import type { AgentSummary } from "@/lib/api/contract";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { AddButton } from "@/components/ui/AddButton";
@@ -48,26 +48,58 @@ export function AgentRow({
 }) {
   const [installOpen, setInstallOpen] = React.useState(false);
   const { toast } = useToast();
+  // Meta parts are only added when the data exists, so separators never
+  // dangle. "Verified" means the publisher passed AgentStore's checks —
+  // it is separate from being listed or rated.
+  const meta: Array<{ key: string; node: React.ReactNode }> = [];
+  if (agent.rating !== null) {
+    meta.push({
+      key: "rating",
+      node: (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <Star size={12} weight="fill" aria-hidden className="text-ink" />
+          <span className="tabular-nums">{formatRating(agent.rating)}</span>
+          <span aria-hidden>·</span>
+          <span className="tabular-nums">{formatCount(agent.ratingCount)}</span>
+        </span>
+      ),
+    });
+  }
+  if (agent.categories[0]) {
+    meta.push({
+      key: "category",
+      node: <span className="min-w-0 truncate">{agent.categories[0]}</span>,
+    });
+  }
+  if (agent.publisher.verified) {
+    meta.push({
+      key: "verified",
+      node: (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <ShieldCheck size={13} weight="fill" aria-hidden className="text-accent-text" />
+          Verified
+        </span>
+      ),
+    });
+  }
+  meta.push({
+    key: "price",
+    node: <span className="shrink-0">{agent.pricing.displayText}</span>,
+  });
   return (
     <div className={cn("group relative", className)}>
       <div className="row-min-h flex items-center gap-4 py-3">
-        <AgentAvatar agentId={agent.avatarSeed} size={64} />
+        <AgentAvatar agentId={agent.avatarSeed} size={64} className="shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="type-headline truncate">{agent.name}</p>
-          <p className="type-subhead row-tagline line-clamp-2 text-ink-2">{agent.tagline}</p>
-          <p className="type-footnote flex items-center gap-1 text-ink-2">
-            {agent.rating !== null ? (
-              <span className="inline-flex shrink-0 items-center gap-1">
-                <Star size={12} weight="fill" aria-hidden className="text-ink" />
-                <span className="tabular-nums">{formatRating(agent.rating)}</span>
-                <span aria-hidden>·</span>
-                <span className="tabular-nums">{formatCount(agent.ratingCount)}</span>
-                <span aria-hidden>·</span>
-              </span>
-            ) : null}
-            <span className="min-w-0 truncate">{agent.categories[0]}</span>
-            <span aria-hidden className="shrink-0">·</span>
-            <span className="shrink-0">{agent.pricing.displayText}</span>
+          <p className="type-subhead row-tagline line-clamp-2 [overflow-wrap:anywhere] text-ink-2">{agent.tagline}</p>
+          <p className="type-footnote flex flex-wrap items-center gap-1 text-ink-2">
+            {meta.map((part, i) => (
+              <React.Fragment key={part.key}>
+                {i > 0 ? <span aria-hidden className="shrink-0">·</span> : null}
+                {part.node}
+              </React.Fragment>
+            ))}
           </p>
         </div>
         <div className="relative z-10 shrink-0">

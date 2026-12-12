@@ -1,5 +1,7 @@
 "use client";
 
+import * as React from "react";
+import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { Warning } from "phosphor-react";
 import { PageHeader } from "@/components/shell/AppShell";
@@ -37,10 +39,19 @@ function RowsSkeleton() {
             <Skeleton className="h-4 w-1/3" />
             <Skeleton className="h-4 w-2/3" />
           </div>
-          <Skeleton className="h-9 w-20 rounded-pill" />
+          <Skeleton className="h-11 w-20 rounded-pill" />
         </div>
       ))}
     </div>
+  );
+}
+
+/** Quiet empty note used for every shelf with no items yet. */
+function EmptyNote({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="type-subhead rounded-lg border border-line bg-surface-2 px-4 py-3 text-ink-2">
+      {children}
+    </p>
   );
 }
 
@@ -112,9 +123,16 @@ export default function DiscoverPage() {
         ) : hero ? (
           <StoryCard story={hero} variant="hero" />
         ) : (
-          <p className="type-subhead py-6 text-ink-2">No featured story today — browse the agents below.</p>
+          <EmptyNote>No featured story today — browse the agents below.</EmptyNote>
         )}
       </section>
+
+      {/* Primary browse action (search lives in the shell header) */}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button asChild variant="tonal">
+          <Link href="/agents">Browse all agents</Link>
+        </Button>
+      </div>
 
       {/* 2. Our Favorites */}
       <section className="mt-12 md:mt-16" aria-label={d("ourFavorites")}>
@@ -127,7 +145,7 @@ export default function DiscoverPage() {
           favorites.length > 0 ? (
             <RowShelf label={d("ourFavorites")} agents={favorites} />
           ) : (
-            <p className="type-subhead text-ink-2">No favorites yet.</p>
+            <EmptyNote>No favorites yet.</EmptyNote>
           )
         )}
       </section>
@@ -145,7 +163,7 @@ export default function DiscoverPage() {
               ))}
             </Shelf>
           ) : (
-            <p className="type-subhead text-ink-2">No guides yet.</p>
+            <EmptyNote>No guides yet.</EmptyNote>
           )
         )}
       </section>
@@ -165,7 +183,7 @@ export default function DiscoverPage() {
               ))}
             </Shelf>
           ) : (
-            <p className="type-subhead text-ink-2">No trending agents yet.</p>
+            <EmptyNote>No trending agents yet.</EmptyNote>
           )
         )}
       </section>
@@ -173,7 +191,7 @@ export default function DiscoverPage() {
       {/* 5. Collection */}
       <section className="mt-12 md:mt-16" aria-label={d("collectionTitle")}>
         <div className="rounded-xl border border-line bg-surface p-5 md:p-8">
-          <p className="type-caption eyebrow-caps text-ink-2">Collection</p>
+          <p className="type-subhead font-medium text-ink-2">Collection</p>
           <h2 className="type-title-2 mt-2">{d("collectionTitle")}</h2>
           <p className="type-subhead mt-1 text-ink-2">{d("collectionSub")}</p>
           <div className="mt-4">
@@ -186,7 +204,7 @@ export default function DiscoverPage() {
                 <AgentRow key={a.id} agent={a} showHairline={i < collection.length - 1} />
               ))
             ) : (
-              <p className="type-subhead text-ink-2">No agents to feature yet.</p>
+              <EmptyNote>No agents to feature yet.</EmptyNote>
             )}
           </div>
         </div>
@@ -218,7 +236,7 @@ export default function DiscoverPage() {
             shelf.data.length > 0 ? (
               <RowShelf label={shelf.title} agents={shelf.data} />
             ) : (
-              <p className="type-subhead text-ink-2">Nothing here yet.</p>
+              <EmptyNote>Nothing here yet.</EmptyNote>
             )
           )}
         </section>
