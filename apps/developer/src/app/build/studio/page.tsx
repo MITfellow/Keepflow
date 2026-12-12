@@ -45,6 +45,7 @@ import {
   type PlaygroundRunSummary,
 } from "@/lib/devApi";
 import { EmptyState } from "@/components/EmptyState";
+import { DesktopAvailabilityCard } from "./DesktopAvailabilityCard";
 
 const EDITABLE_STATES = new Set(["draft", "changes_requested"]);
 const DEFAULT_TASK =
@@ -1184,6 +1185,8 @@ export default function StudioPage() {
           happen without real model or tool calls; live test runs the
           published version for real.
         </p>
+
+        <DesktopAvailabilityCard />
 
         <div className="form-stack">
           <TextArea
