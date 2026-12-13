@@ -169,6 +169,21 @@ describe("home shell contract", () => {
     expect(html).toContain("Ask AgentStore anything");
     expect(html).not.toContain('<header class="site-header"');
 
+    // Codex Home nav: New chat / Search / Plugins / Automations, with
+    // the Threads search field moved out of the sidebar (Search opens it).
+    expect(html).toContain(">New chat</button>");
+    expect(html).toContain(">Search</button>");
+    expect(html).toContain(">Plugins</button>");
+    expect(html).toContain(">Automations</button>");
+    expect(html).not.toContain('id="dx-side-search"');
+
+    // Sidebar sections: Projects above Chats, and the under-composer strip.
+    const projectsIdx = html.indexOf(">Projects</h3>");
+    const chatsIdx = html.indexOf(">Chats</h3>");
+    expect(projectsIdx).toBeGreaterThanOrEqual(0);
+    expect(chatsIdx).toBeGreaterThan(projectsIdx);
+    expect(html).toContain('id="dx-composer-strip"');
+
     // sidebar-col wraps the tab-bar, and both precede the chat tab panel.
     const sidebarIdx = html.indexOf("sidebar-col");
     const tabBarIdx = html.indexOf("tab-bar");
@@ -203,10 +218,10 @@ describe("home shell contract", () => {
     const css = await rawRequest(core.port, { path: "/app.css" });
     expect(css.status).toBe(200);
     expect(
-      js.text.includes("What should we work on") ||
+      js.text.includes("What should we build in") ||
         js.text.includes("dxSetHomePrompt") ||
         (css.text.includes("dx-transcript-empty::after") &&
-          css.text.includes("What should we work on")),
+          css.text.includes("What should we build in")),
     ).toBe(true);
 
     // Home actions: dx-home-action event post-splice, or the static

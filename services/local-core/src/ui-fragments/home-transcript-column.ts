@@ -14,7 +14,8 @@
 const css = `.chat-main { width: 100%; }
 .chat-main:has(#chat-transcript-empty) .dx-transcript-wrap { flex: 1 1 auto; }
 .chat-main:has(#chat-transcript-empty) #chat-transcript { max-height: none; }
-.chat-main:has(#chat-transcript-empty) .home-suggestions { margin-bottom: 4vh; }
+.chat-main:has(#chat-transcript-empty) .home-suggestions { margin-bottom: clamp(96px, 16vh, 200px); }
+#chat-status-line:empty { display: none; }
 `;
 
 export const FRAGMENT = { id: "home-transcript-column", html: "", css, js: "" } as const;

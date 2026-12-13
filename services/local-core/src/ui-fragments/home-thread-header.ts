@@ -14,9 +14,15 @@
  * owned by ui.ts and is not restated here. No markup or script.
  */
 
-const css = `.thread-header { min-height: 40px; padding: 4px 0 8px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+const css = `.thread-header { min-height: 40px; padding: 4px 0 8px; border-bottom: 0; margin-bottom: 0; }
 .thread-header .thread-action-btn, .thread-header .thread-changes-btn { height: 32px; min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; flex: none; }
+.chat-pane:has(#chat-transcript-empty) #chat-stop,
+.chat-pane:has(#chat-transcript-empty) #chat-undo,
+.chat-pane:has(#chat-transcript-empty) #chat-close { display: none; }
 body.win-controls-visible .thread-header { padding-right: 148px; }
+@media (max-width: 860px) {
+  .thread-header .dx-header-pickers { flex: 1 1 100%; }
+}
 `;
 
 export const FRAGMENT = { id: "home-thread-header", html: "", css, js: "" } as const;

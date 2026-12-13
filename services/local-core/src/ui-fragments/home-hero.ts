@@ -14,12 +14,12 @@
  * non-string value resets the default "What should we work on?".
  */
 
-const html = `<p class="home-hero-prompt" id="home-prompt">What should we work on?</p>`;
+const html = `<p class="home-hero-prompt" id="home-prompt">What should we build in your project?</p>`;
 
-const css = `.home-hero-prompt { display:none; text-align:center; font-size:1.5rem; font-weight:600; letter-spacing:-0.01em; color:var(--ink,#1d1d1f); margin:0; padding:0 1rem; } .chat-main:has(#chat-transcript-empty) .home-hero-prompt { display:block; margin-top:auto; } .chat-main:has(#chat-transcript-empty) .dx-transcript-wrap { flex:0 0 auto !important; } .chat-main:has(#chat-transcript-empty) .dx-transcript-empty { display:none; } .chat-main:has(#chat-transcript-empty) #chat-transcript { min-height:2rem; } @media (max-width:560px){ .home-hero-prompt{font-size:1.25rem} }`;
+const css = `.home-hero-prompt { display:none; text-align:center; font-size:1.5rem; font-weight:600; letter-spacing:-0.01em; color:var(--ink,#1d1d1f); margin:0; padding:0 1rem; } .chat-main:has(#chat-transcript-empty) .home-hero-prompt { display:block; margin-top:auto; } .chat-main:has(#chat-transcript-empty) .dx-transcript-wrap { flex:0 0 auto !important; } .chat-main:has(#chat-transcript-empty) .dx-transcript-empty { display:none; } .chat-main:has(#chat-transcript-empty) #chat-transcript { min-height:2.5rem; } @media (max-width:560px){ .home-hero-prompt{font-size:1.25rem} }`;
 
 const js = `(function () {
-  var DEFAULT_TEXT = "What should we work on?";
+  var DEFAULT_TEXT = "What should we build in your project?";
   function dxSetHomePrompt(text) {
     if (typeof document === "undefined") return;
     var el = document.getElementById("home-prompt");

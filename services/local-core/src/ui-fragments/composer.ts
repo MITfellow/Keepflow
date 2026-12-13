@@ -89,31 +89,35 @@ const css = `.composer-anchor, .dx-composer-anchor { position: relative; }
 .dx-composer--drag-over { border-color: var(--accent, #0066cc); background: var(--accent-soft, #e8f1fb); }
 .dx-composer .field { margin: 0; }
 .dx-composer .field label.visually-hidden, .dx-composer .visually-hidden, .dx-composer .dx-composer-visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); border: 0; white-space: nowrap; }
-.dx-composer #chat-input { width: 100%; border: 0; border-radius: 12px; background: transparent; resize: vertical; font-size: 14px; line-height: 1.5; font-family: inherit; color: inherit; min-height: 36px; height: auto; padding: 4px 4px 8px; }
+.dx-composer #chat-input { display: block; width: 100%; border: 0; border-radius: 12px; background: transparent; resize: vertical; font-size: 14px; line-height: 1.5; font-family: inherit; color: inherit; min-height: 36px; height: auto; padding: 4px 4px 8px; }
 .dx-composer #chat-input::placeholder { color: var(--muted, #515154); }
-.dx-composer .chat-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.dx-composer .chat-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 0; }
 .dx-composer .chat-controls .field { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; margin: 0; }
-.dx-composer .chat-controls .field:has(#chat-agent-entry) { flex: 1 1 160px; }
-.dx-composer .chat-controls select, .dx-composer .chat-controls input { width: auto; min-width: 0; }
-.dx-composer-pill, .dx-composer #chat-mode, .dx-composer #chat-agent-select { height: 32px; min-height: 32px; font-size: 13px; line-height: 1.2; padding: 0 28px 0 12px; border-radius: 999px; background: var(--inset, #f5f5f7); border: 1px solid transparent; color: var(--ink, #1d1d1f); width: auto; flex: none; overflow: hidden; text-overflow: ellipsis; }
-.dx-composer #chat-mode { max-width: 190px; }
-.dx-composer #chat-agent-select { max-width: 220px; }
-.dx-composer #chat-agent-entry { height: 32px; min-height: 32px; font-size: 13px; line-height: 1.2; padding: 0 12px; border-radius: 999px; background: var(--inset, #f5f5f7); border: 1px solid transparent; color: var(--ink, #1d1d1f); flex: 1 1 160px; width: auto; }
-.dx-composer #chat-agent-entry::placeholder { color: var(--muted, #515154); }
+.dx-composer .chat-controls select { width: auto; min-width: 0; }
+.dx-composer-pill { height: 32px; min-height: 32px; font-size: 13px; line-height: 1.2; padding: 0 28px 0 12px; border-radius: 999px; background: var(--inset, #f5f5f7); border: 1px solid transparent; color: var(--ink, #1d1d1f); width: auto; flex: none; overflow: hidden; text-overflow: ellipsis; }
+.dx-composer #chat-mode, .dx-composer #chat-agent-select { height: 28px; min-height: 28px; font-size: 12.5px; line-height: 1.2; padding: 0 18px 0 0; border-radius: 0; background: transparent; border: 0; color: var(--ink, #1d1d1f); width: auto; flex: none; overflow: hidden; text-overflow: ellipsis; }
+.dx-composer #chat-mode { max-width: 180px; }
+.dx-composer #chat-agent-select { max-width: 180px; }
 .dx-composer-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 16px; margin-top: 2px; line-height: 1.4; }
 .dx-composer-hint, .dx-composer .dx-composer-hint { color: var(--muted, #515154); font-size: 11px; line-height: 1.4; }
 .dx-composer .chat-actions, .dx-composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
 .dx-composer .chat-actions [hidden] { display: none !important; }
-.dx-composer #chat-attach-button, .dx-composer-attach { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; margin-right: 0; border: 1px solid var(--border, #d2d2d7); border-radius: 50%; background: transparent; color: var(--ink, #1d1d1f); font-size: 18px; line-height: 1; cursor: pointer; }
-.dx-composer #chat-send, .dx-composer-send { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; margin-left: auto; border-radius: 50%; font-size: 16px; line-height: 1; cursor: pointer; }
+.dx-composer #chat-attach-button, .dx-composer-attach { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; margin-right: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted, #515154); font-size: 18px; line-height: 1; cursor: pointer; }
+.dx-composer #chat-attach-button:hover, .dx-composer-attach:hover { background: var(--inset, #f5f5f7); color: var(--ink, #1d1d1f); }
+.dx-composer #chat-send, .dx-composer-send { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; margin-left: auto; border-radius: 50%; font-size: 16px; line-height: 1; cursor: pointer; }
+.dx-composer #chat-send:disabled { background: var(--inset, #f5f5f7); color: var(--muted, #515154); border: 1px solid transparent; cursor: not-allowed; }
+.dx-composer #chat-send:disabled:hover { background: var(--inset, #f5f5f7); }
+:root[data-theme="dark"] .dx-composer #chat-send:disabled { background: #3a3a3f; color: #d1d1d6; }
 .dx-composer .chat-actions #chat-stop, .dx-composer .chat-actions #chat-undo, .dx-composer .chat-actions #chat-close, .dx-composer .chat-actions #chat-queue, .dx-composer .chat-actions #chat-steer { height: 32px; min-height: 32px; padding: 0 12px; font-size: 13px; line-height: 1.2; border-radius: 999px; background: var(--inset, #f5f5f7); border: 1px solid transparent; color: var(--ink, #1d1d1f); flex: 0 0 auto; cursor: pointer; }
-.dx-composer-bottom-row, .dx-composer-toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.dx-composer-bottom-row, .dx-composer-toolbar-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; margin-top: 8px; }
 .dx-composer-bottom-row .chat-controls, .dx-composer-bottom-row .chat-actions, .dx-composer-toolbar-row .chat-controls, .dx-composer-toolbar-row .chat-actions { display: contents; }
-.dx-composer-bottom-row .chat-controls .field, .dx-composer-toolbar-row .chat-controls .field { display: contents; }
+.dx-composer-bottom-row .chat-controls .field, .dx-composer-toolbar-row .chat-controls .field { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px; border: 1px solid var(--border, #d2d2d7); border-radius: 999px; background: transparent; flex: 0 0 auto; min-width: 0; }
+.dx-composer .dx-pill-icon { flex: 0 0 auto; color: var(--muted, #515154); }
+:root[data-theme="dark"] .dx-composer-bottom-row .chat-controls .field { border-color: rgba(255,255,255,0.12); }
+.dx-composer-bottom-row .chat-controls .field:focus-within { border-color: var(--border-strong, #86868b); }
+.dx-composer-bottom-row .field:has(#chat-mode), .dx-composer-toolbar-row .field:has(#chat-mode) { order: 2; }
+.dx-composer-bottom-row .field:has(#chat-agent-select), .dx-composer-toolbar-row .field:has(#chat-agent-select) { order: 3; }
 .dx-composer-bottom-row #chat-attach-button, .dx-composer-toolbar-row #chat-attach-button { order: 1; }
-.dx-composer-bottom-row #chat-agent-select, .dx-composer-toolbar-row #chat-agent-select { order: 2; }
-.dx-composer-bottom-row #chat-agent-entry, .dx-composer-toolbar-row #chat-agent-entry { order: 3; }
-.dx-composer-bottom-row #chat-mode, .dx-composer-toolbar-row #chat-mode { order: 4; }
 .dx-composer-bottom-row #chat-queue, .dx-composer-bottom-row #chat-steer, .dx-composer-bottom-row #chat-stop, .dx-composer-bottom-row #chat-undo, .dx-composer-bottom-row #chat-close, .dx-composer-toolbar-row #chat-queue, .dx-composer-toolbar-row #chat-steer, .dx-composer-toolbar-row #chat-stop, .dx-composer-toolbar-row #chat-undo, .dx-composer-toolbar-row #chat-close { order: 5; }
 .dx-composer-bottom-row #chat-send, .dx-composer-toolbar-row #chat-send { order: 6; }
 .dx-composer #chat-attach-note { margin: 4px 0 0; font-size: 11px; line-height: 1.4; }
@@ -140,7 +144,7 @@ const css = `.composer-anchor, .dx-composer-anchor { position: relative; }
 .composer-char-count, .dx-composer-char-count { margin: 0 0 0 auto; font-size: 11px; line-height: 1.4; color: var(--muted, #515154); }
 .dx-composer .composer-char-count, .dx-composer .dx-composer-char-count { margin: 0 0 0 auto; font-size: 11px; line-height: 1.4; color: var(--muted, #515154); }
 .composer-char-count--over, .dx-composer-char-count--over, .dx-composer .composer-char-count--over, .dx-composer .dx-composer-char-count--over { color: var(--danger-ink, #b3261e); font-weight: 600; }
-.composer-chip-remove:focus-visible, .dx-composer-chip-remove:focus-visible, .composer-paste-toggle:focus-visible, .dx-composer-paste-toggle:focus-visible, .dx-composer #chat-input:focus-visible, .dx-composer #chat-mode:focus-visible, .dx-composer #chat-agent-select:focus-visible, .dx-composer #chat-agent-entry:focus-visible, .dx-composer #chat-send:focus-visible, .dx-composer-send:focus-visible, .dx-composer #chat-attach-button:focus-visible, .dx-composer #chat-stop:focus-visible, .dx-composer #chat-undo:focus-visible, .dx-composer #chat-close:focus-visible, .dx-composer #chat-queue:focus-visible, .dx-composer #chat-steer:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+.composer-chip-remove:focus-visible, .dx-composer-chip-remove:focus-visible, .composer-paste-toggle:focus-visible, .dx-composer-paste-toggle:focus-visible, .dx-composer #chat-input:focus-visible, .dx-composer #chat-mode:focus-visible, .dx-composer #chat-agent-select:focus-visible, .dx-composer #chat-send:focus-visible, .dx-composer-send:focus-visible, .dx-composer #chat-attach-button:focus-visible, .dx-composer #chat-stop:focus-visible, .dx-composer #chat-undo:focus-visible, .dx-composer #chat-close:focus-visible, .dx-composer #chat-queue:focus-visible, .dx-composer #chat-steer:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
 `;
 
 const js = `"use strict";

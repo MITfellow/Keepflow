@@ -41,8 +41,6 @@ import { FRAGMENT as tasksActivityFragment } from "./ui-fragments/tasks-activity
 import { FRAGMENT as homeHeroFragment } from "./ui-fragments/home-hero.js";
 import { FRAGMENT as homeSuggestionsFragment } from "./ui-fragments/home-suggestions.js";
 import { FRAGMENT as homeSidebarNavFragment } from "./ui-fragments/home-sidebar-nav.js";
-import { FRAGMENT as homeSidebarBrandFragment } from "./ui-fragments/home-sidebar-brand.js";
-import { FRAGMENT as homeSidebarStatusFragment } from "./ui-fragments/home-sidebar-status.js";
 import { FRAGMENT as homeThreadHeaderFragment } from "./ui-fragments/home-thread-header.js";
 import { FRAGMENT as homeComposerShellFragment } from "./ui-fragments/home-composer-shell.js";
 import { FRAGMENT as homeTokenPanelFragment } from "./ui-fragments/home-token-panel.js";
@@ -67,22 +65,16 @@ export const SHELL_HTML = `<!doctype html>
 <a class="skip-link" href="#main">Skip to main content</a>
 <div class="app-frame">
   <div class="sidebar-col">
-    <div class="sidebar-brand">
-      <span class="brand-mark" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="2"/><circle cx="14" cy="14" r="3.5" fill="currentColor"/><path d="M14 5v4M14 19v4M5 14h4M19 14h4" stroke="currentColor" stroke-width="2"/></svg></span>
-      <h1 class="brand-name">AgentStore Desktop</h1>
-    </div>
+    <h1 class="visually-hidden">AgentStore Desktop</h1>
     <nav class="tab-bar" role="tablist" aria-label="Primary sections">
-      <button type="button" class="tab-button" data-tab="chat" aria-selected="true" aria-controls="tab-chat">Chat</button>
-      <button type="button" class="tab-button" data-tab="threads" aria-selected="false" aria-controls="tab-threads">Threads</button>
-      <button type="button" class="tab-button" data-tab="agents" aria-selected="false" aria-controls="tab-agents">Agents</button>
-      <button type="button" class="tab-button" data-tab="tasks" aria-selected="false" aria-controls="tab-tasks">Tasks</button>
-      <button type="button" class="tab-button" data-tab="settings" aria-selected="false" aria-controls="tab-settings">Settings</button>
+      <button type="button" role="tab" id="chat-new" class="tab-button" data-tab="chat" aria-selected="true" aria-controls="tab-chat"><svg class="tab-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M11.5 2.5l2 2-6.5 6.5H5V9l6.5-6.5z"/><path d="M3.5 13.5h9"/></svg>New chat</button>
+      <button type="button" role="tab" id="nav-search" class="tab-button" data-tab="threads" aria-selected="false" aria-controls="tab-threads"><svg class="tab-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14"/></svg>Search</button>
+      <button type="button" role="tab" class="tab-button" data-tab="agents" aria-selected="false" aria-controls="tab-agents"><svg class="tab-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>Plugins</button>
+      <button type="button" role="tab" class="tab-button" data-tab="tasks" aria-selected="false" aria-controls="tab-tasks"><svg class="tab-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.4 1.6"/></svg>Automations</button>
     </nav>
     ${sidebarFragment.html}
-    <div class="sidebar-status">
-      <span id="core-status-pill" class="status-pill" role="status" aria-live="polite">Core: checking…</span>
-      <span id="header-policy-chip" class="status-chip">Policy: unknown</span>
-      <span id="header-device-chip" class="status-chip">Device: unknown</span>
+    <div class="sidebar-bottom-nav" role="tablist" aria-label="Preferences">
+      <button type="button" role="tab" class="tab-button" data-tab="settings" aria-selected="false" aria-controls="tab-settings"><svg class="tab-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>Settings</button>
     </div>
   </div>
   <main class="shell" id="main" tabindex="-1">
@@ -103,15 +95,16 @@ export const SHELL_HTML = `<!doctype html>
   <section class="tab-panel" id="tab-chat" aria-labelledby="chat-heading">
     <h2 id="chat-heading" class="visually-hidden">Chat</h2>
     <div class="chat-layout">
-      <div class="chat-main">
+      <div class="chat-pane">
         <div class="thread-header">
           ${headerPickersFragment.html}
           <button type="button" id="chat-stop" class="button thread-action-btn">Stop</button>
           <button type="button" id="chat-undo" class="button thread-action-btn">Undo</button>
           <button type="button" id="chat-close" class="button thread-action-btn">Close chat</button>
-          <button type="button" id="chat-changes-toggle" class="button thread-changes-btn" aria-controls="chat-changes-panel" aria-expanded="false">Changes</button>
+          <button type="button" id="chat-changes-toggle" class="button thread-changes-btn" aria-controls="chat-changes-panel" aria-expanded="false"><svg class="thread-action-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><circle cx="4" cy="3.6" r="1.5"/><circle cx="4" cy="12.4" r="1.5"/><circle cx="12" cy="6" r="1.5"/><path d="M4 5.1v5.8M12 7.5c0 3-5 1.4-7.1 3.4"/></svg>Changes</button>
         </div>
-        <p id="chat-status-line" class="thread-status" role="status" aria-live="polite">Start a new chat or pick one from the list.</p>
+        <div class="chat-main">
+        <p id="chat-status-line" class="thread-status" role="status" aria-live="polite"></p>
         ${homeHeroFragment.html}
         <div class="dx-transcript-wrap">
           <div id="chat-transcript" class="chat-transcript dx-transcript" role="log" aria-label="Chat transcript" tabindex="0"><p id="chat-transcript-empty" class="dx-transcript-empty">No messages yet.</p></div>
@@ -121,31 +114,29 @@ export const SHELL_HTML = `<!doctype html>
         <form id="chat-form" class="dx-composer">
           <div class="field">
             <label for="chat-input" class="visually-hidden">Message</label>
-            <textarea id="chat-input" name="message" rows="1" maxlength="10000" placeholder="Ask AgentStore anything. @ to mention an agent"></textarea>
+            <textarea id="chat-input" name="message" rows="1" maxlength="10000" placeholder="Ask AgentStore anything. @ to use agents or files"></textarea>
           </div>
           ${composerFragment.html}
           <input type="file" id="chat-attach" multiple hidden>
           <p id="chat-attach-note" class="fine-print" role="status" aria-live="polite"></p>
           <div class="dx-composer-bottom-row">
-            <button type="button" id="chat-attach-button" class="button" aria-label="Attach files" title="Attach files">+</button>
+            <button type="button" id="chat-attach-button" class="button dx-attach" aria-label="Attach files" title="Attach files">+</button>
             <div class="chat-controls">
-              <div class="field">
-                <label for="chat-agent-select" class="visually-hidden">Agent</label>
-                <select id="chat-agent-select"><option value="" selected>Default agent (flagship)</option></select>
-              </div>
-              <div class="field">
-                <label for="chat-agent-entry" class="visually-hidden">Agent entry</label>
-                <input id="chat-agent-entry" type="text" maxlength="500" placeholder="Agent entry path (blank = default flagship)">
-              </div>
-              <div class="field">
+              <div class="field dx-pill">
+                <svg class="dx-pill-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><path d="M8 1.8l5 2v3.6c0 3-2.1 5.4-5 6.8-2.9-1.4-5-3.8-5-6.8V3.8l5-2z"/></svg>
                 <label for="chat-mode" class="visually-hidden">Mode</label>
                 <select id="chat-mode">
-                  <option value="ask" selected>Ask before acting</option>
+                  <option value="ask" selected>Default permissions</option>
                   <option value="plan">Plan first</option>
                   <option value="edit">Edit files automatically</option>
                   <option value="auto">Work on its own</option>
                   <option value="restricted">Restricted</option>
                 </select>
+              </div>
+              <div class="field dx-pill">
+                <svg class="dx-pill-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true" focusable="false"><path d="M8 1.6l1.4 4.1 4.1 1.4-4.1 1.4L8 12.6 6.6 8.5 2.5 7.1l4.1-1.4L8 1.6z"/></svg>
+                <label for="chat-agent-select" class="visually-hidden">Agent</label>
+                <select id="chat-agent-select"><option value="" selected>Default agent</option></select>
               </div>
             </div>
             <p class="chat-actions">
@@ -156,7 +147,12 @@ export const SHELL_HTML = `<!doctype html>
           </div>
           <p id="chat-form-state" role="status" aria-live="polite"></p>
         </form>
+        <div class="dx-composer-strip" id="dx-composer-strip" hidden>
+          <span class="dx-strip-pill"><svg class="dx-strip-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><path d="M1.8 4.2h4l1.4 1.4h7v6.2H1.8z"/></svg><span id="dx-strip-project"></span></span>
+          <span class="dx-strip-pill"><svg class="dx-strip-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><rect x="3" y="3.5" width="10" height="7" rx="1"/><path d="M1.5 13h13"/></svg><span>Work locally</span></span>
+        </div>
         ${homeSuggestionsFragment.html}
+        </div>
       </div>
       <aside id="chat-changes-panel" class="chat-changes-panel" hidden aria-label="Changes">${diffsFragment.html}</aside>
     </div>
@@ -183,6 +179,14 @@ export const SHELL_HTML = `<!doctype html>
     <div id="paired-content" hidden>
       ${agentsViewFragment.html}
     </div>
+    <section class="panel" aria-labelledby="agent-defaults-heading">
+      <h3 id="agent-defaults-heading">Default agent entry</h3>
+      <p class="fine-print">Optional path to an agent project entry. Leave blank to use the selected agent.</p>
+      <div class="field">
+        <label for="chat-agent-entry">Agent entry override</label>
+        <input id="chat-agent-entry" type="text" maxlength="500" placeholder="agents/my-agent.ts (blank = selected agent)">
+      </div>
+    </section>
   </section>
 
   <section class="tab-panel" id="tab-tasks" aria-labelledby="new-task-heading" hidden>
@@ -253,9 +257,8 @@ export const SHELL_HTML = `<!doctype html>
       <p>CLI: run agentstore in a terminal for the REPL.</p>
       <p class="fine-print">Chats, tasks, and threads on this device all go through the same agentstore CLI harness and its session store.</p>
     </section>
+    <p class="fine-print">Your paired token stays on this machine. This page never displays it, and the Local Core never logs it. Removing the token is a pairing change in the terminal. Tasks started in the New task section run locally through the agentstore CLI harness on this device; see that section for approval and journal notes.</p>
   </section>
-
-  <p class="fine-print">Your paired token stays on this machine. This page never displays it, and the Local Core never logs it. Removing the token is a pairing change in the terminal. Tasks started in the New task section run locally through the agentstore CLI harness on this device; see that section for approval and journal notes.</p>
   </main>
 </div>
 ${keyboardFragment.html}
@@ -311,27 +314,6 @@ body {
   line-height: 1.55;
 }
 
-.sidebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.75rem 1rem 0.25rem;
-  -webkit-app-region: drag;
-}
-
-.sidebar-brand .brand-name { font-size: 0.8125rem; font-weight: 600; }
-
-.sidebar-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  padding: 0.5rem 1rem;
-  border-top: 1px solid var(--border);
-}
-
-.sidebar-status .status-pill { min-height: 28px; padding: 0.125rem 0.625rem; font-size: 0.75rem; }
-.sidebar-status .status-chip { margin-left: 0; font-size: 0.75rem; padding: 0.125rem 0.5rem; }
-
 body.win-controls-visible .sidebar-col { padding-top: 44px; }
 body.win-controls-visible .thread-header { padding-right: 148px; }
 
@@ -345,11 +327,10 @@ body.win-controls-visible .thread-header { padding-right: 148px; }
 
 .thread-header button, .thread-header select, .thread-header input, .thread-header a { -webkit-app-region: no-drag; }
 
-.thread-changes-btn { min-height: 32px; padding: 0 0.875rem; border-radius: 999px; font-size: 0.8125rem; flex: none; }
+.thread-changes-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 0.875rem; border-radius: 999px; font-size: 0.8125rem; flex: none; }
+.thread-changes-btn .thread-action-icon { flex: 0 0 auto; }
 
 .thread-action-btn { min-height: 32px; padding: 0 0.875rem; border-radius: 999px; font-size: 0.8125rem; flex: none; }
-
-.thread-header #dx-header-agent-select, .thread-header #dx-header-model-select { display: none; }
 
 .thread-status { color: var(--muted); font-size: 0.8125rem; margin: 0.25rem 0 0.5rem; min-height: 1.25rem; }
 
@@ -363,29 +344,15 @@ body.win-controls-visible .thread-header { padding-right: 148px; }
   height: 100vh;
   min-width: 0;
   background: var(--sidebar);
-  border-right: 1px solid var(--border);
+  border-right: 0;
 }
 
 .sidebar-col .chat-sidebar { flex: 1 1 auto; overflow-y: auto; border: 0; border-radius: 0; }
 
-.sidebar-col .tab-bar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; border-bottom: 1px solid var(--border); border-top: 0; padding: 0.5rem; }
+.sidebar-col .tab-bar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; border: 0; padding: 0.5rem; }
 
 .sidebar-col .tab-button { text-align: left; min-height: 36px; font-size: 0.8125rem; padding: 0.375rem 0.75rem; border-radius: 8px; }
 .sidebar-col .tab-button[aria-selected="true"] { border-color: transparent; background: var(--sidebar-active); font-weight: 600; }
-
-.brand-mark { display: inline-flex; color: var(--ink); }
-.brand-name { margin: 0; font-weight: 600; }
-
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0.375rem 0.875rem;
-  border: 1px solid var(--ink);
-  border-radius: 999px;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
 
 .tab-bar {
   display: flex;
@@ -485,16 +452,6 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 }
 .task-line:first-child { border-top: 0; }
 
-.status-chip {
-  display: inline-block;
-  margin-left: 0.5rem;
-  padding: 0.125rem 0.625rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  font-size: 0.875rem;
-  white-space: nowrap;
-}
-
 .button {
   min-height: 44px;
   padding: 0.5rem 1rem;
@@ -526,6 +483,13 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
   padding: 1rem;
 }
 
+.chat-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-block-size: calc(100vh - 3rem);
+}
+
 .chat-main {
   min-width: 0;
   max-width: 736px;
@@ -534,7 +498,8 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
   padding: 0;
   display: flex;
   flex-direction: column;
-  min-block-size: calc(100vh - 3rem);
+  flex: 1 1 auto;
+  min-block-size: 0;
 }
 
 .chat-main:has(#chat-transcript-empty) .dx-transcript-wrap { flex: 1 1 auto; display: flex; }
@@ -655,9 +620,8 @@ ${agentsViewFragment.css}
 ${tasksActivityFragment.css}
 .dx-approvals:has(> .dx-approvals-empty) { display: none; }
 ${homeHeroFragment.css}
+${homeSuggestionsFragment.css}
 ${homeSidebarNavFragment.css}
-${homeSidebarBrandFragment.css}
-${homeSidebarStatusFragment.css}
 ${homeThreadHeaderFragment.css}
 ${homeComposerShellFragment.css}
 ${homeTokenPanelFragment.css}
@@ -890,21 +854,6 @@ function sessionDate(value) {
   return isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }
 
-function sessionRelative(value) {
-  if (typeof value !== "string" || value.length === 0) return "Unknown date";
-  var parsed = new Date(value);
-  if (isNaN(parsed.getTime())) return value;
-  var seconds = Math.floor((Date.now() - parsed.getTime()) / 1000);
-  if (seconds < 60) return "just now";
-  var minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return minutes === 1 ? "1m ago" : minutes + "m ago";
-  var hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours === 1 ? "1h ago" : hours + "h ago";
-  var days = Math.floor(hours / 24);
-  if (days < 30) return days === 1 ? "1d ago" : days + "d ago";
-  return parsed.toLocaleDateString();
-}
-
 function roleLabel(role) {
   if (role === "user") return "User";
   if (role === "assistant") return "Assistant";
@@ -999,22 +948,19 @@ async function loadSessions() {
     var payload = await fetchJson("/v1/sessions");
     if (!payload || typeof payload !== "object" || !Array.isArray(payload.sessions)) {
       setText("sessions-state", "The saved threads list was not understood. Choose “Check again” to retry.");
-      setText("sidebar-sessions-state", "The saved threads list was not understood.");
+      setText("sidebar-sessions-state", "Could not load projects.");
       return;
     }
     if (payload.sessions.length === 0) {
       setText("sessions-state", "No saved sessions yet. Run \`agentstore\` in a project folder and your threads will appear here.");
-      setText("sidebar-sessions-state", "No saved threads yet.");
+      setText("sidebar-sessions-state", "No projects");
       return;
     }
     setText(
       "sessions-state",
       payload.sessions.length === 1 ? "1 thread saved on this device:" : payload.sessions.length + " threads saved on this device:"
     );
-    setText(
-      "sidebar-sessions-state",
-      payload.sessions.length === 1 ? "1 thread saved on this device:" : payload.sessions.length + " threads saved on this device:"
-    );
+    setText("sidebar-sessions-state", "");
     window.dxThreadsCache = payload.sessions.map(function (item) {
       return {
         id: item && typeof item.id === "string" ? item.id : "",
@@ -1045,6 +991,7 @@ async function loadSessions() {
     });
     var sidebarList = byId("sidebar-sessions-list");
     if (sidebarList) {
+      sidebarList.textContent = "";
       var groups = [];
       var groupByName = {};
       payload.sessions.forEach(function (item) {
@@ -1065,14 +1012,23 @@ async function loadSessions() {
         toggle.type = "button";
         toggle.className = "dx-side-group-toggle";
         var groupListId = "dx-side-group-list-" + gi;
-        toggle.setAttribute("aria-expanded", "true");
+        toggle.setAttribute("aria-expanded", "false");
         toggle.setAttribute("aria-controls", groupListId);
-        toggle.textContent = group.name;
+        toggle.setAttribute("aria-label", group.name + " project");
+        var folder = document.createElement("span");
+        folder.className = "dx-side-folder";
+        folder.setAttribute("aria-hidden", "true");
+        var groupName = document.createElement("span");
+        groupName.className = "dx-side-group-name";
+        groupName.textContent = group.name;
+        toggle.appendChild(folder);
+        toggle.appendChild(groupName);
         heading.appendChild(toggle);
         groupLi.appendChild(heading);
         var groupUl = document.createElement("ul");
         groupUl.className = "agent-list dx-side-group-list";
         groupUl.id = groupListId;
+        groupUl.hidden = true;
         group.items.forEach(function (item) {
           var row = document.createElement("li");
           row.className = "dx-side-row";
@@ -1086,29 +1042,11 @@ async function loadSessions() {
           titleEl.className = "dx-side-row-title";
           titleEl.textContent = sessionTitle(item);
           openBtn.appendChild(titleEl);
-          var meta = document.createElement("span");
-          meta.className = "dx-side-row-meta agent-path";
-          var isArchived = item && item.status === "archived";
-          var agentName = item && typeof item.agentEntry === "string" && item.agentEntry.length > 0
-            ? projectBasename(item.agentEntry) : "Default agent";
-          meta.textContent = agentName + " · " + sessionRelative(item && item.updatedAt) + (isArchived ? " · Archived" : "");
-          openBtn.appendChild(meta);
           openBtn.addEventListener("click", function () {
             switchTab("threads");
             loadSessionTranscript(item);
           });
           row.appendChild(openBtn);
-          if (isResumableSession(item)) {
-            var resumeBtn = document.createElement("button");
-            resumeBtn.type = "button";
-            resumeBtn.className = "dx-side-resume button resume-button";
-            resumeBtn.textContent = "Resume in chat";
-            resumeBtn.setAttribute("aria-label", "Resume in chat: " + sessionTitle(item));
-            resumeBtn.setAttribute("data-session-id", item.id);
-            resumeBtn.setAttribute("data-entry", item.agentEntry);
-            resumeBtn.setAttribute("data-cwd", item.projectPath);
-            row.appendChild(resumeBtn);
-          }
           groupUl.appendChild(row);
         });
         groupLi.appendChild(groupUl);
@@ -1117,7 +1055,7 @@ async function loadSessions() {
     }
   } catch (err) {
     setText("sessions-state", "Could not load threads on this device: " + err.message);
-    setText("sidebar-sessions-state", "Could not load threads: " + err.message);
+    setText("sidebar-sessions-state", "Could not load projects.");
   }
 }
 
@@ -1600,6 +1538,11 @@ function updateChatComposer() {
       queueButton.hidden = true;
     }
   }
+  if (sendButton) {
+    var composerInput = byId("chat-input");
+    var composedText = composerInput && typeof composerInput.value === "string" ? composerInput.value.trim() : "";
+    sendButton.disabled = composedText.length === 0;
+  }
   var hasChat = currentChatId !== null && currentChatId.length > 0;
   var stopButton = byId("chat-stop");
   if (stopButton) stopButton.disabled = !hasChat;
@@ -1747,10 +1690,10 @@ async function loadChats() {
       return;
     }
     if (payload.chats.length === 0) {
-      setText("chat-list-state", "No open chats yet. Choose “New chat” to start one.");
+      setText("chat-list-state", "No chats");
       return;
     }
-    setText("chat-list-state", payload.chats.length === 1 ? "1 open chat:" : payload.chats.length + " open chats:");
+    setText("chat-list-state", "");
     renderList("chat-list", payload.chats, function (li, item) {
       var button = document.createElement("button");
       button.type = "button";
@@ -2253,6 +2196,7 @@ byId("chat-form").addEventListener("submit", function (event) {
 });
 
 byId("chat-new").addEventListener("click", function () {
+  switchTab("chat");
   startNewChat({});
 });
 
@@ -2291,6 +2235,14 @@ document.querySelectorAll(".tab-button").forEach(function (btn) {
     switchTab(btn.getAttribute("data-tab"));
   });
 });
+
+var navSearch = byId("nav-search");
+if (navSearch) {
+  navSearch.addEventListener("click", function () {
+    var input = byId("threads-search-input");
+    if (input) input.focus();
+  });
+}
 
 byId("core-token-form").addEventListener("submit", function (event) {
   event.preventDefault();
@@ -2439,5 +2391,7 @@ try {
 
 initCoreToken();
 updateChatComposer();
+var chatInputForSend = byId("chat-input");
+if (chatInputForSend) chatInputForSend.addEventListener("input", updateChatComposer);
 loadStatus();
 `;

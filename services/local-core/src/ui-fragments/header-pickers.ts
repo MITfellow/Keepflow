@@ -57,29 +57,11 @@ export interface UiFragment {
   readonly js: string;
 }
 
-const HTML = `<div class="dx-header-pickers" role="group" aria-label="Current thread, agent and run settings">
+const HTML = `<div class="dx-header-pickers" role="group" aria-label="Current thread">
   <div class="dx-hp-title-slot">
     <h2 id="dx-header-thread-title" class="dx-hp-thread-title" aria-live="polite">New chat</h2>
   </div>
-  <div class="dx-hp-controls" role="group" aria-label="Agent and model">
-    <div class="dx-hp-field">
-      <label class="dx-hp-visually-hidden" for="dx-header-agent-select">Agent</label>
-      <select id="dx-header-agent-select" class="dx-hp-select"><option value="" selected>Default agent (flagship)</option></select>
-    </div>
-    <div class="dx-hp-field">
-      <label class="dx-hp-visually-hidden" for="dx-header-model-select">Model / effort</label>
-      <select id="dx-header-model-select" class="dx-hp-select" disabled title="set by agent manifest in this build" aria-label="Model effort" aria-describedby="dx-header-model-note">
-        <option value="fast">Fast</option>
-        <option value="balanced" selected>Balanced</option>
-        <option value="deep">Deep</option>
-      </select>
-      <span id="dx-header-model-note" class="dx-hp-visually-hidden">Set by agent manifest in this build.</span>
-    </div>
-  </div>
-  <div class="dx-hp-chips" role="group" aria-label="Location, usage and thread changes">
-    <span id="dx-header-location-chip" class="dx-hp-chip dx-hp-location" title="Runs on this device">This device</span>
-    <span class="dx-hp-chip" title="Context usage is not reported in this build">Context: <span id="dx-header-context-chip">—</span></span>
-    <span class="dx-hp-chip" title="Cost is not reported in this build">Cost: <span id="dx-header-cost-chip">—</span></span>
+  <div class="dx-hp-chips" role="group" aria-label="Thread changes">
     <span id="dx-header-thread-stats" class="dx-hp-chip dx-hp-stats" title="Lines added and removed in this thread" hidden></span>
   </div>
 </div>
@@ -117,20 +99,11 @@ const CSS = `.dx-header-pickers {
   border: 0;
   background: transparent;
   color: var(--ink, #1d1d1f);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 32px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dx-hp-controls {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 8px;
-  flex: 0 1 auto;
-  min-width: 0;
 }
 
 .dx-hp-chips {
@@ -140,34 +113,6 @@ const CSS = `.dx-header-pickers {
   gap: 8px;
   flex: 0 1 auto;
   min-width: 0;
-}
-
-.dx-hp-field {
-  min-width: 0;
-}
-
-.dx-hp-select {
-  box-sizing: border-box;
-  width: auto;
-  height: 32px;
-  max-width: 200px;
-  padding: 0 28px 0 12px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: var(--inset, #f5f5f7);
-  color: var(--ink, #1d1d1f);
-  font: inherit;
-  font-size: 13px;
-}
-
-.dx-hp-select:hover:not(:disabled) {
-  border-color: var(--border, #d2d2d7);
-}
-
-.dx-hp-select:disabled {
-  color: var(--muted, #515154);
-  cursor: not-allowed;
-  opacity: 0.65;
 }
 
 .dx-hp-chip {
@@ -183,11 +128,6 @@ const CSS = `.dx-header-pickers {
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
-}
-
-.dx-hp-location {
-  color: var(--ink, #1d1d1f);
-  font-weight: 600;
 }
 
 .dx-hp-stats {
@@ -215,14 +155,6 @@ const CSS = `.dx-header-pickers {
 
 @media (max-width: 860px) {
   .dx-header-pickers {
-    flex-wrap: wrap;
-  }
-
-  .dx-hp-select {
-    max-width: 140px;
-  }
-
-  .dx-hp-controls {
     flex-wrap: wrap;
   }
 
@@ -361,7 +293,12 @@ function applyModeFromDetail(detail) {
 function setChipValue(id, text) {
   var el = byId(id);
   if (!el) return;
-  el.textContent = typeof text === "string" && text.trim().length > 0 ? text.trim() : "—";
+  var value = typeof text === "string" ? text.trim() : "";
+  el.textContent = value.length > 0 ? value : "—";
+  var chip = el.parentNode;
+  if (chip && chip.classList && chip.classList.contains("dx-hp-chip")) {
+    chip.hidden = value.length === 0;
+  }
 }
 
 function statCount(value) {

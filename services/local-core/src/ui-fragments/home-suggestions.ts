@@ -30,14 +30,16 @@
  */
 
 const html = `<div class="home-suggestions" id="home-suggestions-fragment">
-  <button type="button" class="home-suggestion" data-home-action="resume-latest">Continue your latest thread</button>
-  <button type="button" class="home-suggestion" data-home-action="open-threads">Browse saved threads</button>
-  <button type="button" class="home-suggestion" data-home-action="open-settings">Check connection in Settings</button>
+  <button type="button" class="home-suggestion" data-home-action="resume-latest"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M2.5 3.5h11v7h-7l-4 3v-10z"/></svg><span class="home-suggestion-label">Continue your latest thread</span></button>
+  <button type="button" class="home-suggestion" data-home-action="open-threads"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 4h10M3 8h10M3 12h6"/></svg><span class="home-suggestion-label">Browse saved threads</span></button>
+  <button type="button" class="home-suggestion" data-home-action="open-settings"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M2.5 5h11M2.5 11h11"/><circle cx="6" cy="5" r="1.6"/><circle cx="10" cy="11" r="1.6"/></svg><span class="home-suggestion-label">Check connection in Settings</span></button>
 </div>`;
 
 const css = `.home-suggestions { display: none; flex-direction: column; }
 .chat-main:has(#chat-transcript-empty) .home-suggestions { display: flex; flex-direction: column; }
-.home-suggestion { border: 0; border-top: 1px solid var(--border, #d2d2d7); background: none; color: var(--muted, #6e6e73); font: inherit; font-size: 13px; padding: 10px 4px; min-height: 40px; text-align: left; cursor: pointer; }
+.home-suggestion { display: flex; align-items: center; gap: 10px; border: 0; border-top: 1px solid var(--border, #d2d2d7); background: none; color: var(--muted, #6e6e73); font: inherit; font-size: 13px; padding: 10px 4px; min-height: 40px; text-align: left; cursor: pointer; }
+.home-suggestion svg { flex: 0 0 auto; width: 16px; height: 16px; }
+.home-suggestion-label { min-width: 0; overflow-wrap: anywhere; }
 .home-suggestion:hover { color: var(--ink, #1d1d1f); background: var(--inset, #f5f5f7); }
 .home-suggestion:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
 `;
@@ -55,14 +57,26 @@ const js = `(function () {
     if (!btn) btn = root.querySelector("button");
     return btn || null;
   }
+  function labelNode(btn) {
+    if (!btn || typeof btn.querySelector !== "function") return null;
+    return btn.querySelector(".home-suggestion-label");
+  }
+  function setButtonText(btn, text) {
+    var label = labelNode(btn);
+    if (label) {
+      label.textContent = text;
+      return;
+    }
+    btn.textContent = text;
+  }
   function setLatestLabel(title) {
     var btn = firstButton(container());
     if (!btn) return;
     if (typeof title !== "string" || title.trim().length === 0) {
-      btn.textContent = DEFAULT_LABEL;
+      setButtonText(btn, DEFAULT_LABEL);
       return;
     }
-    btn.textContent = "Continue: " + title.trim().slice(0, MAX_TITLE_CHARS);
+    setButtonText(btn, "Continue: " + title.trim().slice(0, MAX_TITLE_CHARS));
   }
   function onClick(event) {
     var root = (event && event.currentTarget) || container();

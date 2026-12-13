@@ -6,14 +6,11 @@
  * window.dxSetHomePrompt) already exist when this runs.
  *
  * Sidebar contract verified in sidebar-threads.ts: aside#dx-side,
- * #dx-side-open-heading ("Open chats"), #dx-side-threads-heading
- * ("Threads", inside the aside), #sidebar-sessions-list containing
- * .dx-side-group[data-project] rows with .dx-side-row-title and
- * .dx-side-resume buttons.
+ * "Projects" (#sidebar-sessions-list with .dx-side-group[data-project]
+ * rows and .dx-side-row-title) and "Chats" (#chat-list).
  *
- * Honest label mapping (text only, underlying data unchanged):
- * "Open chats" -> "Chats" and the "Threads" heading -> "Projects"
- * (the section lists saved sessions grouped by project).
+ * Also reveals the under-composer strip (#dx-composer-strip) with the
+ * first project name (#dx-strip-project) once the sidebar has groups.
  *
  * Event contract (from the home-suggestions fragment): listens for
  * "dx-home-action" on document with detail.action of
@@ -38,36 +35,6 @@ export const FRAGMENT = {
     if (!el || typeof el.getAttribute !== "function") return "";
     var value = el.getAttribute(name);
     return typeof value === "string" ? value.trim() : "";
-  }
-
-  function labelHeadings() {
-    var openHeading = document.getElementById("dx-side-open-heading");
-    if (openHeading) openHeading.textContent = "Chats";
-
-    var aside = document.getElementById("dx-side");
-    if (!aside && typeof document.querySelector === "function") {
-      try { aside = document.querySelector("aside"); } catch (err) { aside = null; }
-    }
-    var found = false;
-    if (aside && typeof aside.querySelectorAll === "function") {
-      var headings = null;
-      try { headings = aside.querySelectorAll("h1, h2, h3, h4, h5, h6"); } catch (err) { headings = null; }
-      if (headings) {
-        for (var i = 0; i < headings.length; i += 1) {
-          if (textOf(headings[i]) === "Threads") {
-            headings[i].textContent = "Projects";
-            found = true;
-            break;
-          }
-        }
-      }
-    }
-    if (!found) {
-      var threadsHeading = document.getElementById("dx-side-threads-heading");
-      if (threadsHeading && textOf(threadsHeading) === "Threads") {
-        threadsHeading.textContent = "Projects";
-      }
-    }
   }
 
   function basenameOf(path) {
@@ -121,12 +88,21 @@ export const FRAGMENT = {
     return true;
   }
 
+  function setComposerProject(name) {
+    var strip = document.getElementById("dx-composer-strip");
+    var label = document.getElementById("dx-strip-project");
+    if (!strip || !label || !name) return;
+    label.textContent = name;
+    strip.hidden = false;
+  }
+
   function trySetHomePrompt() {
     if (promptDone) return true;
-    if (!win || typeof win.dxSetHomePrompt !== "function") return false;
     var name = firstProjectName();
     if (!name) return false;
-    var prompt = "What should we work on in " + name + "?";
+    setComposerProject(name);
+    if (!win || typeof win.dxSetHomePrompt !== "function") return false;
+    var prompt = "What should we build in " + name + "?";
     if (prompt.length > 80) prompt = prompt.slice(0, 80);
     win.dxSetHomePrompt(prompt);
     promptDone = true;
@@ -183,7 +159,7 @@ export const FRAGMENT = {
     var detail = event ? event.detail : null;
     var action = detail && typeof detail.action === "string" ? detail.action : "";
     if (action === "resume-latest") {
-      clickFirst(".dx-side-resume");
+      clickFirst("#sessions-list .resume-button");
     } else if (action === "open-threads") {
       clickFirst('.tab-button[data-tab="threads"]');
     } else if (action === "open-settings") {
@@ -192,7 +168,6 @@ export const FRAGMENT = {
   });
 
   function init() {
-    labelHeadings();
     startWatching();
     trySetLatestLabel();
     trySetHomePrompt();
