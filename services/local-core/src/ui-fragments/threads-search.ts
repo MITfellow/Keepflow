@@ -114,7 +114,60 @@ const THREADS_SEARCH_CSS = `.threads-search { margin: 0 0 12px; }
 .threads-search .threads-search-count { margin: 6px 0 0; color: var(--muted, #515154); font-size: 12px; line-height: 1.4; }
 .threads-search .threads-search-hint { margin: 2px 0 0; color: var(--muted, #515154); font-size: 12px; line-height: 1.4; }
 .threads-search .threads-search-empty { margin: 0; padding: 8px 0; color: var(--muted, #515154); font-size: 12.5px; line-height: 1.4; }
-.threads-search [hidden] { display: none !important; }`;
+.threads-search [hidden] { display: none !important; }
+/* Threads tab rows (ui.ts renders #sessions-list; this fragment styles it).
+   Reference language: quiet hairline-separated rows, title first, one-line
+   truncation, Resume as a quiet secondary action at the row end. */
+#tab-threads .panel { border: 0; background: transparent; padding: 4px 0 0; }
+#tab-threads h2 { font-size: 1.125rem; letter-spacing: -0.01em; margin: 0 0 4px; }
+#tab-threads #sessions-state { margin: 0 0 12px; color: var(--muted, #515154); font-size: 12.5px; line-height: 1.4; }
+#tab-threads .threads-search { margin: 0 0 6px; }
+#tab-threads .threads-search .threads-search-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+#tab-threads .threads-search .threads-search-input {
+  height: 36px; min-height: 36px; border-radius: 10px; font-size: 13.5px;
+  background: var(--paper, #ffffff);
+}
+#tab-threads .threads-search .threads-search-count { margin: 8px 0 0; }
+#tab-threads .threads-search .threads-search-hint { margin: 1px 0 0; font-size: 12px; }
+#tab-threads .threads-search .threads-search-empty {
+  margin: 10px 0 0; padding: 16px 12px; border-radius: 10px; text-align: center;
+}
+#tab-threads #sessions-list li {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-top: 1px solid var(--border, #d2d2d7); border-radius: 10px;
+}
+#tab-threads #sessions-list li:first-child { border-top: 0; }
+#tab-threads #sessions-list li:hover { background: var(--inset, #f5f5f7); }
+#tab-threads .session-open {
+  flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 2px 0;
+  font-size: 14px; line-height: 1.35; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#tab-threads .session-open:hover { text-decoration: none; }
+#tab-threads .session-open .agent-path {
+  margin-top: 1px; font-size: 12.5px; font-weight: 400; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#tab-threads .session-open:focus-visible,
+#tab-threads .resume-button:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+#tab-threads .resume-button {
+  flex: 0 0 auto; margin-top: 0; min-height: 32px; padding: 0 12px;
+  border: 1px solid var(--border, #d2d2d7); border-radius: 999px;
+  background: var(--paper, #ffffff); color: var(--ink, #1d1d1f);
+  font-size: 12.5px; font-weight: 500; white-space: nowrap;
+}
+#tab-threads .resume-button:hover { background: var(--inset, #f5f5f7); }
+#tab-threads #session-transcript { margin-top: 14px; border-top: 1px solid var(--border, #d2d2d7); padding-top: 10px; }
+#tab-threads #session-transcript-note,
+#tab-threads #session-transcript-state { color: var(--muted, #515154); font-size: 12.5px; line-height: 1.4; }
+@media (max-width: 560px) {
+  #tab-threads #sessions-list li { flex-wrap: wrap; }
+  #tab-threads .session-open { flex: 1 1 100%; }
+  #tab-threads .resume-button { width: 100%; min-height: 44px; }
+}`;
 
 // Vanilla browser JS in an IIFE, following the ui.ts APP_JS style:
 // string concatenation only (no template literals), so this file can

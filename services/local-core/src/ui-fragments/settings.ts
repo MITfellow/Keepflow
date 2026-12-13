@@ -309,6 +309,59 @@ export const FRAGMENT = {
   border-color: var(--border, #6e6e73);
 }
 :root[data-theme="dark"] .settings-fragment :focus-visible { outline-color: var(--accent, #6cb2f5); }
+
+/* --- Exact-UI pass (W1-2): one calm settings column, no duplicated facts.
+   The shell appends its own Connection status panel after this fragment;
+   Policy/Device/Sessions/Core version and the retry button duplicate the
+   facts above, so those rows are hidden here (ids stay in the DOM for the
+   shell JS). The remaining facts (Pairing, Cloud reachable/address, local
+   projects) stay as the Connection group. --- */
+#tab-settings { max-width: 760px; }
+.settings-fragment .settings-panel { padding-bottom: 4px; }
+.settings-fragment #settings-heading { font-size: 1.375rem; letter-spacing: -0.01em; margin: 0 0 4px; }
+.settings-fragment .settings-summary { margin: 0 0 16px; font-size: 13.5px; line-height: 1.45; }
+.settings-fragment .settings-group-title {
+  font-size: 13px; font-weight: 600; color: var(--settings-ink);
+  margin: 20px 0 2px; letter-spacing: 0;
+}
+.settings-fragment .settings-row { padding: 8px 0; font-size: 13.5px; }
+.settings-fragment .settings-actions { margin: 16px 0 0; }
+.settings-fragment .settings-theme-option:has(input:checked) {
+  background: var(--settings-ink); color: var(--settings-paper); border-color: var(--settings-ink);
+}
+.settings-fragment .settings-theme-option:has(input:checked) input { accent-color: var(--settings-paper); }
+.settings-fragment .settings-danger-button {
+  border: 1px solid var(--settings-danger-ink); border-radius: 8px;
+  background: transparent; padding: 0 14px;
+}
+#tab-settings > .fine-print { color: var(--muted, #515154); font-size: 12.5px; line-height: 1.5; margin: 8px 0 0; }
+#tab-settings > .panel { border: 0; background: transparent; padding: 0 0 4px; }
+#tab-settings > .panel h2 { font-size: 13px; font-weight: 600; margin: 20px 0 2px; }
+#tab-settings > .panel .facts { gap: 0; margin: 0; }
+#tab-settings > .panel .facts div { padding: 8px 0; border-bottom: 1px solid var(--border, #d2d2d7); font-size: 13.5px; }
+#tab-settings > .panel .facts div:last-child { border-bottom: 0; }
+#tab-settings > .panel .facts dt { color: var(--muted, #515154); }
+#tab-settings .facts div:has(> #status-policy-state),
+#tab-settings .facts div:has(> #status-device-state),
+#tab-settings .facts div:has(> #status-sessions-count),
+#tab-settings .facts div:has(> #status-core-version),
+#tab-settings #status-summary,
+#tab-settings #retry-button { display: none !important; }
+#tab-settings #not-paired:not([hidden]) {
+  background: var(--inset, #f5f5f7); border-radius: 12px; padding: 14px 16px; margin-top: 16px;
+}
+#tab-settings #not-paired h2 { margin-top: 0; }
+#tab-settings #not-paired code {
+  background: var(--paper, #ffffff); border: 1px solid var(--border, #d2d2d7);
+  border-radius: 6px; padding: 0.125rem 0.375rem; overflow-wrap: anywhere;
+}
+#tab-settings > .panel p { font-size: 13.5px; line-height: 1.5; margin: 0 0 8px; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .settings-fragment .settings-facts dt { min-width: 0; flex: 1 1 100%; }
+  #tab-settings > .panel .facts dt { min-width: 0; flex: 1 1 100%; }
+  .settings-fragment .settings-button,
+  .settings-fragment .settings-theme-option { min-height: 44px; }
+}
 `,
   js: `"use strict";
 

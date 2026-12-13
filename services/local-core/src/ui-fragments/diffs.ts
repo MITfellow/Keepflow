@@ -330,6 +330,19 @@ export const FRAGMENT = {
   .dx-diff { scroll-behavior: auto; }
   .dx-undo-button { transition: none; }
 }
+
+/* Exact-UI pass (W1-5): Undo exists only when a run has real changes.
+   dxRenderChanges toggles --has-changes on the summary and disables the
+   button when empty; hide the pill entirely in that state instead of
+   showing a dead control beside the empty summary. */
+.dx-changes:not(:has(.dx-changes-summary--has-changes)) .dx-undo-button { display: none; }
+.dx-changes .dx-change-summary { padding: 8px 2px; border-radius: 8px; min-height: 36px; }
+.dx-changes .dx-change-summary:hover { background: var(--inset, #f5f5f7); }
+.dx-changes .dx-diff { border-radius: 10px; }
+@media (max-width: 560px) {
+  .dx-changes .dx-undo-button { min-height: 44px; }
+  .dx-changes .dx-change-summary { min-height: 44px; }
+}
 `,
   js: `"use strict";
 

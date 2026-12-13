@@ -2,6 +2,15 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-13 — Exact-UI program: Wave 1 built and verified (coordinator direct)
+
+- **Program:** `docs/design/exact-ui-program.md` (commit `bdb4175`). Thirty work packages, six per wave: W1 page foundations, W2 chat surfaces, W3 deep states, W4 verification, W5 cross-cutting. Each package owns disjoint fragment files; `ui.ts`, server, and tests stay coordinator-owned in W1–W4.
+- **Agents blocked, work done directly:** all six W1 subagents failed immediately on the free-usage limit (`Free usage limit reached`) before touching any file. The coordinator built all six surfaces directly, keeping the same per-file boundaries, after the owner said "Go". No agent work is claimed where only the coordinator ran.
+- **W1 changes:** Threads (`threads-search.ts`) — quiet hairline rows, truncating one-line titles, real meta, Resume as a quiet pill (full-width 44px at 375), visually-hidden search label kept for AT. Settings (`settings.ts`) — 760px column, group-title rhythm, ink-selected theme pills; ui.ts duplicate Policy/Device/Sessions/Core rows, duplicate summary, and second "Check again" hidden via fragment CSS (ids retained for shell JS); Connection facts and not-paired inset card restyled. Tasks (`tasks-activity.ts`) — borderless 760px form, two-column agent/mode, ink Start button, danger Stop outline, readable scrollable output panel. Agents (`agents-view.ts`) — inset unpaired notice, quiet Default-entry card, directory row rhythm. Changes (`diffs.ts`) — dead "Undo these changes" pill now hidden unless the summary carries `--has-changes`. Approvals (`approvals.ts`) — pending warn tint via `:has(actions)`, 44px stacked decisions at 375. Keyboard (`keyboard.ts`) — modal-sheet rows, keycap chips, shadowed Close focus.
+- **Verified:** typecheck 0; tests **106/106**; build 0. Isolated `tsx` source server (port 4401, temp data/home with real sessions copied, token never printed) captured 20 states in `%TEMP%\opencode\ourapp-ref\w1-after\`: Threads/Agents/Tasks/Settings at 1280+375 light/dark, Changes panel, keyboard sheet. Zero horizontal overflow at 1280/375, one `h1`, 7 real rows, Undo hidden empty, duplicate settings rows `display:none`, theme pills persist via real POST. Only console noise is the expected unpaired 403s.
+- **Honest limits:** paired catalog, real task streams, live approval cards, and real diffs remain visually unverified (unpaired environment); they are styled from real renderers only. In-app browser, cloud computer, provider marketplace, model picker, voice, scheduler, and commit flow have no backend and are not faked.
+- **Next:** Wave 2 (active header, composer busy states, transcript messages, token panel, empty/error presets, sidebar drawer states), then W3–W5 per the program doc.
+
 ## 2026-12-13 — Exact Home parity: reference-true single page (owner-directed)
 
 - **Scope:** one page, `services/local-core` shell Home, matched to `app-codex-app-basic-light.webp` / `app-codex-app-basic-dark.webp`. No invented controls: every visible element has a real handler.

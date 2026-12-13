@@ -84,7 +84,32 @@ const CSS = `#agents-view { color: var(--ink, #1d1d1f); }
 #agents-view .dx-agents-meta { display: block; margin-top: 2px; color: var(--muted, #515154); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 #agents-view .dx-agents-permissions { display: block; margin-top: 2px; color: var(--muted, #515154); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 #agents-view .dx-agents-use { flex: 0 0 auto; height: 32px; font-size: 13px; border-radius: 999px; }
-`;
+/* --- Exact-UI pass (W1-4): page frame around the fragment. The unpaired
+   note and the Default agent entry panel are ui.ts markup; style them here.
+   Rows keep the reference directory rhythm: name, one tagline line, quiet
+   meta, one Use action. No install control (installs live on the web). --- */
+#tab-agents { max-width: 760px; }
+#tab-agents > h2 { font-size: 1.25rem; letter-spacing: -0.01em; margin: 0 0 8px; }
+#tab-agents #agents-note {
+  color: var(--ink, #1d1d1f); background: var(--inset, #f5f5f7);
+  border-radius: 12px; padding: 14px 16px; margin: 0 0 16px;
+  font-size: 13.5px; line-height: 1.5;
+}
+#tab-agents #agents-note:empty { display: none; }
+#tab-agents section.panel { border: 1px solid var(--border, #d2d2d7); border-radius: 12px; padding: 16px; }
+#tab-agents section.panel h3 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+#tab-agents section.panel .fine-print { color: var(--muted, #515154); font-size: 12.5px; line-height: 1.5; margin: 0 0 12px; }
+#tab-agents #chat-agent-entry { border-radius: 10px; font-size: 13.5px; }
+#agents-view h2 { font-size: 1.125rem; letter-spacing: -0.01em; }
+#agents-view .dx-agents-row { padding: 10px; border-radius: 10px; }
+#agents-view .dx-agents-row:hover { background: var(--inset, #f5f5f7); }
+#agents-view .dx-agents-name { font-size: 14px; }
+#agents-view .dx-agents-tagline { color: var(--ink, #1d1d1f); }
+#agents-view .dx-agents-state { padding: 10px 12px; border-radius: 10px; }
+@media (max-width: 560px) {
+  #agents-view .dx-agents-btn, #agents-view .dx-agents-use { min-height: 44px; }
+  #agents-view .dx-agents-use { width: 100%; }
+}`;
 
 /**
  * Vanilla browser JS. No template literals or backslash escapes on

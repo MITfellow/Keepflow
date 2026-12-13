@@ -126,6 +126,25 @@ export const FRAGMENT = {
 .dx-keyboard-close:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
 
 .home-suggestion:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+
+/* Exact-UI pass (W1-6): proper modal sheet — grouped hairline rows,
+   keycap chips, quiet secondary Close. Markup/focus trap unchanged. */
+.dx-keyboard-panel { border-radius: 16px; border-color: var(--border, #d2d2d7); padding: 20px 22px; box-shadow: 0 12px 40px rgb(0 0 0 / 18%); }
+.dx-keyboard-title { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+.dx-keyboard-list { gap: 0; margin: 0 0 16px; }
+.dx-keyboard-list div { padding: 9px 0; border-top: 1px solid var(--border, #d2d2d7); align-items: baseline; }
+.dx-keyboard-list div:first-child { border-top: 0; }
+.dx-keyboard-list dt { font-size: 13.5px; font-weight: 500; }
+.dx-keyboard-list dd { font-size: 13.5px; line-height: 1.45; color: var(--muted, #515154); }
+.dx-keyboard-panel kbd {
+  border-radius: 6px; box-shadow: 0 1px 0 var(--border, #d2d2d7);
+  font-size: 12px; padding: 2px 6px; background: var(--inset, #f5f5f7);
+}
+.dx-keyboard-close { border-color: var(--border, #d2d2d7); font-size: 13.5px; font-weight: 500; }
+@media (max-width: 560px) {
+  .dx-keyboard-list dt { min-width: 0; flex: 1 1 100%; }
+  .dx-keyboard-close { width: 100%; }
+}
 `,
   js: `"use strict";
 (function () {

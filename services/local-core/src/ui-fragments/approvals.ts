@@ -245,6 +245,24 @@ export const FRAGMENT: UiFragment = {
 .dx-approval-card:focus-visible,
 .dx-approval-outcome:focus-visible,
 .dx-btn:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+/* Exact-UI pass (W1-6): pending = warn tint (desktop spec §4.3); a card
+   still carrying its decision actions is pending, a resolved card shows
+   only the outcome line. Deny keeps the primary ink treatment on high
+   risk (JS adds dx-btn--primary); focus starts on deny (JS contract). */
+.dx-approval-card:has(> .dx-approval-actions) {
+  border-color: var(--warn-ink, #7a4a00);
+  background: var(--warn-bg, #fdf3e3);
+}
+.dx-approval-card:has(> .dx-approval-actions) .dx-approval-title { font-size: 15px; }
+.dx-approval-card .dx-approval-detail {
+  border-radius: 8px; background: var(--paper, #ffffff);
+  border: 1px solid var(--border, #d2d2d7);
+}
+@media (max-width: 560px) {
+  .dx-approval-actions { flex-direction: column; align-items: stretch; }
+  .dx-approval-actions .dx-btn { width: 100%; min-height: 44px; }
+  .dx-approval-meta dt { min-width: 0; flex: 1 1 100%; }
+}
 `,
   js: `"use strict";
 var root = typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : {});

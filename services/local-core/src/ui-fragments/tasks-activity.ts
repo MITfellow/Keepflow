@@ -282,6 +282,52 @@ const CSS = `.ta-root {
   .ta-dot--running {
     animation: none;
   }
+}
+/* --- Exact-UI pass (W1-3): the New task form and streamed output are
+   ui.ts markup; style them from here. Honest one-shot task copy stays. --- */
+#tab-tasks { max-width: 760px; }
+#tab-tasks > .panel { border: 0; background: transparent; padding: 0; }
+#tab-tasks #new-task-heading { font-size: 1.25rem; letter-spacing: -0.01em; margin: 0 0 4px; }
+#tab-tasks .fine-print { color: var(--muted, #515154); font-size: 12.5px; line-height: 1.5; margin: 0 0 14px; }
+#tab-tasks #task-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; margin: 0 0 12px; }
+#tab-tasks #task-form .field { margin-bottom: 12px; min-width: 0; }
+#tab-tasks #task-form .field:first-child,
+#tab-tasks #task-form > p { grid-column: 1 / -1; }
+#tab-tasks #task-form > p { margin: 2px 0 0; }
+#tab-tasks #task-form label { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+#tab-tasks #task-input { min-height: 5.5rem; border-radius: 10px; font-size: 14px; line-height: 1.5; }
+#tab-tasks #task-agent, #tab-tasks #task-mode { border-radius: 10px; font-size: 13.5px; }
+#tab-tasks #task-start {
+  background: var(--ink, #1d1d1f); color: var(--paper, #ffffff);
+  border-color: var(--ink, #1d1d1f); border-radius: 10px; font-weight: 600; padding: 0 18px;
+}
+#tab-tasks #task-start:hover { background: #3a3a3c; }
+#tab-tasks #task-form-state { color: var(--muted, #515154); font-size: 13px; margin: 0 0 12px; }
+#tab-tasks #task-view { border-top: 1px solid var(--border, #d2d2d7); margin-top: 14px; padding-top: 12px; }
+#tab-tasks #task-view .transcript-title { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+#tab-tasks #task-status-line { color: var(--muted, #515154); font-size: 13px; margin: 0 0 8px; }
+#tab-tasks #task-stop {
+  min-height: 36px; padding: 0 16px; border-radius: 999px;
+  border-color: var(--danger-ink, #b3261e); color: var(--danger-ink, #b3261e);
+  background: var(--paper, #ffffff); font-size: 13px; font-weight: 600;
+}
+#tab-tasks #task-output {
+  max-height: 320px; overflow: auto; margin-top: 10px; padding: 10px 12px;
+  border: 1px solid var(--border, #d2d2d7); border-radius: 12px;
+  background: var(--inset, #f5f5f7);
+}
+#tab-tasks #task-output .task-line {
+  padding: 2px 0; border-top: 0; font-size: 13px; line-height: 1.5;
+}
+#tab-tasks .ta-root { margin-top: 18px; border-top: 1px solid var(--border, #d2d2d7); padding-top: 14px; }
+#tab-tasks .ta-item { padding: 10px 10px; border-radius: 10px; }
+#tab-tasks .ta-item:hover { background: var(--inset, #f5f5f7); }
+#tab-tasks .ta-item:first-child { border-top: 0; }
+#tab-tasks .ta-empty { padding: 14px 12px; border-radius: 12px; text-align: center; }
+@media (max-width: 560px) {
+  #tab-tasks #task-form { grid-template-columns: 1fr; }
+  #tab-tasks .ta-btn, #tab-tasks .ta-session, #tab-tasks #task-stop, #tab-tasks #task-start { min-height: 44px; }
+  #tab-tasks #task-start { width: 100%; }
 }`;
 
 const JS = `"use strict";
