@@ -492,7 +492,8 @@ export function shouldInjectCoreToken(spawnedByUs: boolean): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Native window chrome helpers (additive; main-process integration follows)
+// Native window chrome helpers (consumed by main.ts for the frameless
+// Windows shell: hidden title bar + caption-button overlay)
 // ---------------------------------------------------------------------------
 
 export interface TitleBarOverlayOptions {
@@ -502,10 +503,22 @@ export interface TitleBarOverlayOptions {
 }
 
 /**
+ * Caption-button band height, aligned to the Local Core shell's
+ * measured titlebar clearance: `body.win-controls-visible
+ * .sidebar-col { padding-top: 44px }` (services/local-core/src/ui.ts).
+ * The shell's `.thread-header` starts below the shell's 12px top
+ * padding and reserves 148px on the right for the caption buttons,
+ * so a 44px band ends flush with the sidebar clearance and stays
+ * inside the header's reserved right zone (no header control sits
+ * there). A 40px band left a 4px mismatch against that clearance.
+ */
+export const TITLEBAR_OVERLAY_HEIGHT = 44;
+
+/**
  * Electron `titleBarOverlay` options for the frameless Windows shell.
  * Windows-only: every other platform returns `null` (native title bar).
  * Colors mirror the shell palette (light `#f5f5f7`/`#1d1d1f`, dark
- * `#1c1c1e`/`#f5f5f7`); height is the 40px caption-button band.
+ * `#1c1c1e`/`#f5f5f7`); height is {@link TITLEBAR_OVERLAY_HEIGHT}.
  */
 export function titleBarOverlayOptions(
   platform: string,
@@ -513,8 +526,19 @@ export function titleBarOverlayOptions(
 ): TitleBarOverlayOptions | null {
   if (platform !== "win32") return null;
   return dark
-    ? { color: "#1c1c1e", symbolColor: "#f5f5f7", height: 40 }
-    : { color: "#f5f5f7", symbolColor: "#1d1d1f", height: 40 };
+    ? { color: "#1c1c1e", symbolColor: "#f5f5f7", height: TITLEBAR_OVERLAY_HEIGHT }
+    : { color: "#f5f5f7", symbolColor: "#1d1d1f", height: TITLEBAR_OVERLAY_HEIGHT };
+}
+
+/**
+ * Electron `titleBarStyle` for the frameless shell: `"hidden"` on
+ * win32 (the OS caption buttons then come from the Window Controls
+ * Overlay, {@link titleBarOverlayOptions}); `undefined` everywhere
+ * else, so callers omit the key and keep the default native title
+ * bar untouched.
+ */
+export function titleBarStyleFor(platform: string): "hidden" | undefined {
+  return platform === "win32" ? "hidden" : undefined;
 }
 
 /** Electron `backgroundMaterial` values this shell may request. */

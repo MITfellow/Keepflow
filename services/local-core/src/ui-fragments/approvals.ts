@@ -33,8 +33,13 @@
  * (leftmost), Approve once, For this task, For this project, following
  * the scopes array. Approve once is filled-primary only at low risk;
  * at medium+ Deny receives initial focus (high/critical/unknown also
- * render Deny as the filled primary, per §1.3). All buttons are at
- * least 44px tall.
+ * render Deny as the filled primary, per §1.3). All buttons are
+ * 36px tall pills. Each pending card leads with a visually hidden
+ * role="alert" line ("Approval needed: <title>") so arrival is
+ * announced even when focus goes straight to Deny; the container
+ * waiting-count badge (role="status") announces count changes only.
+ * Enter inside a card is always claimed and denies when Deny is
+ * offered — it never activates a focused Approve button (§1.5).
  */
 
 export interface UiFragment {
@@ -86,49 +91,71 @@ export const FRAGMENT: UiFragment = {
   id: "approvals",
   html: `<section class="dx-approvals" data-fragment="approvals" aria-label="Approvals"><p class="dx-approvals-empty" role="status">No approvals waiting.</p></section>`,
   css: `.dx-approvals { margin: 0; }
+[data-fragment="approvals"] { margin: 0; }
+.dx-approvals:has(> .dx-approvals-empty) { display: none; }
 .dx-approvals-empty { color: var(--muted, #515154); margin: 0; }
 .dx-approvals-pending {
   display: inline-flex;
   align-items: center;
-  margin: 0 0 0.5rem;
-  padding: 0.25rem 0.75rem;
+  box-sizing: border-box;
+  height: 24px;
+  margin: 0 0 8px;
+  padding: 0 8px;
   border: 1px solid var(--border-strong, #86868b);
   border-radius: 999px;
   background: var(--paper, #ffffff);
-  color: var(--ink, #1d1d1f);
-  font-size: 0.875rem;
+  color: var(--muted, #515154);
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1;
 }
 .dx-approvals-pending[hidden] { display: none !important; }
 .dx-approval-card {
-  border: 1px solid var(--border-strong, #86868b);
+  border: 1px solid var(--border, #d2d2d7);
   border-radius: 12px;
-  padding: 1rem;
-  margin: 0 0 0.5rem;
+  padding: 12px 14px;
+  margin: 8px 0;
   background: var(--inset, #f5f5f7);
   color: var(--ink, #1d1d1f);
+}
+.dx-visually-hidden,
+.dx-approval-alert {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
 }
 .dx-approval-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 8px;
 }
-.dx-approval-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.dx-approval-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .dx-risk-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.125rem 0.625rem;
+  box-sizing: border-box;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
   border: 1px solid var(--border-strong, #86868b);
   border-radius: 999px;
   background: var(--paper, #ffffff);
   color: var(--ink, #1d1d1f);
-  font-size: 0.875rem;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
 }
-.dx-risk-dot { width: 0.625rem; height: 0.625rem; border-radius: 999px; flex: none; }
+.dx-risk-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; }
 .dx-risk--low .dx-risk-dot { background: #1a7f37; }
 .dx-risk--medium .dx-risk-dot { background: #b7791f; }
 .dx-risk--high .dx-risk-dot { background: #b3261e; }
@@ -139,56 +166,82 @@ export const FRAGMENT: UiFragment = {
   overflow-wrap: anywhere;
   overflow-y: auto;
   max-height: 12rem;
-  margin: 0.75rem 0 0;
+  margin: 8px 0 0;
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.875rem;
+  font-size: 12.5px;
   background: var(--paper, #ffffff);
   border: 1px solid var(--border, #d2d2d7);
   border-radius: 8px;
-  padding: 0.625rem;
+  padding: 8px 10px;
+  line-height: 1.5;
 }
-.dx-approval-provenance { margin: 0.75rem 0 0; color: var(--muted, #515154); overflow-wrap: anywhere; }
-.dx-approval-meta { display: grid; gap: 0.25rem; margin: 0.5rem 0 0; }
-.dx-approval-meta > div { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
-.dx-approval-meta dt { color: var(--muted, #515154); min-width: 6rem; }
+.dx-approval-provenance { margin: 8px 0 0; color: var(--muted, #515154); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.dx-approval-meta {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #d2d2d7);
+  border-radius: 8px;
+  background: var(--paper, #ffffff);
+  color: var(--muted, #515154);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.dx-approval-meta > div { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.dx-approval-meta dt { color: var(--ink, #1d1d1f); font-weight: 500; min-width: 6rem; }
 .dx-approval-meta dd { margin: 0; overflow-wrap: anywhere; }
 .dx-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-.dx-approval-reason { margin: 0.5rem 0 0; overflow-wrap: anywhere; }
+.dx-approval-reason { margin: 8px 0 0; color: var(--muted, #515154); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .dx-approval-warning {
-  margin: 0.75rem 0 0;
-  padding-left: 0.5rem;
+  margin: 8px 0 0;
+  padding-left: 8px;
   border-left: 3px solid #b7791f;
   color: var(--ink, #1d1d1f);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
-.dx-approval-protected-note { margin: 0.75rem 0 0; color: var(--muted, #515154); font-size: 0.9375rem; }
-.dx-approval-note { margin: 0.75rem 0 0; color: var(--muted, #515154); font-size: 0.9375rem; }
-.dx-approval-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
-.dx-approval-binding { margin: 0.75rem 0 0; color: var(--muted, #515154); font-size: 0.875rem; }
+.dx-approval-protected-note { margin: 8px 0 0; color: var(--muted, #515154); font-size: 12.5px; line-height: 1.5; }
+.dx-approval-note { margin: 8px 0 0; color: var(--muted, #515154); font-size: 12.5px; line-height: 1.5; }
+.dx-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.dx-approval-binding { margin: 8px 0 0; color: var(--muted, #515154); font-size: 12.5px; line-height: 1.5; }
 .dx-btn {
-  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 36px;
   min-width: 44px;
-  padding: 0.5rem 1rem;
-  border-radius: 10px;
+  padding: 0 14px;
+  border-radius: 999px;
   border: 1px solid var(--ink, #1d1d1f);
   background: var(--paper, #ffffff);
   color: var(--ink, #1d1d1f);
   font: inherit;
+  font-size: 13px;
+  line-height: 1;
   cursor: pointer;
 }
 .dx-btn:hover { background: var(--inset, #f5f5f7); }
 .dx-btn--primary { background: var(--ink, #1d1d1f); color: var(--paper, #ffffff); }
 .dx-btn--primary:hover { background: var(--ink-hover, #3a3a3c); }
-.dx-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.dx-btn:disabled {
+  opacity: 1;
+  background: var(--inset, #f5f5f7);
+  color: var(--muted, #515154);
+  border-color: var(--border, #d2d2d7);
+  cursor: not-allowed;
+}
 .dx-approval-outcome {
-  margin: 0 0 0.5rem;
-  padding: 0.625rem 0.875rem;
-  border: 1px solid var(--border, #d2d2d7);
-  border-radius: 12px;
-  background: var(--paper, #ffffff);
-  color: var(--ink, #1d1d1f);
+  margin: 8px 0;
+  padding: 6px 0;
+  color: var(--muted, #515154);
+  font-size: 13px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.dx-approval-outcome--deny { border-color: var(--border-strong, #86868b); }
+.dx-approval-outcome--deny { color: var(--muted, #515154); }
+.dx-approval-card:focus,
 .dx-approval-card:focus-visible,
 .dx-approval-outcome:focus-visible,
 .dx-btn:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
@@ -362,7 +415,7 @@ function updateBadge(container, state) {
   if (total > 0) {
     var badge = ensureBadge(container, state);
     badge.hidden = false;
-    badge.textContent = total === 1 ? "1 waiting" : String(total) + " waiting";
+    badge.textContent = total === 1 ? "1 approval waiting" : String(total) + " approvals waiting";
   } else if (state.badge) {
     state.badge.hidden = true;
     state.badge.textContent = "";
@@ -437,7 +490,13 @@ function dxRenderApproval(container, approval, options) {
   card.setAttribute("tabindex", "-1");
   card.tabIndex = -1;
   if (approvalId) card.setAttribute("data-approval-id", approvalId);
+  card.setAttribute("data-risk", risk.level);
   card.dxRiskLevel = risk.level;
+
+  var alertLine = makeEl("p", "dx-approval-alert dx-visually-hidden");
+  alertLine.setAttribute("role", "alert");
+  alertLine.textContent = "Approval needed: " + titleText;
+  card.appendChild(alertLine);
 
   var head = makeEl("div", "dx-approval-head");
   var title = makeEl("p", "dx-approval-title");
@@ -620,7 +679,13 @@ function dxRenderApproval(container, approval, options) {
   binding.textContent = "Approving binds to this exact action. If anything changes, you'll be asked again.";
   card.appendChild(binding);
 
+  function claimKey(ev) {
+    if (typeof ev.preventDefault === "function") ev.preventDefault();
+    if (typeof ev.stopPropagation === "function") ev.stopPropagation();
+  }
+
   card.addEventListener("keydown", function (event) {
+    if (event.defaultPrevented) return;
     if (record.done || record.finished) return;
     var target = event.target;
     if (target) {
@@ -635,15 +700,15 @@ function dxRenderApproval(container, approval, options) {
     var map = { y: "once", n: "deny", t: "task", p: "project" };
     var tok = map[lower];
     if (tok && record.buttons[tok]) {
-      if (typeof event.preventDefault === "function") event.preventDefault();
+      claimKey(event);
       decide(tok);
       return;
     }
-    if (key === "Enter" && record.denyButton) {
-      if (typeof event.preventDefault === "function") event.preventDefault();
-      decide("deny");
+    if (key === "Enter") {
+      claimKey(event);
+      if (record.denyButton) decide("deny");
     } else if (key === "Escape" && record.denyButton) {
-      if (typeof event.preventDefault === "function") event.preventDefault();
+      claimKey(event);
       decide("deny");
     }
   });

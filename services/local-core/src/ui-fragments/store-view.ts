@@ -7,9 +7,17 @@
  * server refuses with 409 `not_paired` while unpaired and otherwise
  * passes through with the paired token server-side. This fragment
  * therefore asks for status first and never calls the proxy while
- * unpaired. There is deliberately no install control: installing
- * happens on the web storefront, and the footer says so. Every remote
- * string is rendered with textContent only.
+ * unpaired. Rows follow the Codex store/plugin list pattern, kept
+ * quiet: name, a one-line tagline when the payload provides one, a
+ * `publisher · pricing` meta line, a permission summary line (only
+ * from payload data, otherwise exactly "Permissions shown in
+ * storefront"), and a "Use in chat" button that dispatches a bubbling
+ * `dx-use-agent` CustomEvent with `detail: { entry }` (the agent's
+ * `slug`/`id`/`name`), matching the agents view so the integrator's
+ * single listener owns the composer. There is deliberately no
+ * install control: installing happens on the web storefront, and the
+ * footer says so. Every remote string is rendered with textContent
+ * only.
  *
  * The JS is a self-contained classic-script string (no imports, no
  * template literals inside it, all helpers namespaced inside an IIFE
@@ -29,19 +37,27 @@ export const FRAGMENT = {
     <p>This Desktop can list the cloud catalog only after it is paired. Pair it from a terminal — see Settings for the command — then choose “Check again” or reload this page.</p>
   </div>
   <div id="store-view-paired" hidden>
+    <h3 id="store-view-catalog-heading" class="store-view-subhead">Catalog</h3>
     <ul id="store-view-list" class="store-view-list"></ul>
+    <p id="store-view-selected" class="fine-print store-view-selected" role="status" aria-live="polite"></p>
     <p id="store-view-footer" class="fine-print store-view-footer">Install agents from the web storefront — Desktop installs arrive with the device registry flow</p>
     <p><a id="store-view-open" class="store-view-button" href="#" target="_blank" rel="noopener" hidden>Open web storefront</a></p>
   </div>
 </section>
 `,
   css: `.store-view-list { list-style: none; margin: 0; padding: 0; }
-.store-view-item { padding: 0.625rem 0; border-top: 1px solid var(--border, #d2d2d7); overflow-wrap: anywhere; }
+.store-view-subhead { font-size: 1rem; margin: 1rem 0 0.5rem; }
+.store-view-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; padding: 0.625rem 0; border-top: 1px solid var(--border, #d2d2d7); overflow-wrap: anywhere; }
 .store-view-item:first-child { border-top: 0; padding-top: 0; }
-.store-view-name { font-weight: 600; }
+.store-view-body { flex: 1 1 auto; min-width: 0; }
+.store-view-name { display: block; font-weight: 600; }
 .store-view-tagline { margin: 0.25rem 0 0; overflow-wrap: anywhere; }
 .store-view-meta { margin: 0.25rem 0 0; color: var(--muted, #515154); font-size: 0.875rem; overflow-wrap: anywhere; }
+.store-view-permissions { margin: 0.25rem 0 0; color: var(--muted, #515154); font-size: 0.875rem; overflow-wrap: anywhere; }
+.store-view-selected { margin: 0.5rem 0 0; overflow-wrap: anywhere; }
+.store-view-selected:empty { display: none; }
 .store-view-footer { margin: 1rem 0 0; }
+.store-view-use { flex: 0 0 auto; }
 .store-view-button {
   display: inline-flex;
   align-items: center;
@@ -57,6 +73,7 @@ export const FRAGMENT = {
   cursor: pointer;
 }
 .store-view-button:hover { background: var(--inset, #f5f5f7); }
+.store-view-button:disabled { opacity: 0.55; cursor: not-allowed; }
 .store-view-button:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
 `,
   js: `"use strict";
@@ -138,6 +155,9 @@ export const FRAGMENT = {
       return item.manifest.tagline;
     }
     if (storeViewText(item.summary)) return item.summary;
+    if (item.manifest && typeof item.manifest === "object" && storeViewText(item.manifest.summary)) {
+      return item.manifest.summary;
+    }
     return "";
   }
 
@@ -148,6 +168,9 @@ export const FRAGMENT = {
     if (publisher && typeof publisher === "object" && storeViewText(publisher.name)) {
       return publisher.name;
     }
+    if (publisher && typeof publisher === "object" && storeViewText(publisher.slug)) {
+      return publisher.slug;
+    }
     if (storeViewText(item.publisherName)) return item.publisherName;
     return "";
   }
@@ -155,10 +178,34 @@ export const FRAGMENT = {
   function storeViewPricingText(item) {
     if (!item || typeof item !== "object") return "";
     var pricing = item.pricing;
-    if (pricing && typeof pricing === "object" && storeViewText(pricing.displayText)) {
-      return pricing.displayText;
+    if (typeof pricing === "string" && pricing.length > 0) return pricing;
+    if (pricing && typeof pricing === "object") {
+      if (storeViewText(pricing.displayText)) return pricing.displayText;
+      if (storeViewText(pricing.model)) return pricing.model;
     }
     return "";
+  }
+
+  /* Permission line: only from manifest data present in the payload
+     (item.permissions or item.manifest.permissions). Scopes are shown
+     verbatim; nothing is translated or invented. */
+  function storeViewPermissionLine(item) {
+    if (!item || typeof item !== "object") return "Permissions shown in storefront";
+    var sources = [];
+    if (item.manifest && typeof item.manifest === "object") sources.push(item.manifest);
+    sources.push(item);
+    for (var i = 0; i < sources.length; i += 1) {
+      var perms = sources[i].permissions;
+      if (Array.isArray(perms)) {
+        var scopes = [];
+        perms.forEach(function (perm) {
+          if (typeof perm === "string" && perm.length > 0) scopes.push(perm);
+          else if (perm && typeof perm === "object" && typeof perm.scope === "string" && perm.scope.length > 0) scopes.push(perm.scope);
+        });
+        return scopes.length > 0 ? "Permissions: " + scopes.join(", ") : "Permissions: none listed.";
+      }
+    }
+    return "Permissions shown in storefront";
   }
 
   function storeViewStorefrontUrl(cloudBaseUrl) {
@@ -212,16 +259,19 @@ export const FRAGMENT = {
   function storeViewAppendAgent(list, item) {
     var li = document.createElement("li");
     li.className = "store-view-item";
+    var body = document.createElement("div");
+    body.className = "store-view-body";
+    li.appendChild(body);
     var nameEl = document.createElement("span");
     nameEl.className = "store-view-name";
     nameEl.textContent = storeViewAgentName(item);
-    li.appendChild(nameEl);
+    body.appendChild(nameEl);
     var tagline = storeViewTagline(item);
     if (tagline) {
       var taglineEl = document.createElement("p");
       taglineEl.className = "store-view-tagline";
       taglineEl.textContent = tagline;
-      li.appendChild(taglineEl);
+      body.appendChild(taglineEl);
     }
     var metaParts = [];
     var publisher = storeViewPublisher(item);
@@ -232,8 +282,28 @@ export const FRAGMENT = {
       var metaEl = document.createElement("p");
       metaEl.className = "store-view-meta";
       metaEl.textContent = metaParts.join(" · ");
-      li.appendChild(metaEl);
+      body.appendChild(metaEl);
     }
+    var permissionsEl = document.createElement("p");
+    permissionsEl.className = "store-view-permissions";
+    permissionsEl.textContent = storeViewPermissionLine(item);
+    body.appendChild(permissionsEl);
+    var entry = storeViewText(item && item.slug) || storeViewText(item && item.id) || storeViewText(item && item.name);
+    var useButton = document.createElement("button");
+    useButton.type = "button";
+    useButton.className = "store-view-button store-view-use";
+    useButton.textContent = "Use in chat";
+    if (!entry) {
+      useButton.disabled = true;
+      useButton.title = "No entry is available for this agent in this response.";
+    } else {
+      var label = storeViewAgentName(item);
+      useButton.addEventListener("click", function () {
+        useButton.dispatchEvent(new CustomEvent("dx-use-agent", { bubbles: true, detail: { entry: entry } }));
+        storeViewSetText("store-view-selected", "Selected for chat: " + label);
+      });
+    }
+    li.appendChild(useButton);
     list.appendChild(li);
   }
 
@@ -245,6 +315,7 @@ export const FRAGMENT = {
     pairedEl.hidden = true;
     unpairedEl.hidden = true;
     storeViewClearList();
+    storeViewSetText("store-view-selected", "");
     storeViewSetText("store-view-state", "Loading store…");
 
     var status = null;

@@ -1,9 +1,14 @@
 /**
- * Header pickers fragment: agent select, model/effort select, and the
- * location/context/cost chips for the Local Core header bar.
+ * Header pickers fragment: thread title slot, agent select,
+ * model/effort select, and the location/context/cost/diffstat chips
+ * for the thread-header row at the top of chat main (title at the
+ * left, agent/model controls and quiet chips after it, with the
+ * shell's Changes toggle outside this fragment to the right).
  *
- * Integrator wiring: insert `html` into the header, append `css` to the
- * stylesheet, and append `js` to the served script. This fragment reuses
+ * Integrator wiring: insert `html` into that thread-header row,
+ * append `css` to the stylesheet, and append `js` to the served
+ * script. The fragment is standalone in that row and assumes no
+ * site-header (or other header) ancestor. This fragment reuses
  * the composer controls in ui.ts by id (`chat-agent-select`,
  * `chat-agent-entry`, `chat-mode`) and never duplicates those ids; the
  * header agent select is `dx-header-agent-select`.
@@ -25,6 +30,16 @@
  *   non-string value resets it to the honest em-dash default. It also
  *   accepts `{ cost, context, text }`. `window.dxSetContextChip(text)`
  *   does the same for the context chip. No numbers are invented here.
+ * - `window.dxSetThreadTitle(text)` sets the thread title slot
+ *   (`dx-header-thread-title`, default "New chat") with textContent only;
+ *   an empty or non-string value resets it to "New chat". This fragment
+ *   adds no Open/Hand off/Commit actions: those need real shell handlers,
+ *   so the shell owns them outside this fragment.
+ * - `window.dxSetThreadStats({ added, removed })` shows the plain-text
+ *   diffstat chip (`dx-header-thread-stats`, for example "+889 -0") only
+ *   when the shell supplies real non-negative integer line counts
+ *   (numbers or numeric strings). When no valid count is supplied the
+ *   chip stays hidden; counts are never invented here.
  *
  * The model/effort select is disabled with the title
  * "set by agent manifest in this build": this fragment makes no backend
@@ -42,56 +57,111 @@ export interface UiFragment {
   readonly js: string;
 }
 
-const HTML = `<div class="dx-header-pickers" role="group" aria-label="Agent and run settings">
-  <div class="dx-hp-field">
-    <label for="dx-header-agent-select">Agent</label>
-    <select id="dx-header-agent-select" class="dx-hp-select"><option value="" selected>Default agent (flagship)</option></select>
+const HTML = `<div class="dx-header-pickers" role="group" aria-label="Current thread, agent and run settings">
+  <div class="dx-hp-title-slot">
+    <h2 id="dx-header-thread-title" class="dx-hp-thread-title" aria-live="polite">New chat</h2>
   </div>
-  <div class="dx-hp-field">
-    <label for="dx-header-model-select">Model / effort</label>
-    <select id="dx-header-model-select" class="dx-hp-select" disabled title="set by agent manifest in this build" aria-label="Model effort" aria-describedby="dx-header-model-note">
-      <option value="fast">Fast</option>
-      <option value="balanced" selected>Balanced</option>
-      <option value="deep">Deep</option>
-    </select>
-    <span id="dx-header-model-note" class="dx-hp-visually-hidden">Set by agent manifest in this build.</span>
+  <div class="dx-hp-controls" role="group" aria-label="Agent and model">
+    <div class="dx-hp-field">
+      <label class="dx-hp-visually-hidden" for="dx-header-agent-select">Agent</label>
+      <select id="dx-header-agent-select" class="dx-hp-select"><option value="" selected>Default agent (flagship)</option></select>
+    </div>
+    <div class="dx-hp-field">
+      <label class="dx-hp-visually-hidden" for="dx-header-model-select">Model / effort</label>
+      <select id="dx-header-model-select" class="dx-hp-select" disabled title="set by agent manifest in this build" aria-label="Model effort" aria-describedby="dx-header-model-note">
+        <option value="fast">Fast</option>
+        <option value="balanced" selected>Balanced</option>
+        <option value="deep">Deep</option>
+      </select>
+      <span id="dx-header-model-note" class="dx-hp-visually-hidden">Set by agent manifest in this build.</span>
+    </div>
   </div>
-  <span id="dx-header-location-chip" class="dx-hp-chip dx-hp-location" title="Runs on this device">This device</span>
-  <span class="dx-hp-chip" title="Context usage is not reported in this build">Context: <span id="dx-header-context-chip">—</span></span>
-  <span class="dx-hp-chip" title="Cost is not reported in this build">Cost: <span id="dx-header-cost-chip">—</span></span>
+  <div class="dx-hp-chips" role="group" aria-label="Location, usage and thread changes">
+    <span id="dx-header-location-chip" class="dx-hp-chip dx-hp-location" title="Runs on this device">This device</span>
+    <span class="dx-hp-chip" title="Context usage is not reported in this build">Context: <span id="dx-header-context-chip">—</span></span>
+    <span class="dx-hp-chip" title="Cost is not reported in this build">Cost: <span id="dx-header-cost-chip">—</span></span>
+    <span id="dx-header-thread-stats" class="dx-hp-chip dx-hp-stats" title="Lines added and removed in this thread" hidden></span>
+  </div>
 </div>
 `;
 
 const CSS = `.dx-header-pickers {
   display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.dx-header-pickers [hidden] {
+  display: none !important;
+}
+
+.dx-hp-title-slot {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+}
+
+.dx-hp-thread-title {
+  display: block;
+  margin: 0;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--ink, #1d1d1f);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dx-hp-controls {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.dx-hp-chips {
+  display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.5rem 1rem;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
 .dx-hp-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
   min-width: 0;
 }
 
-.dx-hp-field label {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--muted, #515154);
-}
-
 .dx-hp-select {
-  min-height: 44px;
-  max-width: 100%;
-  padding: 0.5rem 0.625rem;
-  border: 1px solid var(--border-strong, #86868b);
-  border-radius: 10px;
-  background: var(--paper, #ffffff);
+  box-sizing: border-box;
+  width: auto;
+  height: 32px;
+  max-width: 200px;
+  padding: 0 28px 0 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--inset, #f5f5f7);
   color: var(--ink, #1d1d1f);
   font: inherit;
+  font-size: 13px;
+}
+
+.dx-hp-select:hover:not(:disabled) {
+  border-color: var(--border, #d2d2d7);
 }
 
 .dx-hp-select:disabled {
@@ -103,17 +173,28 @@ const CSS = `.dx-header-pickers {
 .dx-hp-chip {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0.375rem 0.75rem;
-  border: 1px solid var(--border-strong, #86868b);
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--paper, #ffffff);
-  color: var(--ink, #1d1d1f);
-  font-size: 0.875rem;
+  background: transparent;
+  color: var(--muted, #515154);
+  font-size: 12px;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.dx-hp-location { font-weight: 600; }
+.dx-hp-location {
+  color: var(--ink, #1d1d1f);
+  font-weight: 600;
+}
+
+.dx-hp-stats {
+  color: var(--muted, #515154);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 
 .dx-header-pickers :focus-visible {
   outline: 3px solid var(--accent, #0066cc);
@@ -131,6 +212,24 @@ const CSS = `.dx-header-pickers {
   white-space: nowrap;
   border: 0;
 }
+
+@media (max-width: 860px) {
+  .dx-header-pickers {
+    flex-wrap: wrap;
+  }
+
+  .dx-hp-select {
+    max-width: 140px;
+  }
+
+  .dx-hp-controls {
+    flex-wrap: wrap;
+  }
+
+  .dx-hp-chips {
+    flex-wrap: wrap;
+  }
+}
 `;
 
 const JS = `(function () {
@@ -143,6 +242,9 @@ var COMPOSER_ENTRY_ID = "chat-agent-entry";
 var COMPOSER_MODE_ID = "chat-mode";
 var CONTEXT_CHIP_ID = "dx-header-context-chip";
 var COST_CHIP_ID = "dx-header-cost-chip";
+var THREAD_TITLE_ID = "dx-header-thread-title";
+var THREAD_STATS_ID = "dx-header-thread-stats";
+var DEFAULT_THREAD_TITLE = "New chat";
 var CHAT_MODES = ["ask", "plan", "edit", "auto", "restricted"];
 var EFFORTS = ["fast", "balanced", "deep"];
 var syncingAgent = false;
@@ -261,6 +363,52 @@ function setChipValue(id, text) {
   if (!el) return;
   el.textContent = typeof text === "string" && text.trim().length > 0 ? text.trim() : "—";
 }
+
+function statCount(value) {
+  var parsed = null;
+  if (typeof value === "number") {
+    parsed = value;
+  } else if (typeof value === "string" && value.trim().length > 0) {
+    parsed = Number(value.trim());
+  }
+  if (parsed === null || !isFinite(parsed) || parsed < 0 || Math.floor(parsed) !== parsed) {
+    return null;
+  }
+  return parsed;
+}
+
+window.dxSetThreadTitle = function (text) {
+  var el = byId(THREAD_TITLE_ID);
+  if (!el) return;
+  var value = typeof text === "string" ? text.trim() : "";
+  var label = value.length > 0 ? value : DEFAULT_THREAD_TITLE;
+  el.textContent = label;
+  el.title = label;
+};
+
+window.dxSetThreadStats = function (stats) {
+  var el = byId(THREAD_STATS_ID);
+  if (!el) return;
+  var added = null;
+  var removed = null;
+  if (stats && typeof stats === "object") {
+    added = statCount(stats.added);
+    removed = statCount(stats.removed);
+  }
+  if (added === null && removed === null) {
+    el.textContent = "";
+    el.hidden = true;
+    return;
+  }
+  var text = "";
+  if (added !== null) text = "+" + added;
+  if (removed !== null) {
+    if (text.length > 0) text = text + " ";
+    text = text + "-" + removed;
+  }
+  el.textContent = text;
+  el.hidden = false;
+};
 
 window.dxSetCostChip = function (text) {
   if (text && typeof text === "object") {

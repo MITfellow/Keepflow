@@ -17,11 +17,12 @@
  * options: {
  *   variant?: string,        // preset key, merged UNDER explicit fields
  *   icon?: string,           // icon key ("chat"|"agent"|"clock"|"zap"|
- *                            //   "stop"|"shield"|"x"|"thread-list") OR a
- *                            //   trusted inline "<svg…>…</svg>" string.
- *                            //   Never pass user-supplied markup here;
- *                            //   strings are DOMParser-parsed + sanitized,
- *                            //   unknown keys fall back to a simple shape.
+ *                            //   "stop"|"shield"|"x"|"thread-list"|
+ *                            //   "circle-slash") OR a trusted inline
+ *                            //   "<svg…>…</svg>" string. Never pass
+ *                            //   user-supplied markup here; strings are
+ *                            //   DOMParser-parsed + sanitized, unknown
+ *                            //   keys fall back to the circle-slash shape.
  *   title?: string,          // rendered via textContent
  *   body?: string,           // rendered via textContent
  *   actionLabel?: string,    // rendered via textContent; "" suppresses
@@ -38,6 +39,8 @@
 
 export type DxEmptyStateVariant =
   | "no-threads"
+  | "home-no-chats"
+  | "home-no-threads"
   | "no-agents"
   | "no-tasks"
   | "offline"
@@ -73,6 +76,8 @@ export const DX_EMPTY_STATE_ICONS: Readonly<Record<string, string>> = {
   shield: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 5.4v5.1c0 4.5-3 7.7-7 9.3-4-1.6-7-4.8-7-9.3V5.4L12 3.2Z"/><path d="m8.9 11.9 2.1 2.1 4.1-4.3"/></svg>',
   x: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>',
   "thread-list": '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6h10M9.5 12h10M9.5 18h10"/><circle cx="5.2" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="5.2" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="5.2" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>',
+  // Fallback shape for any unmatched icon key (see JS fallbackSvg).
+  "circle-slash": '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M8.5 15.5 15.5 8.5"/></svg>',
 };
 
 /**
@@ -90,6 +95,20 @@ export const EMPTY_STATE_VARIANTS: Readonly<
     title: "No threads yet",
     body: "Start a new thread and it'll appear here.",
     actionLabel: "New thread",
+  },
+  // Home: no chat started yet. The button renders only when the caller
+  // passes onAction, so the home page can wire "New chat" itself.
+  "home-no-chats": {
+    icon: "chat",
+    title: "No chats yet",
+    body: "Start a new chat below, or resume a saved thread from the sidebar.",
+    actionLabel: "New chat",
+  },
+  // Home: no saved thread in this workspace yet.
+  "home-no-threads": {
+    icon: "thread-list",
+    title: "No saved threads yet",
+    body: "Threads appear here after you run agentstore in a project folder.",
   },
   // S-02
   "no-agents": {
@@ -164,10 +183,13 @@ const JS = `(function () {
     stop: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.2"/></svg>',
     shield: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 5.4v5.1c0 4.5-3 7.7-7 9.3-4-1.6-7-4.8-7-9.3V5.4L12 3.2Z"/><path d="m8.9 11.9 2.1 2.1 4.1-4.3"/></svg>',
     x: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>',
-    "thread-list": '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6h10M9.5 12h10M9.5 18h10"/><circle cx="5.2" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="5.2" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="5.2" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>'
+    "thread-list": '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6h10M9.5 12h10M9.5 18h10"/><circle cx="5.2" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="5.2" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="5.2" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>',
+    "circle-slash": '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M8.5 15.5 15.5 8.5"/></svg>'
   };
   var PRESETS = {
     "no-threads": { icon: "chat", title: "No threads yet", body: "Start a new thread and it'll appear here.", actionLabel: "New thread" },
+    "home-no-chats": { icon: "chat", title: "No chats yet", body: "Start a new chat below, or resume a saved thread from the sidebar.", actionLabel: "New chat" },
+    "home-no-threads": { icon: "thread-list", title: "No saved threads yet", body: "Threads appear here after you run agentstore in a project folder." },
     "no-agents": { icon: "agent", title: "No agents in your catalog yet", body: "Agents you install or create will show up here." },
     "no-tasks": { icon: "clock", title: "No tasks yet", body: "No tasks have been started on this device yet." },
     offline: { icon: "zap", title: "You're offline", body: "The cloud couldn't be reached. Local threads and files on this device still work; anything that needs the cloud will wait.", actionLabel: "Check again" },
@@ -239,6 +261,8 @@ const JS = `(function () {
     var doc = el.ownerDocument || document;
     var root = doc.createElement("div");
     root.className = "dx-empty";
+    // Preserved verbatim on the returned root (also covers the
+    // string-shorthand form, normalised to { variant } above).
     if (opts.variant) root.setAttribute("data-dx-empty-variant", String(opts.variant));
     var iconValue = pick("icon");
     if (typeof iconValue === "string" && iconValue) {
@@ -270,6 +294,15 @@ const JS = `(function () {
       button.type = "button";
       button.className = "dx-empty-action";
       button.textContent = label;
+      // Distinct accessible name when the visible label is shared by
+      // more than one variant (e.g. "Check again" for offline and
+      // offline-core): append the state title (or variant) so a
+      // screen-reader button list can tell the instances apart.
+      // The aria-label still starts with the visible label text.
+      var contextText = typeof title === "string" && title ? title : (opts.variant ? String(opts.variant) : "");
+      if (contextText && contextText !== label) {
+        button.setAttribute("aria-label", label + ": " + contextText);
+      }
       button.addEventListener("click", function () { onAction(); });
       root.appendChild(button);
     }

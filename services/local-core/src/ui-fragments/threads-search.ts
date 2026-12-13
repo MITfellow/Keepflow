@@ -76,36 +76,44 @@ const THREADS_SEARCH_HTML = `<div class="threads-search" data-threads-search>
   <p id="threads-search-empty" class="threads-search-empty" role="status" hidden></p>
 </div>`;
 
-const THREADS_SEARCH_CSS = `.threads-search { margin: 0 0 1rem; }
-.threads-search-field { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.threads-search-label { flex: 1 1 100%; font-weight: 600; }
-.threads-search-input {
+const THREADS_SEARCH_CSS = `.threads-search { margin: 0 0 12px; }
+.threads-search .threads-search-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.threads-search .threads-search-label { flex: 1 1 100%; font-size: 12px; font-weight: 600; line-height: 1.35; }
+.threads-search .threads-search-input {
+  box-sizing: border-box;
   flex: 1 1 12rem;
   min-width: 0;
-  min-height: 44px;
-  padding: 0.5rem 0.625rem;
-  border: 1px solid var(--border-strong, #86868b);
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border, #d2d2d7);
   border-radius: 8px;
-  background: var(--paper, #ffffff);
+  background: var(--inset, #f5f5f7);
   color: var(--ink, #1d1d1f);
-  font: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
 }
-.threads-search-input:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
-.threads-search-clear {
-  min-height: 44px;
-  padding: 0.5rem 1rem;
-  border: 1px solid var(--ink, #1d1d1f);
-  border-radius: 10px;
-  background: var(--paper, #ffffff);
+.threads-search .threads-search-input:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+.threads-search .threads-search-clear {
+  box-sizing: border-box;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
   color: var(--ink, #1d1d1f);
-  font: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
   cursor: pointer;
 }
-.threads-search-clear:hover { background: var(--inset, #f5f5f7); }
-.threads-search-clear:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
-.threads-search-count { margin: 0.5rem 0 0; color: var(--muted, #515154); font-size: 0.875rem; }
-.threads-search-hint { margin: 0.25rem 0 0; color: var(--muted, #515154); font-size: 0.875rem; }
-.threads-search-empty { margin: 0.5rem 0 0; }
+.threads-search .threads-search-clear:hover { background: var(--inset, #f5f5f7); }
+.threads-search .threads-search-clear:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+.threads-search .threads-search-count { margin: 6px 0 0; color: var(--muted, #515154); font-size: 12px; line-height: 1.4; }
+.threads-search .threads-search-hint { margin: 2px 0 0; color: var(--muted, #515154); font-size: 12px; line-height: 1.4; }
+.threads-search .threads-search-empty { margin: 0; padding: 8px 0; color: var(--muted, #515154); font-size: 12.5px; line-height: 1.4; }
 .threads-search [hidden] { display: none !important; }`;
 
 // Vanilla browser JS in an IIFE, following the ui.ts APP_JS style:
@@ -261,8 +269,13 @@ const THREADS_SEARCH_JS = `(function () {
         var totalHere = 0;
         var visibleHere = 0;
         var rowIndex = 0;
-        for (var r = 0; r < list.children.length; r += 1) {
-          var row = list.children[r];
+        var rows = list.children;
+        if (listId === "sidebar-sessions-list") {
+          var groupedRows = list.querySelectorAll(".dx-side-row");
+          if (groupedRows.length > 0) rows = groupedRows;
+        }
+        for (var r = 0; r < rows.length; r += 1) {
+          var row = rows[r];
           if (!row || row.tagName !== "LI") continue;
           var entry = resolveEntry(row, rowIndex, entries, used);
           rowIndex += 1;
@@ -270,6 +283,17 @@ const THREADS_SEARCH_JS = `(function () {
           var matched = matchesAll(haystackFor(entry, row), terms);
           row.hidden = !matched;
           if (matched) visibleHere += 1;
+        }
+        if (listId === "sidebar-sessions-list") {
+          var groups = list.querySelectorAll(".dx-side-group");
+          for (var g = 0; g < groups.length; g += 1) {
+            var groupRows = groups[g].querySelectorAll(".dx-side-row");
+            var anyVisible = false;
+            for (var k = 0; k < groupRows.length; k += 1) {
+              if (!groupRows[k].hidden) { anyVisible = true; break; }
+            }
+            groups[g].hidden = terms.length > 0 && !anyVisible;
+          }
         }
         if (!sawList) {
           sawList = true;

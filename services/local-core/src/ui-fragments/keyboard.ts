@@ -14,7 +14,10 @@
  * is kept free of backticks, ${} and backslash escapes on purpose. It
  * reads window.dxComposerHistory (maintained by the composer fragment;
  * sent text is also recorded here, de-duplicated, so recall works with
- * the parts that exist today). No dependencies.
+ * the parts that exist today). No dependencies. A11Y-04/A11Y-09: the
+ * first keydown check stands down when an earlier (nearer-target)
+ * handler already preventDefaulted the key, and while the shortcuts
+ * dialog is open Tab/Shift+Tab are trapped inside its panel.
  */
 
 export const FRAGMENT = {
@@ -119,6 +122,10 @@ export const FRAGMENT = {
 }
 
 .dx-keyboard-close:hover { background: var(--inset, #f5f5f7); }
+
+.dx-keyboard-close:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+
+.home-suggestion:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
 `,
   js: `"use strict";
 (function () {
@@ -162,6 +169,26 @@ export const FRAGMENT = {
     return true;
   }
 
+  function isVisiblyShown(el) {
+    if (!isShown(el)) return false;
+    // isShown misses CSS-only hiding (display:none on the element or an
+    // ancestor, e.g. a collapsed sidebar or a tab panel hidden by class).
+    // Fall back to isShown when computed style is unavailable (stubs).
+    if (typeof window.getComputedStyle !== "function") return true;
+    var node = el;
+    var depth = 0;
+    while (node && depth < 20) {
+      var style = null;
+      try { style = window.getComputedStyle(node); } catch (err) { return true; }
+      if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+      var parent = node.parentElement || null;
+      if (!parent || parent === node) break;
+      node = parent;
+      depth += 1;
+    }
+    return true;
+  }
+
   function focusEl(el) {
     if (el && typeof el.focus === "function") {
       try { el.focus(); } catch (err) { /* not focusable */ }
@@ -195,6 +222,62 @@ export const FRAGMENT = {
     var restore = lastFocusBeforeDialog;
     lastFocusBeforeDialog = null;
     if (restore && document.contains(restore)) focusEl(restore);
+  }
+
+  function dialogPanel() {
+    var d = dialogEl();
+    if (!d) return null;
+    var panel = null;
+    try {
+      if (typeof d.querySelector === "function") panel = d.querySelector('[role="dialog"]');
+    } catch (err) { panel = null; }
+    return panel || d;
+  }
+
+  function trapFocusables() {
+    var panel = dialogPanel();
+    var list = [];
+    if (panel && typeof panel.querySelectorAll === "function") {
+      var nodes = null;
+      try {
+        nodes = panel.querySelectorAll('a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      } catch (err) { nodes = null; }
+      if (nodes) {
+        for (var i = 0; i < nodes.length; i += 1) {
+          var el = nodes[i];
+          if (!el || el.disabled) continue;
+          if (el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "hidden") continue;
+          if (typeof el.getAttribute === "function" && el.getAttribute("tabindex") === "-1") continue;
+          if (!isShown(el)) continue;
+          if (list.indexOf(el) === -1) list.push(el);
+        }
+      }
+    }
+    var closeBtn = byId(CLOSE_ID);
+    if (closeBtn && list.indexOf(closeBtn) === -1) list.push(closeBtn);
+    return list;
+  }
+
+  function trapTab(event) {
+    var list = trapFocusables();
+    if (!list.length) {
+      event.preventDefault();
+      focusEl(dialogPanel());
+      return;
+    }
+    var active = document.activeElement;
+    var index = list.indexOf(active);
+    if (event.shiftKey) {
+      if (index <= 0) {
+        event.preventDefault();
+        focusEl(list[list.length - 1]);
+      }
+      return;
+    }
+    if (index === -1 || index === list.length - 1) {
+      event.preventDefault();
+      focusEl(list[0]);
+    }
   }
 
   function closeMenuEl(menu) {
@@ -277,16 +360,28 @@ export const FRAGMENT = {
     return false;
   }
 
+  function focusSearchEl(el) {
+    focusEl(el);
+    if (typeof el.select === "function") {
+      try { el.select(); } catch (err) { /* selection is best-effort */ }
+    }
+    return true;
+  }
+
   function focusSearchOrComposer() {
+    // Home (Chat tab): the sidebar search (#dx-side-search) is the
+    // persistent visible search surface, so it wins over the
+    // threads-search input. The generic query below returns DOM order
+    // and can otherwise land on the Threads-tab input first.
+    var sideSearch = byId("dx-side-search");
+    if (sideSearch && !sideSearch.disabled && isVisiblyShown(sideSearch)) {
+      return focusSearchEl(sideSearch);
+    }
     var candidates = document.querySelectorAll('input[type="search"], #dx-search, [data-dx-search], input[name="search"], #search-input, .dx-search input, input[data-dx-search]');
     for (var i = 0; i < candidates.length; i += 1) {
       var el = candidates[i];
-      if (!el || el.disabled || !isShown(el)) continue;
-      focusEl(el);
-      if (typeof el.select === "function") {
-        try { el.select(); } catch (err) { /* selection is best-effort */ }
-      }
-      return true;
+      if (!el || el.disabled || !isVisiblyShown(el)) continue;
+      return focusSearchEl(el);
     }
     var composer = composerInput();
     if (composer) { focusEl(composer); return true; }
@@ -354,16 +449,18 @@ export const FRAGMENT = {
   }
 
   function onKeydown(event) {
-    if (!event || typeof event.key !== "string" || event.key === "") return;
+    // A handler nearer the target (e.g. an approval card's own keys in
+    // approvals.ts, or a menu handler in composer.ts) already acted on
+    // this key and preventDefaulted it. Standing down here -- before
+    // any handling -- stops one keypress deciding two things (A11Y-04):
+    // a card-handled Esc must not also close a menu or blur, and a
+    // card-handled Y/N/T/P must not also click a second approval.
+    if (!event || event.defaultPrevented) return;
+    if (typeof event.key !== "string" || event.key === "") return;
     var key = event.key;
     var lower = key.length === 1 ? key.toLowerCase() : "";
     var code = typeof event.code === "string" ? event.code : "";
     var mod = Boolean(event.metaKey || event.ctrlKey);
-
-    // A handler nearer the target (e.g. an approval card's own keys in
-    // approvals.ts) already acted on this key and preventDefaulted it.
-    // Standing down here stops one keypress deciding two approvals.
-    if (event.defaultPrevented) return;
 
     if (key === "Escape" || key === "Esc") {
       if (dialogOpen()) { event.preventDefault(); closeShortcuts(); return; }
@@ -376,7 +473,12 @@ export const FRAGMENT = {
       return;
     }
 
-    if (dialogOpen()) return;
+    if (dialogOpen()) {
+      // A11Y-09: aria-modal dialog -- keep Tab inside the panel (it
+      // cycles the Close button and any other focusables in the panel).
+      if (key === "Tab") trapTab(event);
+      return;
+    }
 
     var isEnter = key === "Enter" || code === "Enter" || code === "NumpadEnter";
     if (mod && isEnter) {
@@ -425,10 +527,24 @@ export const FRAGMENT = {
   function initDialog() {
     var d = dialogEl();
     if (!d) return;
+    try {
+      // Keep the dialog labelled by its heading even if the static
+      // markup is edited later (aria-labelledby already points at
+      // dx-keyboard-dialog-title in FRAGMENT.html).
+      var panel = dialogPanel();
+      var titleEl = byId("dx-keyboard-dialog-title");
+      if (panel && titleEl && titleEl.id && typeof panel.setAttribute === "function") {
+        panel.setAttribute("aria-labelledby", titleEl.id);
+      }
+    } catch (err) { /* labelledby is declarative in the fragment HTML */ }
     var closeBtn = byId(CLOSE_ID);
     if (closeBtn) closeBtn.addEventListener("click", function () { closeShortcuts(); });
     d.addEventListener("click", function (event) {
       if (event.target === d) closeShortcuts();
+    });
+    d.addEventListener("keydown", function (event) {
+      if (!event || event.key !== "Tab" || event.defaultPrevented) return;
+      trapTab(event);
     });
   }
 

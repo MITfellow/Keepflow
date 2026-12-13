@@ -720,7 +720,7 @@ describe("local tasks (TaskRunner over HTTP)", () => {
     expect(shell.text).toContain('<option value="restricted">Restricted</option>');
     expect(shell.text).toContain("Start task");
     expect(shell.text).toContain("Stop task");
-    expect(shell.text).toContain('id="tasks-list"');
+    expect(shell.text).toContain('id="ta-groups"');
     expect(shell.text).toContain(
       "Runs on this device through the agentstore harness. Approvals are denied in headless runs unless they are low-risk in Auto mode. Files changed are journaled — undo in the CLI with /undo.",
     );

@@ -12,8 +12,11 @@
  *    origin is denied; `https:` links open in the OS browser; all
  *    permissions are denied; the CSP comes from the core's shell
  *    headers. The window restores its last bounds from
- *    `<userData>/window-state.json` (best-effort) and the application
- *    menu forwards `new-chat` / `focus-composer` actions to the page
+ *    `<userData>/window-state.json` (best-effort; a saved position
+ *    intersecting no display work area is dropped). On win32 the
+ *    title bar is hidden and caption buttons come from the Window
+ *    Controls Overlay, refreshed when the OS theme changes. The
+ *    application menu forwards `new-chat` / `focus-composer` actions to the page
  *    over IPC (the preload re-posts them as window messages).
  *
  * Closing the window quits the app. A core this process spawned is
@@ -41,12 +44,15 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
+  screen,
   shell,
   Tray,
   type MenuItemConstructorOptions,
 } from "electron";
 
 import {
+  clampWindowBoundsToDisplays,
   isAllowedNavigation,
   isDesktopWindowAction,
   isExternalHttpsUrl,
@@ -58,6 +64,8 @@ import {
   resolveInitialBounds,
   shouldEnableDevTools,
   shouldInjectCoreToken,
+  titleBarOverlayOptions,
+  titleBarStyleFor,
   type CoreSpawnPlan,
   type DesktopAction,
   type ResolvedWindowBounds,
@@ -104,7 +112,14 @@ function windowStatePath(): string {
   return path.join(app.getPath("userData"), "window-state.json");
 }
 
-/** Best-effort load of the previous window bounds; any failure means defaults. */
+/**
+ * Best-effort load of the previous window bounds; any failure means
+ * defaults. The saved position is kept only when the saved rect
+ * still intersects a connected display's work area
+ * ({@link clampWindowBoundsToDisplays}), so a monitor change can
+ * never reopen the window off-screen. If the display list is
+ * unavailable, fall back to the unclamped saved position.
+ */
 function loadInitialWindowBounds(): ResolvedWindowBounds {
   let raw: string | null = null;
   try {
@@ -113,7 +128,13 @@ function loadInitialWindowBounds(): ResolvedWindowBounds {
     // No readable saved state (first run, missing/corrupt dir): defaults apply.
     raw = null;
   }
-  return resolveInitialBounds(parseSavedWindowState(raw));
+  const saved = parseSavedWindowState(raw);
+  try {
+    const workAreas = screen.getAllDisplays().map((display) => display.workArea);
+    return clampWindowBoundsToDisplays(saved, workAreas);
+  } catch {
+    return resolveInitialBounds(saved);
+  }
 }
 
 /** Best-effort write of the current bounds; never throws. */
@@ -337,6 +358,17 @@ async function createWindow(
     return;
   }
   const bounds = initialWindowBounds ?? resolveInitialBounds(null);
+  // Frameless Windows chrome (win32 only): hidden title bar with the
+  // Window Controls Overlay supplying caption buttons. Both keys are
+  // omitted off-win32, keeping the default native title bar. The
+  // overlay colours follow the OS theme and are refreshed live via
+  // `nativeTheme` below (shell-drawn buttons arrive later; the
+  // main-side `desktop-window` handler is unchanged).
+  const titleBarStyle = titleBarStyleFor(process.platform);
+  const titleBarOverlay = titleBarOverlayOptions(
+    process.platform,
+    nativeTheme.shouldUseDarkColors,
+  );
   // backgroundMaterial (win32, Electron 32+): try "mica", then "acrylic",
   // then no material key (plain). Options are declarative — a build/OS
   // that does not support a material is expected to ignore it, but the
@@ -358,6 +390,8 @@ async function createWindow(
         title: DEFAULT_WINDOW_TITLE,
         ...(iconPath !== null ? { icon: iconPath } : {}),
         backgroundColor: WINDOW_BACKGROUND_COLOR,
+        ...(titleBarStyle !== undefined ? { titleBarStyle } : {}),
+        ...(titleBarOverlay !== null ? { titleBarOverlay } : {}),
         ...(material !== undefined ? { backgroundMaterial: material } : {}),
         show: false,
         autoHideMenuBar: false,
@@ -385,6 +419,28 @@ async function createWindow(
       : new Error("failed to create BrowserWindow");
   }
   mainWindow = win;
+
+  // Keep the caption-button overlay in step with the OS theme.
+  // Cosmetic only: a failed update is swallowed, never fatal.
+  if (titleBarOverlay !== null) {
+    const onNativeThemeUpdated = (): void => {
+      if (win.isDestroyed()) return;
+      const next = titleBarOverlayOptions(
+        process.platform,
+        nativeTheme.shouldUseDarkColors,
+      );
+      if (next === null) return;
+      try {
+        win.setTitleBarOverlay(next);
+      } catch {
+        // Overlay update unsupported here; the window keeps its colours.
+      }
+    };
+    nativeTheme.on("updated", onNativeThemeUpdated);
+    win.once("closed", () => {
+      nativeTheme.off("updated", onNativeThemeUpdated);
+    });
+  }
 
   const { session } = win.webContents;
   session.setPermissionRequestHandler((_webContents, _permission, callback) => {

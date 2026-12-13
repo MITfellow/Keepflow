@@ -21,8 +21,8 @@
  * used only as the upstream `Authorization: Bearer …` header; neither
  * token is ever returned by any route or logged.
  */
-import { timingSafeEqual } from "node:crypto";
-import { lstat, readFile, readdir, stat } from "node:fs/promises";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { hostname } from "node:os";
 import path from "node:path";
@@ -83,6 +83,12 @@ const MAX_TOKEN_LENGTH = 512;
 const MAX_LOCAL_PROJECTS = 200;
 const MAX_SCAN_DEPTH = 2;
 const SKIP_DIR_NAMES: ReadonlySet<string> = new Set(["node_modules", ".next", "dist"]);
+const JOURNAL_SNAPSHOT_MAX_BYTES = 256 * 1024;
+const JOURNAL_DIFF_MAX_LINES = 200;
+const JOURNAL_MANIFEST_MAX_BYTES = 5 * 1024 * 1024;
+const JOURNAL_BLOB_SHA_RE = /^[0-9a-f]{64}$/;
+const SETTINGS_FILE_NAME = "settings.json";
+const SETTINGS_MAX_BYTES = 64 * 1024;
 
 export interface LocalAgentProject {
   name: string;
@@ -429,6 +435,394 @@ async function readUpstreamBodyCapped(response: Response): Promise<Buffer | null
     }
   }
   return Buffer.concat(chunks);
+}
+
+/* --------------------- journal diff + settings --------------------- */
+
+interface JournalDiffLine {
+  type: "add" | "del" | "ctx";
+  text: string;
+}
+
+type SettingsTheme = "light" | "dark";
+
+function isInsideDir(dirAbs: string, targetAbs: string): boolean {
+  const rel = path.relative(dirAbs, targetAbs);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/**
+ * Resolve a journal change's project-relative posix path inside a
+ * snapshot root (`before/` or `after/`). Absolute paths, drive paths,
+ * empty/dot segments, and `..` traversal all return null (no lines).
+ */
+function resolveInsideSnapshotRoot(rootAbs: string, relPosix: string): string | null {
+  if (relPosix === "" || relPosix.includes("\0")) return null;
+  if (path.posix.isAbsolute(relPosix) || path.win32.isAbsolute(relPosix) || /^[A-Za-z]:/.test(relPosix)) {
+    return null;
+  }
+  const segments = relPosix.replaceAll("\\", "/").split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return null;
+  const abs = path.resolve(rootAbs, ...segments);
+  return abs !== rootAbs && isInsideDir(rootAbs, abs) ? abs : null;
+}
+
+type SnapshotRead =
+  | { status: "ok"; text: string }
+  | { status: "absent" }
+  | { status: "unusable" };
+
+/**
+ * Read one snapshot file: absent when missing, unusable when it is a
+ * symlink/non-file, over the 256 KiB cap, or binary (NUL byte). Symlinks
+ * are never followed (lstat), matching the local scan rules.
+ */
+async function readSnapshotText(absPath: string): Promise<SnapshotRead> {
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    info = await lstat(absPath);
+  } catch {
+    return { status: "absent" };
+  }
+  if (info.isSymbolicLink() || !info.isFile() || info.size > JOURNAL_SNAPSHOT_MAX_BYTES) {
+    return { status: "unusable" };
+  }
+  try {
+    const buf = await readFile(absPath);
+    if (buf.length > JOURNAL_SNAPSHOT_MAX_BYTES || buf.includes(0)) {
+      return { status: "unusable" };
+    }
+    return { status: "ok", text: buf.toString("utf8") };
+  } catch {
+    return { status: "absent" };
+  }
+}
+
+function splitJournalLines(text: string): string[] {
+  if (text === "") return [];
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const parts = normalized.split("\n");
+  // A trailing newline terminates the last line; it is not an extra empty line.
+  if (normalized.endsWith("\n")) parts.pop();
+  return parts;
+}
+
+/**
+ * Simple line diff: common prefix/suffix as `ctx`, the differing middle
+ * as `del` (before) then `add` (after). Capped at 200 entries total;
+ * `truncated` is set only when the full diff exceeds the cap.
+ */
+function computeJournalDiff(
+  beforeLines: readonly string[],
+  afterLines: readonly string[],
+): { lines: JournalDiffLine[]; truncated: boolean; addedLines: number; removedLines: number } {
+  let prefix = 0;
+  const maxPrefix = Math.min(beforeLines.length, afterLines.length);
+  while (prefix < maxPrefix && beforeLines[prefix] === afterLines[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < beforeLines.length - prefix &&
+    suffix < afterLines.length - prefix &&
+    beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const beforeMiddleEnd = beforeLines.length - suffix;
+  const afterMiddleEnd = afterLines.length - suffix;
+  const total =
+    prefix + (beforeMiddleEnd - prefix) + (afterMiddleEnd - prefix) + suffix;
+  const truncated = total > JOURNAL_DIFF_MAX_LINES;
+  const lines: JournalDiffLine[] = [];
+  const push = (type: JournalDiffLine["type"], text: string): void => {
+    if (lines.length < JOURNAL_DIFF_MAX_LINES) lines.push({ type, text });
+  };
+  for (let i = 0; i < prefix; i += 1) push("ctx", beforeLines[i] ?? "");
+  for (let i = prefix; i < beforeMiddleEnd; i += 1) push("del", beforeLines[i] ?? "");
+  for (let i = prefix; i < afterMiddleEnd; i += 1) push("add", afterLines[i] ?? "");
+  for (let i = 0; i < suffix; i += 1) {
+    push("ctx", beforeLines[beforeMiddleEnd + i] ?? "");
+  }
+  // Real full-diff counts (not capped by the 200-line display cap).
+  return {
+    lines,
+    truncated,
+    addedLines: afterMiddleEnd - prefix,
+    removedLines: beforeMiddleEnd - prefix,
+  };
+}
+
+/**
+ * Read one journal manifest (`before.json` / `after.json`) defensively
+ * and index its `entries` by path/relPath → sha string. Same 5 MiB cap
+ * as the after.json route read; symlinks/non-files/oversize/malformed
+ * JSON all yield an empty map (blob enrichment then falls back to the
+ * change record's own beforeSha/afterSha fields).
+ */
+async function readJournalEntryShas(
+  runDir: string,
+  fileName: string,
+  side: "before" | "after",
+): Promise<Map<string, string>> {
+  const byPath = new Map<string, string>();
+  let parsed: unknown;
+  try {
+    const file = path.join(runDir, fileName);
+    const info = await lstat(file);
+    if (info.isSymbolicLink() || !info.isFile() || info.size > JOURNAL_MANIFEST_MAX_BYTES) {
+      return byPath;
+    }
+    const buf = await readFile(file);
+    if (buf.length > JOURNAL_MANIFEST_MAX_BYTES) return byPath;
+    parsed = JSON.parse(buf.toString("utf8")) as unknown;
+  } catch {
+    return byPath;
+  }
+  let entriesRaw: unknown[] = [];
+  if (Array.isArray(parsed)) {
+    entriesRaw = parsed;
+  } else if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const entries = (parsed as Record<string, unknown>)["entries"];
+    if (Array.isArray(entries)) entriesRaw = entries;
+  }
+  const shaFields =
+    side === "before" ? ["sha256", "beforeSha", "sha"] : ["sha256", "afterSha", "sha"];
+  for (const item of entriesRaw) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    let sha: string | null = null;
+    for (const field of shaFields) {
+      const value = entry[field];
+      if (typeof value === "string" && value !== "") {
+        sha = value;
+        break;
+      }
+    }
+    if (sha === null) continue;
+    for (const keyField of ["path", "relPath"] as const) {
+      const rawKey = entry[keyField];
+      if (typeof rawKey !== "string" || rawKey === "") continue;
+      byPath.set(rawKey, sha);
+      byPath.set(rawKey.replaceAll("\\", "/"), sha);
+    }
+  }
+  return byPath;
+}
+
+function entryShaForPath(
+  byPath: ReadonlyMap<string, string>,
+  record: Record<string, unknown>,
+): string | undefined {
+  for (const field of ["path", "relPath"] as const) {
+    const value = record[field];
+    if (typeof value !== "string" || value === "") continue;
+    const hit = byPath.get(value) ?? byPath.get(value.replaceAll("\\", "/"));
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+
+type BlobSide = { status: "empty" } | { status: "sha"; sha: string } | { status: "unusable" };
+
+/**
+ * Resolve one side of a blob diff (journal semantics, CLI
+ * computeChanges: added has no beforeSha, deleted has no afterSha,
+ * modified has both). An explicit record field wins (null = empty
+ * side; any other non-string is unusable); otherwise the manifest
+ * entry for this path; otherwise the kind-implied empty side for
+ * added/deleted; otherwise unusable.
+ */
+function resolveBlobSide(
+  record: Record<string, unknown>,
+  field: "beforeSha" | "afterSha",
+  entrySha: string | undefined,
+  impliedEmpty: boolean,
+): BlobSide {
+  if (field in record) {
+    const raw = record[field];
+    if (raw === null) return { status: "empty" };
+    if (typeof raw === "string" && raw !== "") return { status: "sha", sha: raw };
+    return { status: "unusable" };
+  }
+  if (entrySha !== undefined) return { status: "sha", sha: entrySha };
+  if (impliedEmpty) return { status: "empty" };
+  return { status: "unusable" };
+}
+
+/**
+ * Load one journal blob by sha: strictly 64 lowercase hex chars, the
+ * resolved path must stay inside `blobs/`, then the same
+ * readSnapshotText discipline (lstat: no symlink follow, ≤256 KiB,
+ * NUL/binary rejected).
+ */
+async function readBlobText(blobsDirAbs: string, sha: string): Promise<SnapshotRead> {
+  if (!JOURNAL_BLOB_SHA_RE.test(sha)) return { status: "unusable" };
+  const abs = path.resolve(blobsDirAbs, sha);
+  if (abs === blobsDirAbs || !isInsideDir(blobsDirAbs, abs)) return { status: "unusable" };
+  return readSnapshotText(abs);
+}
+
+/**
+ * Enrich journal changes with line diffs. Precedence (documented
+ * choice): sibling snapshot dirs `<runDir>/before/<path>` +
+ * `<runDir>/after/<path>` first (pre-existing behaviour), then the
+ * content-addressed blobs `blobs/<sha256>` (the real CLI journal
+ * layout — it writes no snapshot dirs) indexed from before.json /
+ * after.json entries plus each change's beforeSha/afterSha. Both
+ * sources feed the same computeJournalDiff, so identical contents
+ * give identical lines/counts. Added files diff against an empty
+ * before side, deleted against an empty after side (journal
+ * semantics: added = beforeSha null/absent, deleted = afterSha
+ * null/absent). When neither source is usable, the change is
+ * returned untouched (no `lines`/`addedLines`/`removedLines`) so the
+ * pre-existing response shape is preserved exactly.
+ */
+async function enrichJournalChanges(runDir: string, changes: readonly unknown[]): Promise<unknown[]> {
+  const beforeRoot = path.join(runDir, "before");
+  const afterRoot = path.join(runDir, "after");
+  const blobsDirAbs = path.join(runDir, "blobs");
+  const [beforeEntryShas, afterEntryShas] = await Promise.all([
+    readJournalEntryShas(runDir, "before.json", "before"),
+    readJournalEntryShas(runDir, "after.json", "after"),
+  ]);
+  const out: unknown[] = [];
+  for (const change of changes) {
+    if (change === null || typeof change !== "object" || Array.isArray(change)) {
+      out.push(change);
+      continue;
+    }
+    const record = change as Record<string, unknown>;
+    const rawPath =
+      typeof record["path"] === "string" && record["path"] !== ""
+        ? record["path"]
+        : typeof record["relPath"] === "string" && record["relPath"] !== ""
+          ? record["relPath"]
+          : null;
+    if (rawPath === null) {
+      out.push(change);
+      continue;
+    }
+    const beforeAbs = resolveInsideSnapshotRoot(beforeRoot, rawPath);
+    const afterAbs = resolveInsideSnapshotRoot(afterRoot, rawPath);
+    if (beforeAbs === null || afterAbs === null) {
+      out.push(change);
+      continue;
+    }
+    const kind = typeof record["kind"] === "string" ? record["kind"].toLowerCase() : "";
+    const isAdded = kind === "added" || kind === "created" || kind === "create" || kind === "add";
+    const isDeleted = kind === "deleted" || kind === "removed" || kind === "delete" || kind === "remove";
+    let beforeText: string | null = null;
+    let afterText: string | null = null;
+    // 1) Snapshot dirs (pre-existing behaviour, preferred).
+    if (isAdded) {
+      const afterRead = await readSnapshotText(afterAbs);
+      if (afterRead.status === "ok") {
+        beforeText = "";
+        afterText = afterRead.text;
+      }
+    } else if (isDeleted) {
+      const beforeRead = await readSnapshotText(beforeAbs);
+      if (beforeRead.status === "ok") {
+        beforeText = beforeRead.text;
+        afterText = "";
+      }
+    } else {
+      const [beforeRead, afterRead] = await Promise.all([
+        readSnapshotText(beforeAbs),
+        readSnapshotText(afterAbs),
+      ]);
+      if (beforeRead.status === "ok" && afterRead.status === "ok") {
+        beforeText = beforeRead.text;
+        afterText = afterRead.text;
+      }
+    }
+    // 2) Blob fallback (real CLI journal layout).
+    if (beforeText === null || afterText === null) {
+      const beforeSide = resolveBlobSide(
+        record,
+        "beforeSha",
+        entryShaForPath(beforeEntryShas, record),
+        isAdded,
+      );
+      const afterSide = resolveBlobSide(
+        record,
+        "afterSha",
+        entryShaForPath(afterEntryShas, record),
+        isDeleted,
+      );
+      let blobBefore: string | null = null;
+      let blobAfter: string | null = null;
+      if (beforeSide.status === "empty") {
+        blobBefore = "";
+      } else if (beforeSide.status === "sha") {
+        const beforeRead = await readBlobText(blobsDirAbs, beforeSide.sha);
+        if (beforeRead.status === "ok") blobBefore = beforeRead.text;
+      }
+      if (blobBefore !== null && afterSide.status === "empty") {
+        blobAfter = "";
+      } else if (blobBefore !== null && afterSide.status === "sha") {
+        const afterRead = await readBlobText(blobsDirAbs, afterSide.sha);
+        if (afterRead.status === "ok") blobAfter = afterRead.text;
+      }
+      if (blobBefore !== null && blobAfter !== null) {
+        beforeText = blobBefore;
+        afterText = blobAfter;
+      }
+    }
+    if (beforeText === null || afterText === null) {
+      out.push(change);
+      continue;
+    }
+    const diff = computeJournalDiff(splitJournalLines(beforeText), splitJournalLines(afterText));
+    const enriched: Record<string, unknown> = {
+      ...record,
+      lines: diff.lines,
+      addedLines: diff.addedLines,
+      removedLines: diff.removedLines,
+    };
+    if (diff.truncated) enriched["truncated"] = true;
+    out.push(enriched);
+  }
+  return out;
+}
+
+function settingsThemeFromUnknown(value: unknown): SettingsTheme | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const theme = (value as Record<string, unknown>)["theme"];
+  return theme === "light" || theme === "dark" ? theme : null;
+}
+
+/** Read `<dataDir>/settings.json`; missing/corrupt/invalid falls back to light. */
+async function readSettingsTheme(dataDir: string): Promise<SettingsTheme> {
+  try {
+    const file = path.join(dataDir, SETTINGS_FILE_NAME);
+    const info = await lstat(file);
+    if (info.isSymbolicLink() || !info.isFile() || info.size > SETTINGS_MAX_BYTES) return "light";
+    const parsed = JSON.parse(await readFile(file, "utf8")) as unknown;
+    return settingsThemeFromUnknown(parsed) ?? "light";
+  } catch {
+    return "light";
+  }
+}
+
+/** Persist settings atomically-ish: temp file in the same dir, then rename over. */
+async function persistSettingsTheme(dataDir: string, theme: SettingsTheme): Promise<void> {
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  const target = path.join(dataDir, SETTINGS_FILE_NAME);
+  const tmp = path.join(dataDir, `${SETTINGS_FILE_NAME}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(tmp, `${JSON.stringify({ theme })}\n`, { encoding: "utf8", mode: 0o600 });
+    try {
+      await rename(tmp, target);
+    } catch {
+      // Windows can refuse rename over an existing file in some states;
+      // the temp write above is complete, so unlink+rename is safe here.
+      await rm(target, { force: true }).catch(() => undefined);
+      await rename(tmp, target);
+    }
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 /* ------------------------------ server ------------------------------ */
@@ -820,15 +1214,28 @@ export function createLocalCoreServer(
         const info = await stat(journalPath);
         if (!info.isFile() || info.size > 5 * 1024 * 1024) throw new Error("bad journal file");
         const parsed = JSON.parse(await readFile(journalPath, "utf8")) as Record<string, unknown>;
+        const rawChanges = Array.isArray(parsed["changes"]) ? parsed["changes"] : [];
+        const changes = await enrichJournalChanges(path.dirname(journalPath), rawChanges);
         sendJson(res, 200, {
           runId,
           ts: typeof parsed["ts"] === "string" ? parsed["ts"] : null,
-          changes: Array.isArray(parsed["changes"]) ? parsed["changes"] : [],
+          changes,
           protectedTouched: typeof parsed["protectedTouched"] === "number" ? parsed["protectedTouched"] : 0,
         });
       } catch {
         sendError(res, 404, "journal_not_found", "No journal record for this run.");
       }
+      return;
+    }
+
+    // Settings (shell theme): reads/writes under Guard 2/3 above like
+    // every other /v1/* route (POST also needs the core header).
+    if (method === "GET" && pathname === "/v1/settings") {
+      sendJson(res, 200, { theme: await readSettingsTheme(config.dataDir) });
+      return;
+    }
+    if (method === "POST" && pathname === "/v1/settings") {
+      await handleUpdateSettings(req, res);
       return;
     }
 
@@ -1305,6 +1712,33 @@ export function createLocalCoreServer(
       }
       throw err;
     }
+  }
+
+  async function handleUpdateSettings(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const body = await parseJsonBody(req, res);
+    if (body === null) return;
+    const parsed = body.parsed;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      sendError(res, 400, "validation_error", "Request body must be a JSON object.");
+      return;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (Object.keys(record).some((key) => key !== "theme")) {
+      sendError(res, 400, "validation_error", "Settings must contain only the theme field.");
+      return;
+    }
+    const theme = record["theme"];
+    if (theme !== "light" && theme !== "dark") {
+      sendError(res, 400, "validation_error", 'theme must be "light" or "dark".');
+      return;
+    }
+    try {
+      await persistSettingsTheme(config.dataDir, theme);
+    } catch {
+      sendError(res, 500, "server_error", "Settings could not be saved on this machine.");
+      return;
+    }
+    sendJson(res, 200, { theme });
   }
 
   /**

@@ -34,7 +34,9 @@ import {
   resolveIconPath,
   resolveInitialBounds,
   shouldEnableDevTools,
+  TITLEBAR_OVERLAY_HEIGHT,
   titleBarOverlayOptions,
+  titleBarStyleFor,
 } from "../src/lib.js";
 
 const CORE_ORIGIN = "http://127.0.0.1:4317";
@@ -478,7 +480,7 @@ describe("titleBarOverlayOptions", () => {
     expect(titleBarOverlayOptions("win32", false)).toEqual({
       color: "#f5f5f7",
       symbolColor: "#1d1d1f",
-      height: 40,
+      height: 44,
     });
   });
 
@@ -486,7 +488,7 @@ describe("titleBarOverlayOptions", () => {
     expect(titleBarOverlayOptions("win32", true)).toEqual({
       color: "#1c1c1e",
       symbolColor: "#f5f5f7",
-      height: 40,
+      height: 44,
     });
   });
 
@@ -494,6 +496,34 @@ describe("titleBarOverlayOptions", () => {
     for (const platform of ["darwin", "linux", "freebsd", ""]) {
       expect(titleBarOverlayOptions(platform, false), platform).toBeNull();
       expect(titleBarOverlayOptions(platform, true), platform).toBeNull();
+    }
+  });
+
+  // 44, not 40: the shell reserves a 44px top band in the sidebar
+  // (body.win-controls-visible .sidebar-col padding-top) and 148px on
+  // the right of .thread-header, so the caption band must end flush
+  // with that 44px clearance (see TITLEBAR_OVERLAY_HEIGHT in lib.ts).
+  it("always uses the 44px caption band in both modes", () => {
+    expect(TITLEBAR_OVERLAY_HEIGHT).toBe(44);
+    expect(titleBarOverlayOptions("win32", false)?.height).toBe(44);
+    expect(titleBarOverlayOptions("win32", true)?.height).toBe(44);
+    expect(titleBarOverlayOptions("win32", false)?.height).toBe(
+      TITLEBAR_OVERLAY_HEIGHT,
+    );
+    expect(titleBarOverlayOptions("win32", true)?.height).toBe(
+      TITLEBAR_OVERLAY_HEIGHT,
+    );
+  });
+});
+
+describe("titleBarStyleFor", () => {
+  it("hides the title bar on win32 (overlay supplies caption buttons)", () => {
+    expect(titleBarStyleFor("win32")).toBe("hidden");
+  });
+
+  it("returns undefined elsewhere so callers omit the key (native default)", () => {
+    for (const platform of ["darwin", "linux", "freebsd", ""]) {
+      expect(titleBarStyleFor(platform), platform).toBeUndefined();
     }
   });
 });

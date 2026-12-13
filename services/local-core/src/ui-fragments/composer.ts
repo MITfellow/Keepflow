@@ -12,26 +12,57 @@
  * 1. Insert `html` inside `#chat-form`, immediately after `#chat-input`
  *    (the `.composer-anchor` wrapper makes the mention listbox overlay
  *    the composer; if inserted elsewhere the listbox still renders,
- *    in-flow above the anchor).
+ *    in-flow above the anchor). The fragment toolbar row
+ *    (`.dx-composer-toolbar`: mention hint left, char count right)
+ *    renders directly under the textarea.
  * 2. Append `css` to the served stylesheet and `js` to the served
  *    script (after the base shell JS if both are kept). The fragment
  *    must own the `#chat-attach` change/read path: drop the legacy
  *    `readAttachment`/`onAttachmentsChosen`/`updateAttachNote`
  *    listeners when adopting it, or files will be read twice. The
  *    fragment binds `#chat-attach-button` only when no legacy
- *    `onAttachmentsChosen` global is present.
- * 3. Supply mention items before or after load by assigning
+ *    `onAttachmentsChosen` global is present (existing bindOnce
+ *    logic; until the coordinator rewires ui.ts the legacy attach
+ *    path in ui.ts keeps working unchanged).
+ * 3. Visual shell (CSS hooks only; this fragment moves no existing
+ *    ui.ts nodes): class `dx-composer` on `#chat-form` (already in
+ *    ui.ts) for the ONE rounded-20 card over its existing children
+ *    (`#chat-input` top, hint/char-count row, bottom toolbar).
+ *    Dense Codex metrics are intentional for mouse-driven desktop
+ *    chrome: 36px circular attach/send, 32px pills, 28px chips
+ *    (below the 44px floor elsewhere; focus-visible rings kept).
+ *    Coordinator hooks (done in ui.ts: labels `visually-hidden`,
+ *    attach label "+" with aria-label, send label "↑" with
+ *    aria-label): still to add ONE wrapper
+ *    `<div class="dx-composer-bottom-row">` around `.chat-controls`
+ *    and `.chat-actions` inside `#chat-form`, DOM order: attach
+ *    button first, then `.chat-controls`, then `.chat-actions`
+ *    with `#chat-send` moved after stop/undo/close so tab order
+ *    matches visual order. The CSS flattens both rows
+ *    (display:contents) into that single flex row and orders
+ *    attach, agent pills, secondary buttons, send (margin-left:
+ *    auto). Without the wrapper the stacked rows stay dense and
+ *    inline. Optional: rows="2" on `#chat-input` (CSS min-height
+ *    is 48px either way). Optional class aliases on existing
+ *    nodes only: `dx-composer-send` on `#chat-send` (never a
+ *    second send button), `dx-composer-pill` on mode/model
+ *    selects, `dx-composer-actions` on `.chat-actions`. Every
+ *    `dx-*` class is paired with the legacy `composer-*` class
+ *    so existing markup/tests keep working.
+ * 4. Supply mention items before or after load by assigning
  *    `window.dxMentionItems = [{ label, kind, insert }, ...]`
  *    (integrator builds this from `GET /v1/local-agents`), or call
  *    `window.dxComposer.setMentionItems(items)` whenever the list
  *    refreshes. The array is re-read on every keystroke.
- * 4. On send, use `window.dxComposer.getComposedText()` (expands
- *    pasted blocks, appends attachment contents and the same
- *    binary/too-large markers as ui.ts) or `getText()` +
- *    `getAttachments()`, then call `window.dxComposer.clear()`
- *    after a successful send. The fragment never sends anything
- *    itself and never disables the send button; the 9,000-char
- *    hint is advisory (the server limit remains 10,000).
+ * 5. On send (coordinator slice in ui.ts): call
+ *    `window.dxComposer.getComposedText()` (expands pasted blocks,
+ *    appends attachment contents and the same binary/too-large
+ *    markers as ui.ts) or `getText()` + `getAttachments()`, then
+ *    `window.dxComposer.clear()` after a successful send, and drop
+ *    the legacy `pendingAttachments`/`composeChatText` path so
+ *    files are not read or composed twice. The fragment never
+ *    sends anything itself and never disables the send button;
+ *    the 9,000-char hint is advisory (server limit remains 10,000).
  *
  * All dynamic strings are inserted with textContent only.
  */
@@ -43,35 +74,73 @@ export interface UiFragment {
   readonly js: string;
 }
 
-const html = `<div class="composer-anchor">
-  <div id="composer-attachments" class="composer-attachments" role="group" aria-label="Attached files" hidden></div>
-  <div id="composer-pasted" class="composer-pasted" role="group" aria-label="Pasted text blocks" hidden></div>
-  <ul id="composer-mentions" class="composer-mentions" role="listbox" aria-label="Mention suggestions" hidden></ul>
-  <p id="composer-char-count" class="composer-char-count fine-print" role="status" aria-live="polite"></p>
+const html = `<div class="composer-anchor dx-composer-anchor">
+  <div id="composer-attachments" class="composer-attachments dx-composer-attachments" role="group" aria-label="Attached files" hidden></div>
+  <div id="composer-pasted" class="composer-pasted dx-composer-pasted" role="group" aria-label="Pasted text blocks" hidden></div>
+  <ul id="composer-mentions" class="composer-mentions dx-composer-mentions" role="listbox" aria-label="Mention suggestions" hidden></ul>
+  <div class="dx-composer-toolbar">
+    <span class="dx-composer-hint fine-print">@ to mention</span>
+    <p id="composer-char-count" class="composer-char-count dx-composer-char-count fine-print"></p>
+  </div>
 </div>`;
 
-const css = `.composer-anchor { position: relative; }
-.composer-attachments { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 0.5rem; }
-.composer-pasted { display: flex; flex-direction: column; gap: 0.5rem; margin: 0 0 0.5rem; }
-.composer-attachments[hidden], .composer-pasted[hidden], .composer-mentions[hidden], .composer-paste-preview[hidden] { display: none !important; }
-.composer-paste-block { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; }
-.composer-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; min-height: 44px; padding: 0.25rem 0.375rem 0.25rem 0.75rem; border: 1px solid var(--border-strong, #86868b); border-radius: 999px; background: var(--inset, #f5f5f7); color: var(--ink, #1d1d1f); font-size: 0.875rem; max-width: 100%; }
-.composer-paste-block .composer-chip { align-self: flex-start; padding-right: 0.375rem; }
-.composer-chip-name { font-weight: 600; overflow-wrap: anywhere; }
-.composer-chip-size { color: var(--muted, #515154); white-space: nowrap; }
-.composer-chip-note { color: var(--danger-ink, #b3261e); font-weight: 600; white-space: nowrap; }
-.composer-chip-remove { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0.25rem; border: 1px solid transparent; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 1.125rem; line-height: 1; cursor: pointer; }
-.composer-chip-remove:hover { background: var(--paper, #ffffff); border-color: var(--border, #d2d2d7); }
-.composer-paste-toggle { min-height: 44px; padding: 0.25rem; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.composer-paste-preview { margin: 0; max-height: 12rem; overflow: auto; padding: 0.625rem; border: 1px solid var(--border, #d2d2d7); border-radius: 8px; background: var(--paper, #ffffff); color: var(--ink, #1d1d1f); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.composer-mentions { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 30; margin: 0 0 0.375rem; padding: 0.375rem; list-style: none; max-height: 16rem; overflow-y: auto; background: var(--paper, #ffffff); border: 1px solid var(--border-strong, #86868b); border-radius: 10px; }
-.composer-mention-option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem; min-height: 44px; padding: 0.5rem 0.625rem; border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
-.composer-mention-option--active { background: var(--inset, #f5f5f7); outline: 2px solid var(--accent, #0066cc); outline-offset: -2px; }
-.composer-mention-label { font-weight: 600; }
-.composer-mention-kind { color: var(--muted, #515154); font-size: 0.875rem; }
-.composer-char-count { margin: 0.25rem 0 0.75rem; font-size: 0.875rem; }
-.composer-char-count--over { color: var(--danger-ink, #b3261e); font-weight: 600; }
-.composer-chip-remove:focus-visible, .composer-paste-toggle:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
+const css = `.composer-anchor, .dx-composer-anchor { position: relative; }
+.dx-composer { position: relative; border: 1px solid var(--border, #d2d2d7); border-radius: 20px; background: var(--paper, #ffffff); padding: 14px 14px 10px; }
+.dx-composer--drag-over { border-color: var(--accent, #0066cc); background: var(--accent-soft, #e8f1fb); }
+.dx-composer .field { margin: 0; }
+.dx-composer .field label.visually-hidden, .dx-composer .visually-hidden, .dx-composer .dx-composer-visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); border: 0; white-space: nowrap; }
+.dx-composer #chat-input { width: 100%; border: 0; border-radius: 12px; background: transparent; resize: vertical; font-size: 14px; line-height: 1.5; font-family: inherit; color: inherit; min-height: 36px; height: auto; padding: 4px 4px 8px; }
+.dx-composer #chat-input::placeholder { color: var(--muted, #515154); }
+.dx-composer .chat-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.dx-composer .chat-controls .field { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; margin: 0; }
+.dx-composer .chat-controls .field:has(#chat-agent-entry) { flex: 1 1 160px; }
+.dx-composer .chat-controls select, .dx-composer .chat-controls input { width: auto; min-width: 0; }
+.dx-composer-pill, .dx-composer #chat-mode, .dx-composer #chat-agent-select { height: 32px; min-height: 32px; font-size: 13px; line-height: 1.2; padding: 0 28px 0 12px; border-radius: 999px; background: var(--inset, #f5f5f7); border: 1px solid transparent; color: var(--ink, #1d1d1f); width: auto; flex: none; overflow: hidden; text-overflow: ellipsis; }
+.dx-composer #chat-mode { max-width: 190px; }
+.dx-composer #chat-agent-select { max-width: 220px; }
+.dx-composer #chat-agent-entry { height: 32px; min-height: 32px; font-size: 13px; line-height: 1.2; padding: 0 12px; border-radius: 999px; background: var(--inset, #f5f5f7); border: 1px solid transparent; color: var(--ink, #1d1d1f); flex: 1 1 160px; width: auto; }
+.dx-composer #chat-agent-entry::placeholder { color: var(--muted, #515154); }
+.dx-composer-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 16px; margin-top: 2px; line-height: 1.4; }
+.dx-composer-hint, .dx-composer .dx-composer-hint { color: var(--muted, #515154); font-size: 11px; line-height: 1.4; }
+.dx-composer .chat-actions, .dx-composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
+.dx-composer .chat-actions [hidden] { display: none !important; }
+.dx-composer #chat-attach-button, .dx-composer-attach { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; margin-right: 0; border: 1px solid var(--border, #d2d2d7); border-radius: 50%; background: transparent; color: var(--ink, #1d1d1f); font-size: 18px; line-height: 1; cursor: pointer; }
+.dx-composer #chat-send, .dx-composer-send { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; margin-left: auto; border-radius: 50%; font-size: 16px; line-height: 1; cursor: pointer; }
+.dx-composer .chat-actions #chat-stop, .dx-composer .chat-actions #chat-undo, .dx-composer .chat-actions #chat-close, .dx-composer .chat-actions #chat-queue, .dx-composer .chat-actions #chat-steer { height: 32px; min-height: 32px; padding: 0 12px; font-size: 13px; line-height: 1.2; border-radius: 999px; background: var(--inset, #f5f5f7); border: 1px solid transparent; color: var(--ink, #1d1d1f); flex: 0 0 auto; cursor: pointer; }
+.dx-composer-bottom-row, .dx-composer-toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.dx-composer-bottom-row .chat-controls, .dx-composer-bottom-row .chat-actions, .dx-composer-toolbar-row .chat-controls, .dx-composer-toolbar-row .chat-actions { display: contents; }
+.dx-composer-bottom-row .chat-controls .field, .dx-composer-toolbar-row .chat-controls .field { display: contents; }
+.dx-composer-bottom-row #chat-attach-button, .dx-composer-toolbar-row #chat-attach-button { order: 1; }
+.dx-composer-bottom-row #chat-agent-select, .dx-composer-toolbar-row #chat-agent-select { order: 2; }
+.dx-composer-bottom-row #chat-agent-entry, .dx-composer-toolbar-row #chat-agent-entry { order: 3; }
+.dx-composer-bottom-row #chat-mode, .dx-composer-toolbar-row #chat-mode { order: 4; }
+.dx-composer-bottom-row #chat-queue, .dx-composer-bottom-row #chat-steer, .dx-composer-bottom-row #chat-stop, .dx-composer-bottom-row #chat-undo, .dx-composer-bottom-row #chat-close, .dx-composer-toolbar-row #chat-queue, .dx-composer-toolbar-row #chat-steer, .dx-composer-toolbar-row #chat-stop, .dx-composer-toolbar-row #chat-undo, .dx-composer-toolbar-row #chat-close { order: 5; }
+.dx-composer-bottom-row #chat-send, .dx-composer-toolbar-row #chat-send { order: 6; }
+.dx-composer #chat-attach-note { margin: 4px 0 0; font-size: 11px; line-height: 1.4; }
+.dx-composer #chat-attach-note:empty, .dx-composer #chat-form-state:empty { display: none; }
+.dx-composer #chat-form-state { margin: 4px 0 0; }
+.composer-attachments, .dx-composer-attachments { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 0.5rem; }
+.composer-pasted, .dx-composer-pasted { display: flex; flex-direction: column; gap: 0.5rem; margin: 0 0 0.5rem; }
+.composer-attachments[hidden], .dx-composer-attachments[hidden], .composer-pasted[hidden], .dx-composer-pasted[hidden], .composer-mentions[hidden], .dx-composer-mentions[hidden], .composer-paste-preview[hidden], .dx-composer-paste-preview[hidden] { display: none !important; }
+.composer-paste-block, .dx-composer-paste-block { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; }
+.composer-chip, .dx-composer-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; height: 28px; min-height: 28px; padding: 0 4px 0 10px; border: 1px solid var(--border-strong, #86868b); border-radius: 999px; background: var(--inset, #f5f5f7); color: var(--ink, #1d1d1f); font-size: 12px; line-height: 1.2; max-width: 100%; }
+.composer-paste-block .composer-chip, .dx-composer-paste-block .dx-composer-chip { align-self: flex-start; height: auto; min-height: 28px; padding-right: 4px; }
+.composer-chip-name, .dx-composer-chip-name { font-weight: 600; overflow-wrap: anywhere; }
+.composer-chip-size, .dx-composer-chip-size { color: var(--muted, #515154); white-space: nowrap; }
+.composer-chip-note, .dx-composer-chip-note { color: var(--danger-ink, #b3261e); font-weight: 600; white-space: nowrap; }
+.composer-chip-remove, .dx-composer-chip-remove { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; border: 1px solid transparent; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+.composer-chip-remove:hover, .dx-composer-chip-remove:hover { background: var(--paper, #ffffff); border-color: var(--border, #d2d2d7); }
+.composer-paste-toggle, .dx-composer-paste-toggle { min-height: 24px; padding: 2px 4px; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.composer-paste-preview, .dx-composer-paste-preview { margin: 0; max-height: 12rem; overflow: auto; padding: 0.625rem; border: 1px solid var(--border, #d2d2d7); border-radius: 8px; background: var(--paper, #ffffff); color: var(--ink, #1d1d1f); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer-mentions, .dx-composer-mentions { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 30; margin: 0 0 6px; padding: 4px; list-style: none; max-height: 16rem; overflow-y: auto; background: var(--paper, #ffffff); border: 1px solid var(--border-strong, #86868b); border-radius: 12px; font-size: 13px; }
+.composer-mention-option, .dx-composer-mention-option { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; padding: 8px 10px; border-radius: 8px; font-size: 13px; line-height: 1.35; cursor: pointer; overflow-wrap: anywhere; }
+.composer-mention-option--active, .dx-composer-mention-option--active { background: var(--inset, #f5f5f7); }
+.composer-mention-label, .dx-composer-mention-label { font-weight: 600; font-size: 13px; border-radius: 999px; padding: 2px 8px; background: var(--accent-soft, #e9eefc); color: var(--accent, #0066cc); }
+.composer-mention-kind, .dx-composer-mention-kind { color: var(--muted, #515154); font-size: 12px; }
+.composer-char-count, .dx-composer-char-count { margin: 0 0 0 auto; font-size: 11px; line-height: 1.4; color: var(--muted, #515154); }
+.dx-composer .composer-char-count, .dx-composer .dx-composer-char-count { margin: 0 0 0 auto; font-size: 11px; line-height: 1.4; color: var(--muted, #515154); }
+.composer-char-count--over, .dx-composer-char-count--over, .dx-composer .composer-char-count--over, .dx-composer .dx-composer-char-count--over { color: var(--danger-ink, #b3261e); font-weight: 600; }
+.composer-chip-remove:focus-visible, .dx-composer-chip-remove:focus-visible, .composer-paste-toggle:focus-visible, .dx-composer-paste-toggle:focus-visible, .dx-composer #chat-input:focus-visible, .dx-composer #chat-mode:focus-visible, .dx-composer #chat-agent-select:focus-visible, .dx-composer #chat-agent-entry:focus-visible, .dx-composer #chat-send:focus-visible, .dx-composer-send:focus-visible, .dx-composer #chat-attach-button:focus-visible, .dx-composer #chat-stop:focus-visible, .dx-composer #chat-undo:focus-visible, .dx-composer #chat-close:focus-visible, .dx-composer #chat-queue:focus-visible, .dx-composer #chat-steer:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
 `;
 
 const js = `"use strict";
@@ -171,15 +240,15 @@ const js = `"use strict";
       row.hidden = attachments.length === 0;
       attachments.forEach(function (att) {
         var chip = document.createElement("span");
-        chip.className = "composer-chip";
+        chip.className = "composer-chip dx-composer-chip";
 
         var nameEl = document.createElement("span");
-        nameEl.className = "composer-chip-name";
+        nameEl.className = "composer-chip-name dx-composer-chip-name";
         nameEl.textContent = att.name;
         chip.appendChild(nameEl);
 
         var sizeEl = document.createElement("span");
-        sizeEl.className = "composer-chip-size";
+        sizeEl.className = "composer-chip-size dx-composer-chip-size";
         sizeEl.textContent = formatSize(att.size);
         chip.appendChild(sizeEl);
 
@@ -193,14 +262,14 @@ const js = `"use strict";
         }
         if (noteText.length > 0) {
           var noteEl = document.createElement("span");
-          noteEl.className = "composer-chip-note";
+          noteEl.className = "composer-chip-note dx-composer-chip-note";
           noteEl.textContent = noteText;
           chip.appendChild(noteEl);
         }
 
         var removeButton = document.createElement("button");
         removeButton.type = "button";
-        removeButton.className = "composer-chip-remove";
+        removeButton.className = "composer-chip-remove dx-composer-chip-remove";
         removeButton.textContent = "×";
         removeButton.setAttribute("aria-label", "Remove " + att.name);
         removeButton.addEventListener("click", function () {
@@ -273,15 +342,15 @@ const js = `"use strict";
     row.hidden = pastedBlocks.length === 0;
     pastedBlocks.forEach(function (block) {
       var wrap = document.createElement("div");
-      wrap.className = "composer-paste-block";
+      wrap.className = "composer-paste-block dx-composer-paste-block";
 
       var head = document.createElement("span");
-      head.className = "composer-chip composer-paste-chip";
+      head.className = "composer-chip composer-paste-chip dx-composer-chip dx-composer-paste-chip";
 
       var previewId = "composer-paste-preview-" + block.id;
       var toggle = document.createElement("button");
       toggle.type = "button";
-      toggle.className = "composer-paste-toggle";
+      toggle.className = "composer-paste-toggle dx-composer-paste-toggle";
       toggle.textContent = block.placeholder;
       toggle.setAttribute("aria-expanded", block.expanded ? "true" : "false");
       toggle.setAttribute("aria-controls", previewId);
@@ -290,7 +359,7 @@ const js = `"use strict";
 
       var removeButton = document.createElement("button");
       removeButton.type = "button";
-      removeButton.className = "composer-chip-remove";
+      removeButton.className = "composer-chip-remove dx-composer-chip-remove";
       removeButton.textContent = "×";
       removeButton.setAttribute("aria-label", "Remove pasted text block");
       removeButton.addEventListener("click", function () {
@@ -300,7 +369,7 @@ const js = `"use strict";
       wrap.appendChild(head);
 
       var preview = document.createElement("pre");
-      preview.className = "composer-paste-preview";
+      preview.className = "composer-paste-preview dx-composer-paste-preview";
       preview.id = previewId;
       preview.hidden = !block.expanded;
       preview.textContent = block.text;
@@ -376,9 +445,11 @@ const js = `"use strict";
     if (count >= COMPOSER_CHAR_LIMIT) {
       el.textContent = count + " / " + COMPOSER_CHAR_LIMIT + " characters — limit reached. Shorten the message before sending.";
       el.classList.add("composer-char-count--over");
+      el.classList.add("dx-composer-char-count--over");
     } else {
       el.textContent = count + " / " + COMPOSER_CHAR_LIMIT + " characters";
       el.classList.remove("composer-char-count--over");
+      el.classList.remove("dx-composer-char-count--over");
     }
   }
 
@@ -513,18 +584,18 @@ const js = `"use strict";
     }
     mentionMatches.forEach(function (item, idx) {
       var li = document.createElement("li");
-      li.className = "composer-mention-option" + (idx === mentionActiveIndex ? " composer-mention-option--active" : "");
+      li.className = "composer-mention-option dx-composer-mention-option" + (idx === mentionActiveIndex ? " composer-mention-option--active dx-composer-mention-option--active" : "");
       li.id = "composer-mention-" + idx;
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected", idx === mentionActiveIndex ? "true" : "false");
       li.setAttribute("data-index", String(idx));
       var labelEl = document.createElement("span");
-      labelEl.className = "composer-mention-label";
+      labelEl.className = "composer-mention-label dx-composer-mention-label";
       labelEl.textContent = item.label;
       li.appendChild(labelEl);
       if (item.kind.length > 0) {
         var kindEl = document.createElement("span");
-        kindEl.className = "composer-mention-kind";
+        kindEl.className = "composer-mention-kind dx-composer-mention-kind";
         kindEl.textContent = " · " + item.kind;
         li.appendChild(kindEl);
       }
@@ -719,6 +790,8 @@ const js = `"use strict";
 
     var input = dxcInput();
     if (input) {
+      input.setAttribute("data-dx-composer", "true");
+      if (input.classList && typeof input.classList.add === "function") input.classList.add("dx-composer-input");
       input.setAttribute("aria-controls", "composer-mentions");
       if (input.getAttribute("aria-expanded") === null) input.setAttribute("aria-expanded", "false");
       bindOnce(input, "input", onComposerInput);

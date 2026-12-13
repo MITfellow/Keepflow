@@ -33,6 +33,27 @@ import { FRAGMENT as transcriptFragment } from "./ui-fragments/transcript.js";
 import { FRAGMENT as diffsFragment } from "./ui-fragments/diffs.js";
 import { FRAGMENT as keyboardFragment } from "./ui-fragments/keyboard.js";
 import { FRAGMENT as emptyStatesFragment } from "./ui-fragments/empty-states.js";
+import { FRAGMENT as composerFragment } from "./ui-fragments/composer.js";
+import { FRAGMENT as approvalsFragment } from "./ui-fragments/approvals.js";
+import { FRAGMENT as settingsFragment } from "./ui-fragments/settings.js";
+import { FRAGMENT as agentsViewFragment } from "./ui-fragments/agents-view.js";
+import { FRAGMENT as tasksActivityFragment } from "./ui-fragments/tasks-activity.js";
+import { FRAGMENT as homeHeroFragment } from "./ui-fragments/home-hero.js";
+import { FRAGMENT as homeSuggestionsFragment } from "./ui-fragments/home-suggestions.js";
+import { FRAGMENT as homeSidebarNavFragment } from "./ui-fragments/home-sidebar-nav.js";
+import { FRAGMENT as homeSidebarBrandFragment } from "./ui-fragments/home-sidebar-brand.js";
+import { FRAGMENT as homeSidebarStatusFragment } from "./ui-fragments/home-sidebar-status.js";
+import { FRAGMENT as homeThreadHeaderFragment } from "./ui-fragments/home-thread-header.js";
+import { FRAGMENT as homeComposerShellFragment } from "./ui-fragments/home-composer-shell.js";
+import { FRAGMENT as homeTokenPanelFragment } from "./ui-fragments/home-token-panel.js";
+import { FRAGMENT as homeApprovalsHostFragment } from "./ui-fragments/home-approvals-host.js";
+import { FRAGMENT as homeTranscriptColumnFragment } from "./ui-fragments/home-transcript-column.js";
+import { FRAGMENT as homeFocusVisibleFragment } from "./ui-fragments/home-focus-visible.js";
+import { FRAGMENT as homeReducedMotionFragment } from "./ui-fragments/home-reduced-motion.js";
+import { FRAGMENT as homeResponsiveFragment } from "./ui-fragments/home-responsive.js";
+import { FRAGMENT as homeWiringFragment } from "./ui-fragments/home-wiring.js";
+import { FRAGMENT as homeDarkPaletteFragment } from "./ui-fragments/home-dark-palette.js";
+import { FRAGMENT as homeLightPaletteFragment } from "./ui-fragments/home-light-palette.js";
 
 export const SHELL_HTML = `<!doctype html>
 <html lang="en">
@@ -44,24 +65,27 @@ export const SHELL_HTML = `<!doctype html>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
-<header class="site-header">
-  <span class="brand-mark" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="2"/><circle cx="14" cy="14" r="3.5" fill="currentColor"/><path d="M14 5v4M14 19v4M5 14h4M19 14h4" stroke="currentColor" stroke-width="2"/></svg></span>
-  <p class="brand-name">AgentStore Desktop</p>
-  <span id="core-status-pill" class="status-pill" role="status" aria-live="polite">Core: checking…</span>
-  <span id="header-policy-chip" class="status-chip">Policy: unknown</span>
-  <span id="header-device-chip" class="status-chip">Device: unknown</span>
-  ${headerPickersFragment.html}
-</header>
-<nav class="tab-bar" aria-label="Primary sections">
-  <button type="button" class="tab-button" data-tab="chat" aria-selected="true" aria-controls="tab-chat">Chat</button>
-  <button type="button" class="tab-button" data-tab="threads" aria-selected="false" aria-controls="tab-threads">Threads</button>
-  <button type="button" class="tab-button" data-tab="agents" aria-selected="false" aria-controls="tab-agents">Agents</button>
-  <button type="button" class="tab-button" data-tab="tasks" aria-selected="false" aria-controls="tab-tasks">Tasks</button>
-  <button type="button" class="tab-button" data-tab="settings" aria-selected="false" aria-controls="tab-settings">Settings</button>
-</nav>
-<main class="shell" id="main" tabindex="-1">
-  <h1>Your machine, connected to AgentStore</h1>
-  <p class="honest-note">Local Core companion — cloud agents run in the cloud sandbox; chats and tasks run on this device through the agentstore harness.</p>
+<div class="app-frame">
+  <div class="sidebar-col">
+    <div class="sidebar-brand">
+      <span class="brand-mark" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="2"/><circle cx="14" cy="14" r="3.5" fill="currentColor"/><path d="M14 5v4M14 19v4M5 14h4M19 14h4" stroke="currentColor" stroke-width="2"/></svg></span>
+      <h1 class="brand-name">AgentStore Desktop</h1>
+    </div>
+    <nav class="tab-bar" role="tablist" aria-label="Primary sections">
+      <button type="button" class="tab-button" data-tab="chat" aria-selected="true" aria-controls="tab-chat">Chat</button>
+      <button type="button" class="tab-button" data-tab="threads" aria-selected="false" aria-controls="tab-threads">Threads</button>
+      <button type="button" class="tab-button" data-tab="agents" aria-selected="false" aria-controls="tab-agents">Agents</button>
+      <button type="button" class="tab-button" data-tab="tasks" aria-selected="false" aria-controls="tab-tasks">Tasks</button>
+      <button type="button" class="tab-button" data-tab="settings" aria-selected="false" aria-controls="tab-settings">Settings</button>
+    </nav>
+    ${sidebarFragment.html}
+    <div class="sidebar-status">
+      <span id="core-status-pill" class="status-pill" role="status" aria-live="polite">Core: checking…</span>
+      <span id="header-policy-chip" class="status-chip">Policy: unknown</span>
+      <span id="header-device-chip" class="status-chip">Device: unknown</span>
+    </div>
+  </div>
+  <main class="shell" id="main" tabindex="-1">
 
   <section class="panel" id="core-token-panel" aria-labelledby="core-token-heading" hidden>
     <h2 id="core-token-heading">Local Core token</h2>
@@ -77,51 +101,62 @@ export const SHELL_HTML = `<!doctype html>
   </section>
 
   <section class="tab-panel" id="tab-chat" aria-labelledby="chat-heading">
-    <h2 id="chat-heading">Chat</h2>
+    <h2 id="chat-heading" class="visually-hidden">Chat</h2>
     <div class="chat-layout">
-      ${sidebarFragment.html}
       <div class="chat-main">
-        <p id="chat-status-line" role="status" aria-live="polite">Start a new chat or pick one from the list.</p>
-        <p><button type="button" id="chat-changes-toggle" class="button" aria-controls="chat-changes-panel" aria-expanded="false">Changes</button></p>
-        <div id="chat-transcript" class="chat-transcript" aria-label="Chat transcript" tabindex="0"></div>
-        <form id="chat-form">
+        <div class="thread-header">
+          ${headerPickersFragment.html}
+          <button type="button" id="chat-stop" class="button thread-action-btn">Stop</button>
+          <button type="button" id="chat-undo" class="button thread-action-btn">Undo</button>
+          <button type="button" id="chat-close" class="button thread-action-btn">Close chat</button>
+          <button type="button" id="chat-changes-toggle" class="button thread-changes-btn" aria-controls="chat-changes-panel" aria-expanded="false">Changes</button>
+        </div>
+        <p id="chat-status-line" class="thread-status" role="status" aria-live="polite">Start a new chat or pick one from the list.</p>
+        ${homeHeroFragment.html}
+        <div class="dx-transcript-wrap">
+          <div id="chat-transcript" class="chat-transcript dx-transcript" role="log" aria-label="Chat transcript" tabindex="0"><p id="chat-transcript-empty" class="dx-transcript-empty">No messages yet.</p></div>
+          <button type="button" id="chat-transcript-latest" class="dx-latest-pill" hidden>↓ Latest</button>
+        </div>
+        ${approvalsFragment.html}
+        <form id="chat-form" class="dx-composer">
           <div class="field">
-            <label for="chat-input">Message</label>
-            <textarea id="chat-input" name="message" rows="3" maxlength="10000" placeholder="Type a message, or /help for commands"></textarea>
+            <label for="chat-input" class="visually-hidden">Message</label>
+            <textarea id="chat-input" name="message" rows="1" maxlength="10000" placeholder="Ask AgentStore anything. @ to mention an agent"></textarea>
           </div>
-          <div class="chat-controls">
-            <div class="field">
-              <label for="chat-agent-select">Agent</label>
-              <select id="chat-agent-select"><option value="" selected>Default agent (flagship)</option></select>
-            </div>
-            <div class="field">
-              <label for="chat-agent-entry">Agent entry</label>
-              <input id="chat-agent-entry" type="text" maxlength="500" placeholder="Agent entry path (blank = default flagship)">
-            </div>
-            <div class="field">
-              <label for="chat-mode">Mode</label>
-              <select id="chat-mode">
-                <option value="ask" selected>Ask before acting</option>
-                <option value="plan">Plan first</option>
-                <option value="edit">Edit files automatically</option>
-                <option value="auto">Work on its own</option>
-                <option value="restricted">Restricted</option>
-              </select>
-            </div>
-          </div>
+          ${composerFragment.html}
           <input type="file" id="chat-attach" multiple hidden>
           <p id="chat-attach-note" class="fine-print" role="status" aria-live="polite"></p>
-          <p class="chat-actions">
-            <button type="button" id="chat-attach-button" class="button">Attach</button>
-            <button type="button" id="chat-queue" class="button" hidden>Queue</button>
-            <button type="button" id="chat-steer" class="button" hidden>Steer (stop + send)</button>
-            <button type="submit" id="chat-send" class="button button--primary">Send</button>
-            <button type="button" id="chat-stop" class="button">Stop</button>
-            <button type="button" id="chat-undo" class="button">Undo</button>
-            <button type="button" id="chat-close" class="button">Close chat</button>
-          </p>
+          <div class="dx-composer-bottom-row">
+            <button type="button" id="chat-attach-button" class="button" aria-label="Attach files" title="Attach files">+</button>
+            <div class="chat-controls">
+              <div class="field">
+                <label for="chat-agent-select" class="visually-hidden">Agent</label>
+                <select id="chat-agent-select"><option value="" selected>Default agent (flagship)</option></select>
+              </div>
+              <div class="field">
+                <label for="chat-agent-entry" class="visually-hidden">Agent entry</label>
+                <input id="chat-agent-entry" type="text" maxlength="500" placeholder="Agent entry path (blank = default flagship)">
+              </div>
+              <div class="field">
+                <label for="chat-mode" class="visually-hidden">Mode</label>
+                <select id="chat-mode">
+                  <option value="ask" selected>Ask before acting</option>
+                  <option value="plan">Plan first</option>
+                  <option value="edit">Edit files automatically</option>
+                  <option value="auto">Work on its own</option>
+                  <option value="restricted">Restricted</option>
+                </select>
+              </div>
+            </div>
+            <p class="chat-actions">
+              <button type="button" id="chat-queue" class="button" hidden>Queue</button>
+              <button type="button" id="chat-steer" class="button" hidden>Steer (stop + send)</button>
+              <button type="submit" id="chat-send" class="button button--primary" aria-label="Send message" title="Send">↑</button>
+            </p>
+          </div>
           <p id="chat-form-state" role="status" aria-live="polite"></p>
         </form>
+        ${homeSuggestionsFragment.html}
       </div>
       <aside id="chat-changes-panel" class="chat-changes-panel" hidden aria-label="Changes">${diffsFragment.html}</aside>
     </div>
@@ -146,17 +181,7 @@ export const SHELL_HTML = `<!doctype html>
     <h2 id="agents-heading">Agents</h2>
     <p id="agents-note" class="fine-print" role="status" aria-live="polite"></p>
     <div id="paired-content" hidden>
-      <section class="panel" aria-labelledby="cloud-agents-heading">
-        <h2 id="cloud-agents-heading">Agents in your catalog</h2>
-        <p id="cloud-agents-state" role="status" aria-live="polite">Loading agents…</p>
-        <ul id="cloud-agents" class="agent-list"></ul>
-      </section>
-
-      <section class="panel" aria-labelledby="local-agents-heading">
-        <h2 id="local-agents-heading">Local agent projects</h2>
-        <p id="local-agents-state" role="status" aria-live="polite">Loading local projects…</p>
-        <ul id="local-agents" class="agent-list"></ul>
-      </section>
+      ${agentsViewFragment.html}
     </div>
   </section>
 
@@ -193,13 +218,13 @@ export const SHELL_HTML = `<!doctype html>
         <p id="task-output-note" class="fine-print" role="status" aria-live="polite" hidden>Earlier output was dropped because this task produced a lot of lines. The full record is in the CLI session store.</p>
         <div id="task-output"></div>
       </div>
-      <h3 class="transcript-title">Recent tasks</h3>
-      <p id="tasks-state" role="status" aria-live="polite">Loading tasks…</p>
-      <ul id="tasks-list" class="agent-list"></ul>
+      ${tasksActivityFragment.html}
     </section>
   </section>
 
   <section class="tab-panel" id="tab-settings" aria-labelledby="status-heading" hidden>
+    ${settingsFragment.html}
+    <p class="fine-print">Local Core companion — cloud agents run in the cloud sandbox; chats and tasks run on this device through the agentstore harness.</p>
     <section class="panel" aria-labelledby="status-heading">
       <h2 id="status-heading">Connection status</h2>
       <p id="status-summary" role="status" aria-live="polite">Loading status…</p>
@@ -231,7 +256,8 @@ export const SHELL_HTML = `<!doctype html>
   </section>
 
   <p class="fine-print">Your paired token stays on this machine. This page never displays it, and the Local Core never logs it. Removing the token is a pairing change in the terminal. Tasks started in the New task section run locally through the agentstore CLI harness on this device; see that section for approval and journal notes.</p>
-</main>
+  </main>
+</div>
 ${keyboardFragment.html}
 <script src="/app.js" defer></script>
 </body>
@@ -249,7 +275,30 @@ export const APP_CSS = `:root {
   --accent-hover: #004f9f;
   --danger-ink: #b3261e;
   --measure: 72rem;
+  --sidebar: #f5f5f7;
+  --sidebar-active: #e9e9ee;
+  --accent-soft: #e8f1fb;
 }
+
+:root[data-theme="dark"] {
+  --ink: #f5f5f7;
+  --paper: #1d1d1f;
+  --inset: #2c2c2e;
+  --muted: #aeaeb2;
+  --border: #6e6e73;
+  --border-strong: #98989f;
+  --accent: #6cb2f5;
+  --accent-hover: #8fc3f8;
+  --danger-ink: #ff8a80;
+  --sidebar: #171719;
+  --sidebar-active: #2c2c2e;
+  --accent-soft: #14324f;
+}
+
+:root[data-theme="dark"] .button:disabled { color: var(--muted); }
+:root[data-theme="dark"] .button--primary:hover { background: #d9d9e0; }
+
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 * { box-sizing: border-box; }
 
@@ -262,16 +311,67 @@ body {
   line-height: 1.55;
 }
 
-.site-header {
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem 0.25rem;
+  -webkit-app-region: drag;
+}
+
+.sidebar-brand .brand-name { font-size: 0.8125rem; font-weight: 600; }
+
+.sidebar-status {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.625rem;
-  min-height: 44px;
-  padding: 0.75rem 1rem;
-  background: var(--paper);
-  border-bottom: 1px solid var(--border);
+  gap: 0.375rem;
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--border);
 }
+
+.sidebar-status .status-pill { min-height: 28px; padding: 0.125rem 0.625rem; font-size: 0.75rem; }
+.sidebar-status .status-chip { margin-left: 0; font-size: 0.75rem; padding: 0.125rem 0.5rem; }
+
+body.win-controls-visible .sidebar-col { padding-top: 44px; }
+body.win-controls-visible .thread-header { padding-right: 148px; }
+
+.thread-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 40px;
+  -webkit-app-region: drag;
+}
+
+.thread-header button, .thread-header select, .thread-header input, .thread-header a { -webkit-app-region: no-drag; }
+
+.thread-changes-btn { min-height: 32px; padding: 0 0.875rem; border-radius: 999px; font-size: 0.8125rem; flex: none; }
+
+.thread-action-btn { min-height: 32px; padding: 0 0.875rem; border-radius: 999px; font-size: 0.8125rem; flex: none; }
+
+.thread-header #dx-header-agent-select, .thread-header #dx-header-model-select { display: none; }
+
+.thread-status { color: var(--muted); font-size: 0.8125rem; margin: 0.25rem 0 0.5rem; min-height: 1.25rem; }
+
+.app-frame { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; background: var(--paper); min-height: 100vh; }
+
+.sidebar-col {
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  min-width: 0;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.sidebar-col .chat-sidebar { flex: 1 1 auto; overflow-y: auto; border: 0; border-radius: 0; }
+
+.sidebar-col .tab-bar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; border-bottom: 1px solid var(--border); border-top: 0; padding: 0.5rem; }
+
+.sidebar-col .tab-button { text-align: left; min-height: 36px; font-size: 0.8125rem; padding: 0.375rem 0.75rem; border-radius: 8px; }
+.sidebar-col .tab-button[aria-selected="true"] { border-color: transparent; background: var(--sidebar-active); font-weight: 600; }
 
 .brand-mark { display: inline-flex; color: var(--ink); }
 .brand-name { margin: 0; font-weight: 600; }
@@ -310,9 +410,9 @@ body {
 .tab-button:hover { background: var(--inset); }
 .tab-button[aria-selected="true"] { border-color: var(--ink); background: var(--inset); font-weight: 600; }
 
-.tab-panel { margin-bottom: 1rem; }
+.tab-panel { margin-bottom: 1rem; max-width: 1024px; margin-left: auto; margin-right: auto; }
 
-.shell { max-width: var(--measure); margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.shell { min-width: 0; padding: 0.75rem 1.5rem 2rem; }
 
 h1 { font-size: 1.9rem; line-height: 1.2; letter-spacing: -0.01em; margin: 0.5rem 0 0.75rem; }
 h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
@@ -413,7 +513,7 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 
 .chat-layout {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
 }
@@ -428,11 +528,21 @@ h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 
 .chat-main {
   min-width: 0;
-  background: var(--paper);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 1rem;
+  max-width: 736px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-block-size: calc(100vh - 3rem);
 }
+
+.chat-main:has(#chat-transcript-empty) .dx-transcript-wrap { flex: 1 1 auto; display: flex; }
+.chat-main:has(#chat-transcript-empty) #chat-transcript { flex: 1; max-height: none; align-items: center; justify-content: center; }
+.home-suggestions { display: none; flex-direction: column; margin-top: 0.75rem; }
+.chat-main:has(#chat-transcript-empty) .home-suggestions { display: flex; }
+.home-suggestion { text-align: left; background: none; border: 0; border-top: 1px solid var(--border); color: var(--muted); font: inherit; font-size: 0.8125rem; padding: 0.625rem 0.25rem; min-height: 36px; cursor: pointer; }
+.home-suggestion:hover { color: var(--ink); background: var(--inset); }
 
 .chat-transcript {
   display: flex;
@@ -513,12 +623,16 @@ code {
 
 [hidden] { display: none !important; }
 
-@media (max-width: 767px) {
+@media (max-width: 860px) {
+  .app-frame { grid-template-columns: minmax(0, 1fr); }
+  .sidebar-col { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  .sidebar-col .chat-sidebar { overflow-y: visible; }
+  .sidebar-col .tab-bar { flex-direction: row; flex-wrap: wrap; }
   .chat-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (min-width: 768px) {
-  .shell { padding-top: 2.5rem; }
+  .shell { padding-top: 1rem; }
   h1 { font-size: 2.5rem; }
   .chat-controls { grid-template-columns: 1fr 1fr 1fr; }
 }
@@ -526,7 +640,7 @@ code {
 .skip-link { position: absolute; left: -9999px; top: 0; background: var(--paper); color: var(--ink); padding: 0.75rem 1rem; z-index: 60; border-radius: 0 0 8px 0; }
 .skip-link:focus { left: 0; }
 .chat-changes-panel { min-width: 0; border-left: 1px solid var(--border); padding-left: 1rem; }
-@media (min-width: 1100px) { .chat-layout { grid-template-columns: 260px minmax(0, 1fr) 320px; } }
+@media (min-width: 1100px) { .chat-layout:has(> #chat-changes-panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) 320px; } }
 ${sidebarFragment.css}
 ${headerPickersFragment.css}
 ${threadsSearchFragment.css}
@@ -534,6 +648,26 @@ ${transcriptFragment.css}
 ${diffsFragment.css}
 ${keyboardFragment.css}
 ${emptyStatesFragment.css}
+${composerFragment.css}
+${approvalsFragment.css}
+${settingsFragment.css}
+${agentsViewFragment.css}
+${tasksActivityFragment.css}
+.dx-approvals:has(> .dx-approvals-empty) { display: none; }
+${homeHeroFragment.css}
+${homeSidebarNavFragment.css}
+${homeSidebarBrandFragment.css}
+${homeSidebarStatusFragment.css}
+${homeThreadHeaderFragment.css}
+${homeComposerShellFragment.css}
+${homeTokenPanelFragment.css}
+${homeApprovalsHostFragment.css}
+${homeTranscriptColumnFragment.css}
+${homeFocusVisibleFragment.css}
+${homeReducedMotionFragment.css}
+${homeResponsiveFragment.css}
+${homeDarkPaletteFragment.css}
+${homeLightPaletteFragment.css}
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; }
@@ -678,23 +812,6 @@ async function fetchJson(path) {
   return payload;
 }
 
-function agentDisplayName(item) {
-  if (item && typeof item === "object") {
-    if (typeof item.name === "string" && item.name.length > 0) return item.name;
-    if (typeof item.slug === "string" && item.slug.length > 0) return item.slug;
-  }
-  return "Unnamed agent";
-}
-
-function cloudAgentItems(payload) {
-  if (Array.isArray(payload)) return payload;
-  if (payload && typeof payload === "object") {
-    if (Array.isArray(payload.items)) return payload.items;
-    if (Array.isArray(payload.agents)) return payload.agents;
-  }
-  return null;
-}
-
 function renderList(listId, items, renderItem) {
   var list = byId(listId);
   list.textContent = "";
@@ -706,26 +823,7 @@ function renderList(listId, items, renderItem) {
 }
 
 async function loadCloudAgents() {
-  setText("cloud-agents-state", "Loading agents…");
-  renderList("cloud-agents", [], function () {});
-  try {
-    var payload = await fetchJson("/v1/agents");
-    var items = cloudAgentItems(payload);
-    if (items === null) {
-      setText("cloud-agents-state", "The catalog response was not understood. Choose “Check again” to retry.");
-      return;
-    }
-    if (items.length === 0) {
-      setText("cloud-agents-state", "No agents were returned by the cloud catalog yet.");
-      return;
-    }
-    setText("cloud-agents-state", items.length === 1 ? "1 agent:" : items.length + " agents:");
-    renderList("cloud-agents", items, function (li, item) {
-      li.textContent = agentDisplayName(item);
-    });
-  } catch (err) {
-    setText("cloud-agents-state", "Could not load catalog agents: " + err.message);
-  }
+  /* Catalog rendering is owned by the agents-view fragment (Agents tab). */
 }
 
 function populateChatAgentSelect(projects) {
@@ -753,32 +851,23 @@ function populateChatAgentSelect(projects) {
 }
 
 async function loadLocalAgents() {
-  setText("local-agents-state", "Loading local projects…");
-  renderList("local-agents", [], function () {});
   try {
     var payload = await fetchJson("/v1/local-agents");
-    if (!Array.isArray(payload)) {
-      setText("local-agents-state", "The local project list was not understood. Choose “Check again” to retry.");
-      return;
-    }
-    if (payload.length === 0) {
-      setText("local-agents-state", "No local agent projects were found in the configured folders yet.");
-      return;
-    }
-    setText("local-agents-state", payload.length === 1 ? "1 local project:" : payload.length + " local projects:");
-    renderList("local-agents", payload, function (li, item) {
-      var name = item && typeof item.name === "string" && item.name.length > 0 ? item.name : "Unnamed project";
-      li.textContent = name;
+    if (!Array.isArray(payload)) return;
+    populateChatAgentSelect(payload);
+    var mentions = [];
+    payload.forEach(function (item) {
       if (item && typeof item.path === "string" && item.path.length > 0) {
-        var sub = document.createElement("span");
-        sub.className = "agent-path";
-        sub.textContent = item.path;
-        li.appendChild(sub);
+        var label = typeof item.name === "string" && item.name.length > 0 ? item.name : item.path;
+        mentions.push({ label: label, kind: "agent", insert: "@" + label + " " });
       }
     });
-    populateChatAgentSelect(payload);
+    window.dxMentionItems = mentions;
+    if (window.dxComposer && typeof window.dxComposer.setMentionItems === "function") {
+      window.dxComposer.setMentionItems(mentions);
+    }
   } catch (err) {
-    setText("local-agents-state", "Could not list local projects: " + err.message);
+    /* Chat agent select keeps its default option; the Agents tab fragment shows details. */
   }
 }
 
@@ -799,6 +888,21 @@ function sessionDate(value) {
   if (typeof value !== "string" || value.length === 0) return "Unknown date";
   var parsed = new Date(value);
   return isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+}
+
+function sessionRelative(value) {
+  if (typeof value !== "string" || value.length === 0) return "Unknown date";
+  var parsed = new Date(value);
+  if (isNaN(parsed.getTime())) return value;
+  var seconds = Math.floor((Date.now() - parsed.getTime()) / 1000);
+  if (seconds < 60) return "just now";
+  var minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes === 1 ? "1m ago" : minutes + "m ago";
+  var hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours === 1 ? "1h ago" : hours + "h ago";
+  var days = Math.floor(hours / 24);
+  if (days < 30) return days === 1 ? "1d ago" : days + "d ago";
+  return parsed.toLocaleDateString();
 }
 
 function roleLabel(role) {
@@ -822,6 +926,7 @@ function appendResumeButton(parent, item) {
   button.type = "button";
   button.className = "button resume-button";
   button.textContent = "Resume in chat";
+  button.setAttribute("aria-label", "Resume in chat: " + sessionTitle(item));
   button.addEventListener("click", function () {
     resumeSessionInChat(item);
   });
@@ -910,6 +1015,19 @@ async function loadSessions() {
       "sidebar-sessions-state",
       payload.sessions.length === 1 ? "1 thread saved on this device:" : payload.sessions.length + " threads saved on this device:"
     );
+    window.dxThreadsCache = payload.sessions.map(function (item) {
+      return {
+        id: item && typeof item.id === "string" ? item.id : "",
+        title: sessionTitle(item),
+        projectPath: item && typeof item.projectPath === "string" ? item.projectPath : "",
+        agentEntry: item && typeof item.agentEntry === "string" ? item.agentEntry : "",
+        status: item && typeof item.status === "string" ? item.status : "",
+      };
+    });
+    latestResumableSession = null;
+    for (var sIdx = 0; sIdx < payload.sessions.length; sIdx += 1) {
+      if (isResumableSession(payload.sessions[sIdx])) { latestResumableSession = payload.sessions[sIdx]; break; }
+    }
     renderList("sessions-list", payload.sessions, function (li, item) {
       var button = document.createElement("button");
       button.type = "button";
@@ -925,22 +1043,78 @@ async function loadSessions() {
       li.appendChild(button);
       appendResumeButton(li, item);
     });
-    renderList("sidebar-sessions-list", payload.sessions, function (li, item) {
-      var button = document.createElement("button");
-      button.type = "button";
-      button.className = "session-open";
-      button.textContent = sessionTitle(item);
-      var meta = document.createElement("span");
-      meta.className = "agent-path";
-      meta.textContent = projectBasename(item && item.projectPath) + " · " + sessionDate(item && item.updatedAt);
-      button.appendChild(meta);
-      button.addEventListener("click", function () {
-        switchTab("threads");
-        loadSessionTranscript(item);
+    var sidebarList = byId("sidebar-sessions-list");
+    if (sidebarList) {
+      var groups = [];
+      var groupByName = {};
+      payload.sessions.forEach(function (item) {
+        var groupName = projectBasename(item && item.projectPath);
+        if (!groupByName[groupName]) {
+          groupByName[groupName] = { name: groupName, items: [] };
+          groups.push(groupByName[groupName]);
+        }
+        groupByName[groupName].items.push(item);
       });
-      li.appendChild(button);
-      appendResumeButton(li, item);
-    });
+      groups.forEach(function (group, gi) {
+        var groupLi = document.createElement("li");
+        groupLi.className = "dx-side-group";
+        groupLi.setAttribute("data-project", group.name);
+        var heading = document.createElement("h4");
+        heading.className = "dx-side-group-label";
+        var toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "dx-side-group-toggle";
+        var groupListId = "dx-side-group-list-" + gi;
+        toggle.setAttribute("aria-expanded", "true");
+        toggle.setAttribute("aria-controls", groupListId);
+        toggle.textContent = group.name;
+        heading.appendChild(toggle);
+        groupLi.appendChild(heading);
+        var groupUl = document.createElement("ul");
+        groupUl.className = "agent-list dx-side-group-list";
+        groupUl.id = groupListId;
+        group.items.forEach(function (item) {
+          var row = document.createElement("li");
+          row.className = "dx-side-row";
+          if (item && typeof item.id === "string" && item.id.length > 0) {
+            row.setAttribute("data-session-id", item.id);
+          }
+          var openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "dx-side-open session-open";
+          var titleEl = document.createElement("span");
+          titleEl.className = "dx-side-row-title";
+          titleEl.textContent = sessionTitle(item);
+          openBtn.appendChild(titleEl);
+          var meta = document.createElement("span");
+          meta.className = "dx-side-row-meta agent-path";
+          var isArchived = item && item.status === "archived";
+          var agentName = item && typeof item.agentEntry === "string" && item.agentEntry.length > 0
+            ? projectBasename(item.agentEntry) : "Default agent";
+          meta.textContent = agentName + " · " + sessionRelative(item && item.updatedAt) + (isArchived ? " · Archived" : "");
+          openBtn.appendChild(meta);
+          openBtn.addEventListener("click", function () {
+            switchTab("threads");
+            loadSessionTranscript(item);
+          });
+          row.appendChild(openBtn);
+          if (isResumableSession(item)) {
+            var resumeBtn = document.createElement("button");
+            resumeBtn.type = "button";
+            resumeBtn.className = "dx-side-resume button resume-button";
+            resumeBtn.textContent = "Resume in chat";
+            resumeBtn.setAttribute("aria-label", "Resume in chat: " + sessionTitle(item));
+            resumeBtn.setAttribute("data-session-id", item.id);
+            resumeBtn.setAttribute("data-entry", item.agentEntry);
+            resumeBtn.setAttribute("data-cwd", item.projectPath);
+            row.appendChild(resumeBtn);
+          }
+          groupUl.appendChild(row);
+        });
+        groupLi.appendChild(groupUl);
+        sidebarList.appendChild(groupLi);
+      });
+    }
   } catch (err) {
     setText("sessions-state", "Could not load threads on this device: " + err.message);
     setText("sidebar-sessions-state", "Could not load threads: " + err.message);
@@ -1172,45 +1346,8 @@ function openTaskView(taskId) {
 }
 
 async function loadTasks() {
-  setText("tasks-state", "Loading tasks…");
-  renderList("tasks-list", [], function () {});
-  try {
-    var payload = await fetchJson("/v1/tasks");
-    if (!payload || typeof payload !== "object" || !Array.isArray(payload.tasks)) {
-      setText("tasks-state", "The recent tasks list was not understood. Choose “Check again” to retry.");
-      return;
-    }
-    if (payload.tasks.length === 0) {
-      setText("tasks-state", "No tasks have been started on this device yet.");
-      return;
-    }
-    setText(
-      "tasks-state",
-      payload.tasks.length === 1 ? "1 recent task:" : payload.tasks.length + " recent tasks:"
-    );
-    renderList("tasks-list", payload.tasks, function (li, item) {
-      var button = document.createElement("button");
-      button.type = "button";
-      button.className = "session-open";
-      button.textContent = item && typeof item.task === "string" && item.task.length > 0 ? item.task : "(no task text)";
-      var meta = document.createElement("span");
-      meta.className = "agent-path";
-      var parts = [sessionDate(item && item.startedAt)];
-      if (item && typeof item.mode === "string" && item.mode.length > 0) parts.push(item.mode);
-      meta.textContent = parts.join(" · ");
-      button.appendChild(meta);
-      var chip = document.createElement("span");
-      chip.className = "status-chip";
-      chip.textContent = taskStatusLabel(item && item.status);
-      button.appendChild(chip);
-      button.addEventListener("click", function () {
-        if (item && typeof item.id === "string" && item.id.length > 0) openTaskView(item.id);
-      });
-      li.appendChild(button);
-    });
-  } catch (err) {
-    setText("tasks-state", "Could not load recent tasks: " + err.message);
-  }
+  var refresh = byId("ta-refresh");
+  if (refresh) refresh.click();
 }
 
 async function startTaskFromForm(event) {
@@ -1264,7 +1401,7 @@ var currentChatRecord = null;
 var currentChatSource = null;
 var chatBusy = false;
 var queuedChatText = null;
-var pendingAttachments = [];
+var latestResumableSession = null;
 var lastChatResult = null;
 var pendingApprovalCards = [];
 
@@ -1317,6 +1454,16 @@ function scrollTranscript() {
 }
 
 function appendChatMessage(className, text) {
+  if (window.dxAppendMessage) {
+    var kind = "system";
+    if (className.indexOf("--user") >= 0) kind = "user";
+    else if (className.indexOf("--assistant") >= 0) kind = "assistant";
+    else if (className.indexOf("--error") >= 0) kind = "error";
+    else if (className.indexOf("--tool") >= 0) kind = "tool";
+    var routed = window.dxAppendMessage(kind, text);
+    scrollTranscript();
+    return routed;
+  }
   var transcript = byId("chat-transcript");
   if (!transcript) return null;
   var el = document.createElement("div");
@@ -1325,6 +1472,12 @@ function appendChatMessage(className, text) {
   transcript.appendChild(el);
   scrollTranscript();
   return el;
+}
+
+function clearChatTranscript() {
+  if (window.dxClearTranscript) { window.dxClearTranscript(); return; }
+  var transcript = byId("chat-transcript");
+  clearChatTranscript();
 }
 
 function appendChatSystem(text) {
@@ -1408,80 +1561,28 @@ async function decideApproval(record, approvalId, decision) {
 }
 
 function renderApprovalCard(event) {
+  var host = document.querySelector("[data-fragment='approvals']");
   var transcript = byId("chat-transcript");
-  if (!transcript) return;
-  var approvalId = typeof event.approvalId === "string" ? event.approvalId : "";
-  var card = document.createElement("div");
-  card.className = "approval-card";
-  var title = document.createElement("p");
-  title.className = "session-role";
-  title.textContent = typeof event.title === "string" && event.title.length > 0 ? event.title : "Approval requested";
-  card.appendChild(title);
-  if (typeof event.detail === "string" && event.detail.length > 0) {
-    var detail = document.createElement("pre");
-    detail.className = "approval-detail";
-    detail.textContent = event.detail;
-    card.appendChild(detail);
-  }
-  if (typeof event.risk === "string" && event.risk.length > 0) {
-    var chipWrap = document.createElement("p");
-    var chip = document.createElement("span");
-    chip.className = "status-chip";
-    chip.textContent = "Risk: " + event.risk;
-    chipWrap.appendChild(chip);
-    card.appendChild(chipWrap);
-  }
-  var note = document.createElement("p");
-  note.className = "approval-note fine-print";
-  note.textContent = approvalId.length > 0 ? "Waiting for your decision." : "This approval has no id and cannot be answered here.";
-  card.appendChild(note);
-  var actions = document.createElement("p");
-  actions.className = "approval-actions";
-  var scopes = Array.isArray(event.scopes) && event.scopes.length > 0 ? event.scopes : ["once", "deny"];
-  var record = { el: card, resolved: false };
-  scopes.forEach(function (scope) {
-    if (typeof scope !== "string" || scope.length === 0) return;
-    var button = document.createElement("button");
-    button.type = "button";
-    button.className = "button";
-    button.textContent = approvalDecisionLabel(scope);
-    button.disabled = approvalId.length === 0;
-    button.addEventListener("click", function () {
-      decideApproval(record, approvalId, scope);
-    });
-    actions.appendChild(button);
+  var container = host || transcript;
+  if (!container || !window.dxRenderApproval) return;
+  var created = window.dxRenderApproval(container, event, {
+    onDecision: function (decision, approval) {
+      var approvalId = approval && typeof approval.approvalId === "string" ? approval.approvalId
+        : approval && typeof approval.id === "string" ? approval.id
+        : event && typeof event.approvalId === "string" ? event.approvalId : "";
+      if (!currentChatId || approvalId.length === 0) {
+        return Promise.reject(new Error("This approval cannot be answered here."));
+      }
+      return postJson("/v1/chat/" + encodeURIComponent(currentChatId) + "/approve", {
+        approvalId: approvalId,
+        decision: decision,
+      });
+    },
   });
-  card.appendChild(actions);
-  transcript.appendChild(card);
-  pendingApprovalCards.push(record);
+  if (created && typeof created.scrollIntoView === "function") {
+    try { created.scrollIntoView({ block: "nearest" }); } catch (err) { scrollTranscript(); }
+  }
   scrollTranscript();
-  var denyBtn = null;
-  var approveBtn = null;
-  Array.prototype.forEach.call(actions.querySelectorAll("button"), function (b) {
-    var label = b.textContent || "";
-    if (!denyBtn && label.indexOf("Deny") === 0) denyBtn = b;
-    if (!approveBtn && label.indexOf("Approve once") === 0) approveBtn = b;
-  });
-  var riskText = typeof event.risk === "string" ? event.risk.toLowerCase() : "";
-  var lowRisk = riskText === "low" || riskText === "none";
-  var focusTarget = lowRisk ? approveBtn : denyBtn;
-  if (focusTarget && !focusTarget.disabled) focusTarget.focus();
-  card.addEventListener("keydown", function (cardEvent) {
-    if (cardEvent.defaultPrevented || cardEvent.ctrlKey || cardEvent.metaKey || cardEvent.altKey) return;
-    var tag = cardEvent.target && cardEvent.target.tagName ? cardEvent.target.tagName : "";
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    var scopesNow = Array.isArray(event.scopes) && event.scopes.length > 0 ? event.scopes : ["once", "deny"];
-    var keyLower = typeof cardEvent.key === "string" ? cardEvent.key.toLowerCase() : "";
-    var pick = null;
-    if (cardEvent.key === "Enter" || keyLower === "n") pick = "deny";
-    else if (keyLower === "y") pick = "once";
-    else if (keyLower === "t") pick = "task";
-    else if (keyLower === "p") pick = "project";
-    if (pick && scopesNow.indexOf(pick) >= 0 && approvalId.length > 0) {
-      cardEvent.preventDefault();
-      decideApproval(record, approvalId, pick);
-    }
-  });
 }
 
 function updateChatComposer() {
@@ -1613,7 +1714,7 @@ function setCurrentChat(chatId) {
   lastChatResult = null;
   pendingApprovalCards = [];
   var transcript = byId("chat-transcript");
-  if (transcript) transcript.textContent = "";
+  clearChatTranscript();
   setText("chat-form-state", "");
   setText("chat-status-line", "Loading chat…");
   updateChatComposer();
@@ -1667,6 +1768,7 @@ async function loadChats() {
       closeButton.type = "button";
       closeButton.className = "button resume-button";
       closeButton.textContent = "Close";
+      closeButton.setAttribute("aria-label", "Close chat: " + (item && typeof item.agentEntry === "string" && item.agentEntry.length > 0 ? item.agentEntry : "Default agent"));
       closeButton.addEventListener("click", function () {
         if (item && typeof item.id === "string" && item.id.length > 0) closeChatById(item.id);
       });
@@ -1704,6 +1806,9 @@ async function startNewChat(opts) {
     setText("chat-form-state", "");
     if (record && typeof record.id === "string" && record.id.length > 0) {
       setCurrentChat(record.id);
+      if (window.dxSetThreadTitle) {
+        window.dxSetThreadTitle(typeof opts.title === "string" && opts.title.length > 0 ? opts.title : "New chat");
+      }
       loadChats();
       if (typeof opts.note === "string" && opts.note.length > 0) appendChatSystem(opts.note);
       var input = byId("chat-input");
@@ -1735,6 +1840,7 @@ function resumeSessionInChat(item) {
     agentEntry: typeof item.agentEntry === "string" ? item.agentEntry : "",
     mode: mode,
     note: "Continuing saved session",
+    title: sessionTitle(item),
   });
 }
 
@@ -1749,7 +1855,7 @@ async function closeChatById(chatId) {
       queuedChatText = null;
       pendingApprovalCards = [];
       var transcript = byId("chat-transcript");
-      if (transcript) transcript.textContent = "";
+      clearChatTranscript();
       setText("chat-status-line", "Chat closed.");
       updateChatComposer();
     }
@@ -1782,97 +1888,46 @@ async function undoCurrentChat() {
   }
 }
 
-function isTextAttachment(file) {
-  var type = file && typeof file.type === "string" ? file.type : "";
-  if (type.indexOf("text/") === 0) return true;
-  var name = file && typeof file.name === "string" ? file.name.toLowerCase() : "";
-  var exts = [".txt", ".md", ".markdown", ".json", ".csv", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rb", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".html", ".css", ".xml", ".yaml", ".yml", ".toml", ".ini", ".log", ".sh"];
-  for (var i = 0; i < exts.length; i += 1) {
-    if (name.slice(-exts[i].length) === exts[i]) return true;
+function dxComposerApi() {
+  return window.dxComposer || null;
+}
+
+function dxHasAttachments() {
+  var api = dxComposerApi();
+  if (api && typeof api.getAttachments === "function") {
+    var list = api.getAttachments();
+    return Array.isArray(list) && list.length > 0;
   }
   return false;
 }
 
-function updateAttachNote() {
-  var note = byId("chat-attach-note");
-  if (!note) return;
-  if (pendingAttachments.length === 0) {
-    note.textContent = "";
-    return;
+function dxComposeChatText() {
+  var api = dxComposerApi();
+  if (api && typeof api.getComposedText === "function") return api.getComposedText();
+  var input = byId("chat-input");
+  return { text: input ? input.value : "", truncated: false };
+}
+
+function dxAttachmentDisplayText(trimmed) {
+  var api = dxComposerApi();
+  var names = [];
+  if (api && typeof api.getAttachments === "function") {
+    var list = api.getAttachments();
+    if (Array.isArray(list)) {
+      list.forEach(function (att) {
+        if (att && typeof att.name === "string" && att.name.length > 0) names.push(att.name);
+      });
+    }
   }
-  var names = pendingAttachments.map(function (att) { return att.name; });
-  note.textContent = "Attached: " + names.join(", ") + " — included when you send.";
+  if (names.length === 0) return trimmed;
+  return trimmed + NL + "[Attachments: " + names.join(", ") + "]";
 }
 
-function readAttachment(file) {
-  var name = file && typeof file.name === "string" && file.name.length > 0 ? file.name : "attachment";
-  var textLike = isTextAttachment(file);
-  if (!textLike || file.size > MAX_ATTACH_FILE_BYTES) {
-    pendingAttachments.push({ name: name, content: null, tooLarge: textLike });
-    updateAttachNote();
-    return;
-  }
-  var reader = new FileReader();
-  reader.onload = function () {
-    pendingAttachments.push({ name: name, content: String(reader.result || ""), tooLarge: false });
-    updateAttachNote();
-  };
-  reader.onerror = function () {
-    pendingAttachments.push({ name: name, content: null, tooLarge: false });
-    updateAttachNote();
-  };
-  reader.readAsText(file);
-}
-
-function onAttachmentsChosen() {
-  var input = byId("chat-attach");
-  if (!input || !input.files) return;
-  for (var i = 0; i < input.files.length; i += 1) readAttachment(input.files[i]);
-}
-
-function clearAttachments() {
-  pendingAttachments = [];
+function dxClearComposer() {
+  var api = dxComposerApi();
+  if (api && typeof api.clear === "function") { api.clear(); return; }
   var input = byId("chat-attach");
   if (input) input.value = "";
-  updateAttachNote();
-}
-
-function attachmentDisplayText(userText) {
-  if (pendingAttachments.length === 0) return userText;
-  var names = pendingAttachments.map(function (att) { return att.name; });
-  return userText + NL + "[Attachments: " + names.join(", ") + "]";
-}
-
-function composeChatText(userText) {
-  var text = userText;
-  var truncated = false;
-  pendingAttachments.forEach(function (att) {
-    if (att.content === null) {
-      text += att.tooLarge
-        ? NL + NL + "[Attachment: " + att.name + " (too large, not sent)]"
-        : NL + NL + "[Attachment: " + att.name + " (binary, not sent)]";
-      return;
-    }
-    var header = NL + NL + "[Attachment: " + att.name + "]" + NL;
-    var budget = Math.min(MAX_ATTACH_TOTAL_CHARS, MAX_CHAT_TEXT_CHARS);
-    var room = budget - text.length - header.length;
-    if (room <= 0) {
-      text += NL + "[Attachment omitted: size limit reached]";
-      truncated = true;
-      return;
-    }
-    if (att.content.length > room) {
-      text += header + att.content.slice(0, room) + NL + "[Attachment truncated: size limit reached]";
-      truncated = true;
-    } else {
-      text += header + att.content;
-    }
-  });
-  if (text.length > MAX_CHAT_TEXT_CHARS) {
-    text = text.slice(0, MAX_CHAT_TEXT_CHARS - 64) + NL + "[Message truncated to the 10000 character limit]";
-    truncated = true;
-  }
-  return { text: text, truncated: truncated };
 }
 
 async function sendComposedChatText(composedText, displayText) {
@@ -1934,7 +1989,7 @@ function handleSlashCommand(trimmed) {
   }
   if (cmd === "/clear") {
     var transcript = byId("chat-transcript");
-    if (transcript) transcript.textContent = "";
+    clearChatTranscript();
     appendChatSystem("Transcript cleared.");
     return;
   }
@@ -2004,7 +2059,7 @@ async function submitChatForm(event) {
     setText("chat-form-state", "Type a message first.");
     return;
   }
-  if (trimmed.charAt(0) === "/" && trimmed.indexOf(NL) < 0 && pendingAttachments.length === 0) {
+  if (trimmed.charAt(0) === "/" && trimmed.indexOf(NL) < 0 && !dxHasAttachments()) {
     input.value = "";
     handleSlashCommand(trimmed);
     return;
@@ -2013,8 +2068,8 @@ async function submitChatForm(event) {
     setText("chat-form-state", "This chat is busy. Use Steer (stop + send) or Queue.");
     return;
   }
-  var display = attachmentDisplayText(trimmed);
-  var composed = composeChatText(raw);
+  var display = dxAttachmentDisplayText(trimmed);
+  var composed = dxComposeChatText();
   if (!currentChatId) {
     var created = await startNewChat({});
     if (!created) return;
@@ -2031,7 +2086,7 @@ async function submitChatForm(event) {
   var sent = await sendComposedChatText(composed.text, display);
   if (sent) {
     input.value = "";
-    clearAttachments();
+    dxClearComposer();
     if (composed.truncated) appendChatSystem("Attachment content was truncated to fit the message size limit.");
   }
 }
@@ -2047,8 +2102,8 @@ async function steerChat() {
     setText("chat-form-state", "Start a chat first, then steer it.");
     return;
   }
-  var display = attachmentDisplayText(raw.trim());
-  var composed = composeChatText(raw);
+  var display = dxAttachmentDisplayText(raw.trim());
+  var composed = dxComposeChatText();
   try {
     await postJson("/v1/chat/" + encodeURIComponent(currentChatId) + "/stop", {});
   } catch (err) {
@@ -2058,7 +2113,7 @@ async function steerChat() {
   var sent = await sendComposedChatText(composed.text, display);
   if (sent) {
     input.value = "";
-    clearAttachments();
+    dxClearComposer();
   } else {
     setText("chat-form-state", "The steering message was not sent and is still in the composer.");
   }
@@ -2071,11 +2126,11 @@ function queueChatText() {
     setText("chat-form-state", "Type the message to queue first.");
     return;
   }
-  var display = attachmentDisplayText(raw.trim());
-  var composed = composeChatText(raw);
+  var display = dxAttachmentDisplayText(raw.trim());
+  var composed = dxComposeChatText();
   queuedChatText = { text: composed.text, display: display };
   input.value = "";
-  clearAttachments();
+  dxClearComposer();
   setText("chat-form-state", "Queued. It will be sent when the current run finishes.");
 }
 
@@ -2165,8 +2220,8 @@ async function loadStatus() {
     renderStatus(status);
     if (status && status.paired) {
       loadCloudAgents();
-      loadLocalAgents();
     }
+    loadLocalAgents();
   } catch (err) {
     setText("status-summary", "Could not load Local Core status: " + err.message + " Choose “Check again” to retry.");
     setText("status-paired", "Unknown");
@@ -2221,15 +2276,6 @@ byId("chat-queue").addEventListener("click", function () {
   queueChatText();
 });
 
-byId("chat-attach-button").addEventListener("click", function () {
-  var fileInput = byId("chat-attach");
-  if (fileInput) fileInput.click();
-});
-
-byId("chat-attach").addEventListener("change", function () {
-  onAttachmentsChosen();
-});
-
 byId("chat-agent-select").addEventListener("change", function () {
   var select = byId("chat-agent-select");
   var entryEl = byId("chat-agent-entry");
@@ -2261,6 +2307,8 @@ byId("core-token-form").addEventListener("submit", function (event) {
   loadStatus();
 });
 
+initCoreToken();
+
 ${sidebarFragment.js}
 ${headerPickersFragment.js}
 ${threadsSearchFragment.js}
@@ -2268,6 +2316,14 @@ ${transcriptFragment.js}
 ${diffsFragment.js}
 ${keyboardFragment.js}
 ${emptyStatesFragment.js}
+${composerFragment.js}
+${approvalsFragment.js}
+${settingsFragment.js}
+${agentsViewFragment.js}
+${tasksActivityFragment.js}
+${homeHeroFragment.js}
+${homeSuggestionsFragment.js}
+${homeWiringFragment.js}
 
 /* ---------------- fragment integration adapters ---------------- */
 
@@ -2280,6 +2336,25 @@ async function loadChatChanges(runId) {
     panel.hidden = false;
     if (toggle) toggle.setAttribute("aria-expanded", "true");
     if (window.dxRenderChanges) window.dxRenderChanges(panel, payload);
+    if (window.dxSetThreadStats && payload && Array.isArray(payload.changes)) {
+      var addedTotal = 0;
+      var removedTotal = 0;
+      var countedAny = false;
+      payload.changes.forEach(function (change) {
+        if (!change || typeof change !== "object") return;
+        var hasCounts = typeof change.addedLines === "number" || typeof change.removedLines === "number";
+        if (hasCounts) {
+          if (typeof change.addedLines === "number") { addedTotal += change.addedLines; countedAny = true; }
+          if (typeof change.removedLines === "number") { removedTotal += change.removedLines; countedAny = true; }
+        } else if (Array.isArray(change.lines)) {
+          change.lines.forEach(function (line) {
+            if (line && line.type === "add") { addedTotal += 1; countedAny = true; }
+            if (line && line.type === "del") { removedTotal += 1; countedAny = true; }
+          });
+        }
+      });
+      window.dxSetThreadStats(countedAny ? { added: addedTotal, removed: removedTotal } : {});
+    }
   } catch (err) {
     panel.hidden = false;
     if (toggle) toggle.setAttribute("aria-expanded", "true");
@@ -2319,8 +2394,8 @@ if (dxTabNavEl) {
     var current = sel ? names.indexOf(sel.getAttribute("data-tab")) : 0;
     if (current < 0) current = 0;
     var next = null;
-    if (event.key === "ArrowRight") next = names[(current + 1) % names.length];
-    else if (event.key === "ArrowLeft") next = names[(current + names.length - 1) % names.length];
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = names[(current + 1) % names.length];
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = names[(current + names.length - 1) % names.length];
     else if (event.key === "Home") next = names[0];
     else if (event.key === "End") next = names[names.length - 1];
     if (next === null) return;
@@ -2330,6 +2405,37 @@ if (dxTabNavEl) {
     if (btn) btn.focus();
   });
 }
+
+document.addEventListener("dx-use-agent", function (event) {
+  var d = event.detail || {};
+  var entry = typeof d.entry === "string" ? d.entry.trim() : "";
+  if (entry.length === 0) return;
+  var entryEl = byId("chat-agent-entry");
+  var looksLikePath = entry.indexOf("/") >= 0 || entry.indexOf(String.fromCharCode(92)) >= 0 || entry.slice(-3) === ".ts" || entry.slice(-3) === ".js" || entry.slice(-3) === ".py";
+  if (looksLikePath && entryEl) {
+    entryEl.value = entry;
+    syncAgentSelectFromEntry();
+    switchTab("chat");
+    setText("chat-status-line", "Agent set for this chat: " + entry);
+  } else {
+    setText("chat-status-line", "“" + entry + "” is a catalog agent. Open it from the storefront to run it in the cloud.");
+  }
+});
+
+var dxWinControlsEl = byId("win-controls");
+try {
+  var dxBridge = window.agentstoreDesktop;
+  if (dxBridge && dxBridge.windowControls) {
+    document.body.classList.add("win-controls-visible");
+    if (dxWinControlsEl) dxWinControlsEl.hidden = false;
+    var dxMinBtn = byId("win-min");
+    var dxMaxBtn = byId("win-max");
+    var dxCloseBtn = byId("win-close");
+    if (dxMinBtn) dxMinBtn.addEventListener("click", function () { dxBridge.windowControls.minimize(); });
+    if (dxMaxBtn) dxMaxBtn.addEventListener("click", function () { dxBridge.windowControls.toggleMaximize(); });
+    if (dxCloseBtn) dxCloseBtn.addEventListener("click", function () { dxBridge.windowControls.close(); });
+  }
+} catch (err) { /* window controls are optional chrome */ }
 
 initCoreToken();
 updateChatComposer();

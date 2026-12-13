@@ -1,7 +1,8 @@
 /**
  * Settings UI fragment for the Local Core shell.
  *
- * Rows render from `GET /v1/status` only. Field shapes verified
+ * Status rows render from `GET /v1/status`; Appearance (below)
+ * reads/writes `GET`/`POST /v1/settings`. Field shapes verified
  * read-only against `src/server.ts:733` (status payload),
  * `src/server.ts:391` (`devicePolicyStatus`: state/fetchedAt/
  * expiresAt, plus optional deviceStatus) and `src/server.ts:497`
@@ -15,6 +16,20 @@
  * `workspace` / `dataDir` field, if the server ever reports one,
  * is shown as-is). The danger-zone button is disabled with a CLI
  * tooltip — there is no delete backend and none is faked.
+ *
+ * Appearance: `GET /v1/settings` is read on load, falling back to
+ * localStorage `agentstore-theme`, and a Light/Dark change POSTs
+ * `{theme}` to `/v1/settings` with the core headers. Only a
+ * successful POST applies `document.documentElement.dataset.theme`
+ * and persists the localStorage copy; a 404 (endpoint not wired
+ * yet) reverts the radios and says the theme is not reported by
+ * Local Core yet instead of faking a save. The shell `fetchJson`
+ * in `src/ui.ts:664` takes only a path (always GET), so writes are
+ * never delegated to a one-argument helper. Dark CSS here is
+ * interim and fragment-scoped under
+ * `:root[data-theme="dark"] .settings-fragment`, redefining the
+ * shell tokens for this subtree; the coordinator may later lift
+ * those values into the shell `:root` in `src/ui.ts`.
  *
  * The JS delegates to a host `fetchJson` / `dxFetch` helper when the
  * assembled shell provides one; otherwise it uses its own `dxFetch`
@@ -31,8 +46,13 @@ export const FRAGMENT = {
     <h2 id="settings-heading">Settings</h2>
     <p id="settings-summary" class="settings-summary" role="status" aria-live="polite">Not reported yet. Choose “Check again” to load Local Core status.</p>
 
+    <h3 class="settings-group-title">Account</h3>
     <dl class="facts settings-facts">
       <div class="settings-row"><dt>Account</dt><dd id="settings-account">Not reported by Local Core yet</dd></div>
+    </dl>
+
+    <h3 class="settings-group-title">Workspace</h3>
+    <dl class="facts settings-facts">
       <div class="settings-row"><dt>Workspace</dt><dd id="settings-workspace">Not reported by Local Core yet</dd></div>
     </dl>
 
@@ -50,7 +70,23 @@ export const FRAGMENT = {
       <div class="settings-row"><dt>Policy expires</dt><dd id="settings-policy-expires">Not reported yet</dd></div>
     </dl>
 
-    <h3 class="settings-group-title">On this device</h3>
+    <h3 class="settings-group-title" id="settings-appearance-heading">Appearance</h3>
+    <fieldset class="settings-theme-fieldset" id="settings-theme-fieldset">
+      <legend class="settings-theme-legend">Theme</legend>
+      <p id="settings-theme-state" class="settings-theme-state settings-fine-print" role="status" aria-live="polite">Theme: not reported by Local Core yet</p>
+      <div class="settings-theme-options">
+        <label class="settings-theme-option" for="settings-theme-light">
+          <input type="radio" id="settings-theme-light" name="settings-theme" value="light" checked>
+          <span>Light</span>
+        </label>
+        <label class="settings-theme-option" for="settings-theme-dark">
+          <input type="radio" id="settings-theme-dark" name="settings-theme" value="dark">
+          <span>Dark</span>
+        </label>
+      </div>
+    </fieldset>
+
+    <h3 class="settings-group-title">Data</h3>
     <dl class="facts settings-facts">
       <div class="settings-row"><dt>Sessions on this device</dt><dd id="settings-sessions-count">Not reported yet</dd></div>
       <div class="settings-row"><dt>Core version</dt><dd id="settings-core-version">Not reported yet</dd></div>
@@ -85,52 +121,101 @@ export const FRAGMENT = {
   --settings-danger-ink: var(--danger-ink, #b3261e);
 }
 
+/* Interim dark tokens, scoped to this fragment subtree. The shell
+   :root in ui.ts is still light-only, so dark values are redefined
+   here for this fragment (shell names and --settings-* names) until
+   the coordinator lifts them into ui.ts. Text values checked at
+   >= 4.5:1 on --settings-paper #1d1d1f: ink #f5f5f7 (15.5:1),
+   muted #aeaeb2 (7.6:1), accent #6cb2f5 (7.5:1), danger #ff8a80
+   (7.4:1); border-strong #98989f is 5.9:1. */
+:root[data-theme="dark"] .settings-fragment {
+  --ink: #f5f5f7;
+  --paper: #1d1d1f;
+  --inset: #2c2c2e;
+  --muted: #aeaeb2;
+  --border: #6e6e73;
+  --border-strong: #98989f;
+  --accent: #6cb2f5;
+  --danger-ink: #ff8a80;
+  --settings-ink: #f5f5f7;
+  --settings-paper: #1d1d1f;
+  --settings-inset: #2c2c2e;
+  --settings-muted: #aeaeb2;
+  --settings-border: #6e6e73;
+  --settings-border-strong: #98989f;
+  --settings-accent: #6cb2f5;
+  --settings-danger-ink: #ff8a80;
+}
+
 .settings-panel {
-  background: var(--settings-paper);
-  border: 1px solid var(--settings-border);
-  border-radius: 12px;
-  padding: 1.25rem;
+  background: transparent;
+  color: var(--settings-ink);
+  border: 0;
+  padding: 0 0 16px;
   margin-bottom: 1rem;
 }
 
-.settings-summary { margin: 0 0 1rem; }
+.settings-summary { margin: 0 0 12px; color: var(--settings-muted); font-size: 13px; }
 
-.settings-group-title { font-size: 1rem; margin: 1.25rem 0 0.5rem; }
+.settings-group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--settings-muted);
+  margin: 16px 0 4px;
+}
 
-.settings-facts { display: grid; grid-template-columns: 1fr; gap: 0.5rem; margin: 0 0 1rem; }
-.settings-row { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.settings-facts { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0 0 12px; }
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--settings-border);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.settings-row:last-child { border-bottom: 0; }
 .settings-facts dt { color: var(--settings-muted); min-width: 10.5rem; }
 .settings-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .settings-row--data dd { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .settings-data-dir { overflow-wrap: anywhere; }
-.settings-copy-state { color: var(--settings-muted); font-size: 0.9375rem; }
+.settings-copy-state { color: var(--settings-muted); font-size: 12px; }
 
-.settings-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 12px; }
 
 .settings-button {
-  min-height: 44px;
-  padding: 0.5rem 1rem;
-  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
   border: 1px solid var(--settings-ink);
   background: var(--settings-paper);
   color: var(--settings-ink);
   font: inherit;
+  font-size: 13px;
+  line-height: 1;
   cursor: pointer;
 }
 .settings-button:hover:not(:disabled) { background: var(--settings-inset); }
 .settings-button:disabled { opacity: 0.55; cursor: not-allowed; }
-.settings-copy-button { min-height: 44px; }
+.settings-copy-button { height: 36px; }
 
 .settings-danger {
-  border: 1px solid var(--settings-danger-ink);
-  border-radius: 12px;
-  padding: 1rem;
-  margin-top: 1.25rem;
+  border-top: 1px solid var(--settings-border);
+  padding: 4px 0 0;
+  margin-top: 20px;
 }
 .settings-danger .settings-group-title { margin-top: 0; color: var(--settings-danger-ink); }
-.settings-danger-button { border-color: var(--settings-danger-ink); color: var(--settings-danger-ink); }
+.settings-danger-button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--settings-danger-ink);
+}
+.settings-danger-button:hover:not(:disabled) { background: var(--settings-inset); }
 
-.settings-fine-print { color: var(--settings-muted); font-size: 0.9375rem; }
+.settings-fine-print { color: var(--settings-muted); font-size: 12.5px; }
 
 .settings-fragment :focus-visible { outline: 3px solid var(--settings-accent); outline-offset: 2px; }
 .settings-fragment code {
@@ -140,6 +225,90 @@ export const FRAGMENT = {
   padding: 0.125rem 0.375rem;
   overflow-wrap: anywhere;
 }
+
+.settings-theme-fieldset {
+  border: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  min-width: 0;
+}
+.settings-theme-legend {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--settings-muted);
+  padding: 0;
+  margin: 0 0 6px;
+}
+.settings-theme-state { margin: 0 0 8px; }
+.settings-theme-options { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.settings-theme-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--settings-border-strong);
+  border-radius: 999px;
+  background: var(--settings-paper);
+  color: var(--settings-ink);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.settings-theme-option input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  flex: none;
+  accent-color: var(--settings-accent);
+}
+.settings-theme-option:has(input:checked) {
+  border-color: var(--settings-accent);
+  background: var(--settings-inset);
+  font-weight: 600;
+}
+.settings-theme-option:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
+.settings-theme-fieldset:disabled .settings-theme-option { cursor: not-allowed; }
+
+:root[data-theme="dark"] .settings-panel {
+  background: transparent;
+  color: var(--ink, #f5f5f7);
+  border: 0;
+}
+:root[data-theme="dark"] .settings-facts dt { color: var(--muted, #aeaeb2); }
+:root[data-theme="dark"] .settings-button {
+  background: var(--paper, #1d1d1f);
+  border-color: var(--ink, #f5f5f7);
+  color: var(--ink, #f5f5f7);
+}
+:root[data-theme="dark"] .settings-button:hover:not(:disabled) { background: var(--inset, #2c2c2e); }
+:root[data-theme="dark"] .settings-copy-state,
+:root[data-theme="dark"] .settings-theme-state,
+:root[data-theme="dark"] .settings-fine-print { color: var(--muted, #aeaeb2); }
+:root[data-theme="dark"] .settings-theme-option {
+  background: var(--paper, #1d1d1f);
+  border-color: var(--border-strong, #98989f);
+  color: var(--ink, #f5f5f7);
+}
+:root[data-theme="dark"] .settings-theme-option:has(input:checked) {
+  border-color: var(--accent, #6cb2f5);
+  background: var(--inset, #2c2c2e);
+}
+:root[data-theme="dark"] .settings-danger { border-top-color: var(--border, #6e6e73); }
+:root[data-theme="dark"] .settings-danger .settings-group-title,
+:root[data-theme="dark"] .settings-danger-button {
+  color: var(--danger-ink, #ff8a80);
+}
+:root[data-theme="dark"] .settings-danger-button {
+  background: transparent;
+  border-color: transparent;
+}
+:root[data-theme="dark"] .settings-danger-button:hover:not(:disabled) { background: var(--inset, #2c2c2e); }
+:root[data-theme="dark"] .settings-fragment code {
+  background: var(--inset, #2c2c2e);
+  border-color: var(--border, #6e6e73);
+}
+:root[data-theme="dark"] .settings-fragment :focus-visible { outline-color: var(--accent, #6cb2f5); }
 `,
   js: `"use strict";
 
@@ -152,6 +321,11 @@ export const FRAGMENT = {
   var settingsCoreToken = "";
   var settingsDataDir = "";
   var settingsInitialized = false;
+  var THEME_STORAGE_KEY = "agentstore-theme";
+  var currentTheme = "";
+  var settingsThemeReported = false;
+  var settingsThemeSaving = false;
+  var settingsThemeLoading = false;
 
   function byId(id) {
     return document.getElementById(id);
@@ -193,6 +367,7 @@ export const FRAGMENT = {
               settingsCoreToken = resolved;
               storeCoreTokenInSession(resolved);
               loadSettingsStatus();
+              loadThemeSettings();
             }
           });
         }
@@ -235,16 +410,35 @@ export const FRAGMENT = {
   }
 
   async function dxFetch(path, options) {
-    var fetchJson = existingHelper("fetchJson");
-    if (fetchJson) return fetchJson(path);
-    var hostDxFetch = existingHelper("dxFetch");
-    if (hostDxFetch) return hostDxFetch(path, options);
-
     var opts = options || {};
+    var method = typeof opts.method === "string" ? opts.method : "GET";
+    var isRead = method === "GET" && opts.body === undefined;
+    var fetchJson = existingHelper("fetchJson");
+    var hostDxFetch = existingHelper("dxFetch");
+    if (isRead && fetchJson) return fetchJson(path);
+    if (!isRead) {
+      if (hostDxFetch) return hostDxFetch(path, options);
+      /* The shell fetchJson in ui.ts takes only a path (always GET),
+         so a write must not be delegated to a one-argument helper:
+         it would silently become a GET and fake a save. Helpers
+         declared for (path, options) are honoured; otherwise fall
+         through to the token-carrying fetch below. */
+      if (fetchJson && fetchJson.length !== 1) return fetchJson(path, options);
+      if (typeof fetch !== "function" && fetchJson) return fetchJson(path, options);
+    } else if (hostDxFetch) {
+      return hostDxFetch(path, options);
+    }
     var headers = { "x-agentstore-core": "1", accept: "application/json" };
     if (opts.headers && typeof opts.headers === "object") {
       Object.keys(opts.headers).forEach(function (key) { headers[key] = opts.headers[key]; });
     }
+    try {
+      var withToken = existingHelper("withCoreToken");
+      if (withToken) {
+        var decorated = withToken(headers);
+        if (decorated && typeof decorated === "object") headers = decorated;
+      }
+    } catch (err) { /* host token helper unavailable; use the mirrored token */ }
     if (settingsCoreToken) headers["x-agentstore-core-token"] = settingsCoreToken;
     var request = { method: typeof opts.method === "string" ? opts.method : "GET", headers: headers };
     if (opts.body !== undefined) {
@@ -376,6 +570,155 @@ export const FRAGMENT = {
     }
   }
 
+  /* ---------------- theme (Appearance) ---------------- */
+
+  function isValidTheme(value) {
+    return value === "light" || value === "dark";
+  }
+
+  function themeLabel(theme) {
+    return theme === "dark" ? "Dark" : "Light";
+  }
+
+  function storedTheme() {
+    try {
+      var storage = window.localStorage;
+      var value = storage && typeof storage.getItem === "function" ? storage.getItem(THEME_STORAGE_KEY) : "";
+      return isValidTheme(value) ? value : "";
+    } catch (err) {
+      return "";
+    }
+  }
+
+  function persistTheme(theme) {
+    if (!isValidTheme(theme)) return;
+    try {
+      var storage = window.localStorage;
+      if (storage && typeof storage.setItem === "function") storage.setItem(THEME_STORAGE_KEY, theme);
+    } catch (err) { /* storage unavailable; the applied theme still stands */ }
+  }
+
+  function themeFromPayload(payload) {
+    var parsed = asObject(payload);
+    if (!parsed) return "";
+    if (isValidTheme(parsed.theme)) return parsed.theme;
+    var nested = asObject(parsed.settings);
+    return nested && isValidTheme(nested.theme) ? nested.theme : "";
+  }
+
+  function setThemeRadios(theme) {
+    var lightRadio = byId("settings-theme-light");
+    if (lightRadio) lightRadio.checked = theme === "light";
+    var darkRadio = byId("settings-theme-dark");
+    if (darkRadio) darkRadio.checked = theme === "dark";
+  }
+
+  function applyTheme(theme) {
+    if (!isValidTheme(theme)) return;
+    currentTheme = theme;
+    try {
+      var root = document.documentElement;
+      if (root) {
+        if (!root.dataset || typeof root.dataset !== "object") {
+          try { root.dataset = {}; } catch (err2) { /* dataset stays unavailable */ }
+        }
+        if (root.dataset) root.dataset.theme = theme;
+        if (typeof root.setAttribute === "function") root.setAttribute("data-theme", theme);
+      }
+    } catch (err) { /* document root unavailable in this host */ }
+    setThemeRadios(theme);
+  }
+
+  function setThemeControlsDisabled(disabled) {
+    var fieldset = byId("settings-theme-fieldset");
+    if (fieldset) fieldset.disabled = disabled;
+    var lightRadio = byId("settings-theme-light");
+    if (lightRadio) lightRadio.disabled = disabled;
+    var darkRadio = byId("settings-theme-dark");
+    if (darkRadio) darkRadio.disabled = disabled;
+  }
+
+  function themeErrorText(err) {
+    return err && typeof err.message === "string" && err.message.length > 0 ? err.message : "Unknown error.";
+  }
+
+  async function loadThemeSettings() {
+    if (settingsThemeLoading) return;
+    settingsThemeLoading = true;
+    try {
+      var payload = await dxFetch("/v1/settings");
+      var reported = themeFromPayload(payload);
+      if (reported) {
+        settingsThemeReported = true;
+        applyTheme(reported);
+        persistTheme(reported);
+        setText("settings-theme-state", "Theme: " + themeLabel(reported) + " (saved in Local Core)");
+      } else {
+        settingsThemeReported = false;
+        var storedOnMissing = storedTheme();
+        if (storedOnMissing) applyTheme(storedOnMissing);
+        setText("settings-theme-state", "Theme: not reported by Local Core yet");
+      }
+    } catch (err) {
+      settingsThemeReported = false;
+      var storedOnError = storedTheme();
+      if (storedOnError) applyTheme(storedOnError);
+      if (err && err.status === 404) {
+        setText("settings-theme-state", "Theme: not reported by Local Core yet");
+      } else {
+        setText("settings-theme-state", "Theme: not reported by Local Core yet. Could not load the theme setting: " + themeErrorText(err));
+      }
+    } finally {
+      settingsThemeLoading = false;
+    }
+  }
+
+  async function saveTheme(value) {
+    if (!isValidTheme(value) || settingsThemeSaving) return;
+    settingsThemeSaving = true;
+    setThemeControlsDisabled(true);
+    setText("settings-theme-state", "Saving theme…");
+    try {
+      var payload = await dxFetch("/v1/settings", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ theme: value }),
+      });
+      var confirmed = themeFromPayload(payload) || value;
+      settingsThemeReported = true;
+      applyTheme(confirmed);
+      persistTheme(confirmed);
+      setText("settings-theme-state", "Theme saved: " + themeLabel(confirmed) + ".");
+    } catch (err) {
+      var revertTheme = currentTheme || storedTheme() || "light";
+      setThemeRadios(revertTheme);
+      if (err && err.status === 404) {
+        settingsThemeReported = false;
+        setText("settings-theme-state", "Theme: not reported by Local Core yet. Your choice was not saved.");
+      } else {
+        setText("settings-theme-state", "Could not save theme: " + themeErrorText(err) + " Your previous theme is still in use.");
+      }
+    } finally {
+      settingsThemeSaving = false;
+      setThemeControlsDisabled(false);
+    }
+  }
+
+  function onThemeChange(event) {
+    var value = "";
+    var target = event && event.target ? event.target : null;
+    if (target && isValidTheme(target.value)) value = target.value;
+    if (!value) {
+      var lightRadio = byId("settings-theme-light");
+      if (lightRadio && lightRadio.checked) value = "light";
+    }
+    if (!value) {
+      var darkRadio = byId("settings-theme-dark");
+      if (darkRadio && darkRadio.checked) value = "dark";
+    }
+    if (isValidTheme(value)) saveTheme(value);
+  }
+
   /* ---------------- copy data directory ---------------- */
 
   async function copyDataDir() {
@@ -421,12 +764,23 @@ export const FRAGMENT = {
 
     var retryButton = byId("settings-retry");
     if (retryButton) {
-      retryButton.addEventListener("click", function () { loadSettingsStatus(); });
+      retryButton.addEventListener("click", function () {
+        loadSettingsStatus();
+        loadThemeSettings();
+      });
     }
     var copyButton = byId("settings-copy-data-dir");
     if (copyButton) {
       copyButton.addEventListener("click", function () { copyDataDir(); });
     }
+    var lightRadio = byId("settings-theme-light");
+    if (lightRadio) lightRadio.addEventListener("change", onThemeChange);
+    var darkRadio = byId("settings-theme-dark");
+    if (darkRadio) darkRadio.addEventListener("change", onThemeChange);
+
+    var initialTheme = storedTheme();
+    if (initialTheme) applyTheme(initialTheme);
+    loadThemeSettings();
     loadSettingsStatus();
   }
 

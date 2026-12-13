@@ -11,10 +11,18 @@
  *   only from `hasManifest`.
  * - Cloud catalog: `GET /v1/agents` (proxied only when paired) returns
  *   an array, or `{ items }`, or `{ agents }` of summaries with
- *   `name`/`slug`, `publisher: { name, slug }`, and
- *   `pricing: { model, displayText }`. Pairing is checked first via
+ *   `name`/`slug`, `tagline`/`summary`, `publisher: { name, slug }`,
+ *   and `pricing: { model, displayText }`. Pairing is checked first via
  *   `GET /v1/status` (`{ paired }`); when not paired the cloud list is
  *   not requested and an honest "not paired" state is shown instead.
+ *
+ * Rows follow the Codex store/plugin list pattern, kept quiet: name,
+ * a one-line tagline when the payload provides one (never invented),
+ * a `publisher · pricing` meta line for cloud rows (or path · manifest
+ * status for local rows), and a permission summary line. The local
+ * section ("On this device") is listed first and clearly separated
+ * from the cloud section ("Catalog"). There is deliberately no
+ * install control anywhere: installs happen on the web storefront.
  *
  * Each row has a "Use in chat" button that dispatches a bubbling
  * `dx-use-agent` CustomEvent with `detail: { entry }` (the local
@@ -41,31 +49,41 @@ const HTML = `<section id="agents-view" aria-labelledby="agents-view-heading">
     <button type="button" id="agents-view-refresh" class="dx-agents-btn">Refresh</button>
   </div>
   <p id="agents-view-selected" class="dx-agents-selected" role="status" aria-live="polite"></p>
-  <h3 class="dx-agents-subhead">Cloud agents</h3>
-  <p id="agents-view-cloud-state" class="dx-agents-state" role="status" aria-live="polite">Loading agents…</p>
-  <ul id="agents-view-cloud-list" class="dx-agents-list"></ul>
-  <h3 class="dx-agents-subhead">Local agent projects</h3>
-  <p id="agents-view-local-state" class="dx-agents-state" role="status" aria-live="polite">Loading local projects…</p>
-  <ul id="agents-view-local-list" class="dx-agents-list"></ul>
+  <section class="dx-agents-section" aria-labelledby="agents-view-local-heading">
+    <h3 id="agents-view-local-heading" class="dx-agents-subhead">On this device</h3>
+    <p id="agents-view-local-state" class="dx-agents-state" role="status" aria-live="polite">Loading local projects…</p>
+    <ul id="agents-view-local-list" class="dx-agents-list"></ul>
+  </section>
+  <section class="dx-agents-section" aria-labelledby="agents-view-cloud-heading">
+    <h3 id="agents-view-cloud-heading" class="dx-agents-subhead">Catalog</h3>
+    <p id="agents-view-cloud-state" class="dx-agents-state" role="status" aria-live="polite">Loading agents…</p>
+    <ul id="agents-view-cloud-list" class="dx-agents-list"></ul>
+  </section>
 </section>
 `;
 
 const CSS = `#agents-view { color: var(--ink, #1d1d1f); }
 #agents-view .dx-agents-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-#agents-view h2 { font-size: 1.15rem; margin: 0; }
-#agents-view .dx-agents-subhead { font-size: 1rem; margin: 1rem 0 0.5rem; }
-#agents-view .dx-agents-btn { min-height: 44px; padding: 0.5rem 1rem; border: 1px solid var(--ink, #1d1d1f); border-radius: 10px; background: var(--paper, #ffffff); color: var(--ink, #1d1d1f); font: inherit; cursor: pointer; }
+#agents-view h2 { font-size: 15px; font-weight: 600; margin: 0; }
+#agents-view .dx-agents-section { margin-top: 16px; }
+#agents-view .dx-agents-section + .dx-agents-section { border-top: 1px solid var(--border, #d2d2d7); padding-top: 12px; }
+#agents-view .dx-agents-subhead { font-size: 12px; font-weight: 600; color: var(--muted, #515154); margin: 0 0 6px; }
+#agents-view .dx-agents-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 14px; border: 1px solid var(--ink, #1d1d1f); border-radius: 999px; background: var(--paper, #ffffff); color: var(--ink, #1d1d1f); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; }
 #agents-view .dx-agents-btn:hover { background: var(--inset, #f5f5f7); }
 #agents-view .dx-agents-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 #agents-view .dx-agents-btn:focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
-#agents-view .dx-agents-state { color: var(--muted, #515154); margin: 0.25rem 0 0.5rem; }
-#agents-view .dx-agents-selected { margin: 0.5rem 0 0; overflow-wrap: anywhere; }
+#agents-view .dx-agents-state { color: var(--muted, #515154); font-size: 12.5px; margin: 0.25rem 0 6px; }
+#agents-view .dx-agents-selected { margin: 0.5rem 0 0; font-size: 13px; overflow-wrap: anywhere; }
+#agents-view .dx-agents-selected:empty { display: none; }
 #agents-view .dx-agents-list { list-style: none; margin: 0; padding: 0; }
-#agents-view .dx-agents-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.25rem 1rem; padding: 0.625rem 0; border-top: 1px solid var(--border, #d2d2d7); overflow-wrap: anywhere; }
+#agents-view .dx-agents-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; padding: 8px 0; border-top: 1px solid var(--border, #d2d2d7); overflow-wrap: anywhere; }
 #agents-view .dx-agents-row:first-child { border-top: 0; }
-#agents-view .dx-agents-name { font-weight: 600; flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
-#agents-view .dx-agents-meta { display: block; width: 100%; color: var(--muted, #515154); font-size: 0.875rem; overflow-wrap: anywhere; }
-#agents-view .dx-agents-use { flex: 0 0 auto; }
+#agents-view .dx-agents-body { flex: 1 1 auto; min-width: 0; }
+#agents-view .dx-agents-name { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+#agents-view .dx-agents-tagline { display: block; margin-top: 2px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+#agents-view .dx-agents-meta { display: block; margin-top: 2px; color: var(--muted, #515154); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+#agents-view .dx-agents-permissions { display: block; margin-top: 2px; color: var(--muted, #515154); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+#agents-view .dx-agents-use { flex: 0 0 auto; height: 32px; font-size: 13px; border-radius: 999px; }
 `;
 
 /**
@@ -130,6 +148,9 @@ const JS = `"use strict";
         : "Request failed (" + response.status + ").";
       var error = new Error(message);
       error.status = response.status;
+      if (payload && typeof payload === "object" && typeof payload.code === "string") {
+        error.code = payload.code;
+      }
       throw error;
     }
     return payload;
@@ -157,12 +178,38 @@ const JS = `"use strict";
     return "Permissions shown in storefront";
   }
 
-  function appendLine(li, className, text) {
+  /* Tagline: only when the payload carries one. Order matches the
+     store view: item.tagline, manifest.tagline, item.summary,
+     manifest.summary. Nothing is invented when all are absent. */
+  function taglineText(item) {
+    if (!item || typeof item !== "object") return null;
+    var sources = [];
+    sources.push(item);
+    if (item.manifest && typeof item.manifest === "object") sources.push(item.manifest);
+    for (var i = 0; i < sources.length; i += 1) {
+      var tagline = str(sources[i].tagline);
+      if (tagline) return tagline;
+    }
+    for (var j = 0; j < sources.length; j += 1) {
+      var summary = str(sources[j].summary);
+      if (summary) return summary;
+    }
+    return null;
+  }
+
+  function appendBody(li) {
+    var body = document.createElement("div");
+    body.className = "dx-agents-body";
+    li.appendChild(body);
+    return body;
+  }
+
+  function appendLine(parent, className, text) {
     if (!text) return;
     var el = document.createElement("span");
     el.className = className;
     el.textContent = text;
-    li.appendChild(el);
+    parent.appendChild(el);
   }
 
   function appendUseButton(root, li, entry, label) {
@@ -182,21 +229,26 @@ const JS = `"use strict";
     li.appendChild(button);
   }
 
-  function appendName(li, name) {
+  function appendName(parent, name) {
     var el = document.createElement("span");
     el.className = "dx-agents-name";
     el.textContent = name;
-    li.appendChild(el);
+    parent.appendChild(el);
   }
 
   function renderLocalItem(root, li, item) {
     var name = str(item && item.name) || "Unnamed project";
     var itemPath = str(item && item.path);
-    appendName(li, name);
-    if (itemPath) appendLine(li, "dx-agents-meta", itemPath);
+    var body = appendBody(li);
+    appendName(body, name);
+    var tagline = taglineText(item);
+    if (tagline) appendLine(body, "dx-agents-tagline", tagline);
     var hasManifest = Boolean(item && item.hasManifest === true);
-    appendLine(li, "dx-agents-meta", hasManifest ? "Status: manifest.json found." : "Status: no manifest.json found.");
-    appendLine(li, "dx-agents-meta", permissionLine(item));
+    var metaParts = [];
+    if (itemPath) metaParts.push(itemPath);
+    metaParts.push(hasManifest ? "manifest.json found" : "no manifest.json found");
+    appendLine(body, "dx-agents-meta", metaParts.join(" · "));
+    appendLine(body, "dx-agents-permissions", permissionLine(item));
     appendUseButton(root, li, itemPath, name);
   }
 
@@ -216,12 +268,17 @@ const JS = `"use strict";
 
   function renderCloudItem(root, li, item) {
     var name = str(item && item.name) || str(item && item.slug) || str(item && item.id) || "Unnamed agent";
-    appendName(li, name);
+    var body = appendBody(li);
+    appendName(body, name);
+    var tagline = taglineText(item);
+    if (tagline) appendLine(body, "dx-agents-tagline", tagline);
+    var metaParts = [];
     var publisher = publisherText(item);
-    if (publisher) appendLine(li, "dx-agents-meta", "Publisher: " + publisher);
+    if (publisher) metaParts.push(publisher);
     var pricing = pricingText(item);
-    appendLine(li, "dx-agents-meta", pricing ? "Pricing: " + pricing : "Pricing not shown in this response.");
-    appendLine(li, "dx-agents-meta", permissionLine(item));
+    if (pricing) metaParts.push(pricing);
+    if (metaParts.length > 0) appendLine(body, "dx-agents-meta", metaParts.join(" · "));
+    appendLine(body, "dx-agents-permissions", permissionLine(item));
     var entry = str(item && item.slug) || str(item && item.id) || str(item && item.name);
     appendUseButton(root, li, entry, name);
   }
@@ -239,7 +296,7 @@ const JS = `"use strict";
     var list = byId(root, "agents-view-local-list");
     var state = byId(root, "agents-view-local-state");
     if (!list) return;
-    setText(state, "Loading local projects\\u2026");
+    setText(state, "Loading on this device…");
     list.textContent = "";
     try {
       var payload = await fetchJson("/v1/local-agents");
@@ -267,7 +324,7 @@ const JS = `"use strict";
     var list = byId(root, "agents-view-cloud-list");
     var state = byId(root, "agents-view-cloud-state");
     if (!list) return;
-    setText(state, "Checking pairing\\u2026");
+    setText(state, "Checking pairing…");
     list.textContent = "";
     var paired = null;
     try {
@@ -282,10 +339,10 @@ const JS = `"use strict";
       return;
     }
     if (!paired) {
-      setText(state, "Not paired \\u2014 cloud agents are unavailable. Pair this machine (see Settings), then refresh.");
+      setText(state, "Not paired — cloud agents are unavailable. Pair this machine (see Settings), then refresh.");
       return;
     }
-    setText(state, "Loading agents\\u2026");
+    setText(state, "Loading agents…");
     try {
       var payload = await fetchJson("/v1/agents");
       var items = cloudItems(payload);
@@ -305,6 +362,10 @@ const JS = `"use strict";
         list.appendChild(li);
       });
     } catch (err) {
+      if (err && (err.code === "not_paired" || err.status === 409)) {
+        setText(state, "Not paired — cloud agents are unavailable. Pair this machine (see Settings), then refresh.");
+        return;
+      }
       setText(state, "Could not load catalog agents: " + errorMessage(err));
     }
   }

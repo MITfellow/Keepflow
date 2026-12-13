@@ -11,6 +11,13 @@
  * `dx-undo-request` CustomEvent with `detail: { runId }` and performs no
  * mutation itself.
  *
+ * Visual parity (Codex windows thread, part-6 images 8-9): the section
+ * reads as the "N file(s) changed" card — a summary line, one quiet row
+ * per file (kind chip, path, byte-size delta in green/red, plus exact
+ * +adds/-dels line counts only when the host supplied real diff lines),
+ * an expandable diff pre per row, and a neutral 32px Undo pill at
+ * the header right. Undo still only dispatches `dx-undo-request`.
+ *
  * Every host- or journal-supplied string is inserted with `textContent`
  * nodes only (never HTML injection on file content), matching the shell
  * contract in `../ui.ts`. The JS string avoids template literals and
@@ -36,13 +43,15 @@ export const FRAGMENT = {
   css: `.dx-changes :focus-visible { outline: 3px solid var(--accent, #0066cc); outline-offset: 2px; }
 .dx-changes [hidden] { display: none !important; }
 
+/* Codex completion card shape (part-6 images 8-9): hairline edge,
+   large radius, quiet surface; tokens resolve from ui.ts :root. */
 .dx-changes {
   min-width: 0;
   background: var(--paper, #ffffff);
   color: var(--ink, #1d1d1f);
   border: 1px solid var(--border, #d2d2d7);
-  border-radius: 12px;
-  padding: 1rem;
+  border-radius: 14px;
+  padding: 10px 12px;
 }
 
 .dx-changes-header {
@@ -53,28 +62,64 @@ export const FRAGMENT = {
   gap: 0.5rem 0.75rem;
 }
 
-.dx-changes-title { margin: 0; font-size: 1.125rem; line-height: 1.35; }
+.dx-changes-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.35; }
 
+/* Neutral pill Undo at the card's header right, like the Codex card
+   action. The click still only dispatches dx-undo-request (JS below);
+   this rule never mutates files. */
 .dx-undo-button {
   flex: 0 0 auto;
-  color: var(--danger-ink, #b3261e);
-  border-color: var(--danger-ink, #b3261e);
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong, #86868b);
+  border-radius: 999px;
+  background: var(--paper, #ffffff);
+  color: var(--ink, #1d1d1f);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.dx-undo-button:hover { border-color: var(--ink, #1d1d1f); background: var(--inset, #f5f5f7); }
+
+.dx-undo-button:disabled {
+  border-color: var(--border, #d2d2d7);
+  background: var(--paper, #ffffff);
+  color: var(--muted, #515154);
+  cursor: not-allowed;
 }
 
 .dx-changes-summary {
   margin: 0.5rem 0 0;
   color: var(--muted, #515154);
   font-size: 0.875rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+/* "N file(s) changed" line takes full ink weight once a run has
+   changes (toggled by dxRenderChanges); it carries the same text. */
+.dx-changes-summary--has-changes {
+  color: var(--ink, #1d1d1f);
+  font-size: 0.9375rem;
+  font-weight: 600;
 }
 
 .dx-protected {
   margin: 0.75rem 0 0;
-  padding: 0.5rem 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border-left: 3px solid var(--warn-ink, #7a4a00);
   border-radius: 8px;
   background: var(--warn-bg, #fdf3e3);
   color: var(--warn-ink, #7a4a00);
   font-size: 0.875rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -87,67 +132,173 @@ export const FRAGMENT = {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem 0.5rem;
-  min-height: 44px;
-  padding: 0.5rem 0;
+  padding: 6px 0;
+  font-size: 12.5px;
   cursor: pointer;
 }
 
 .dx-kind {
   display: inline-flex;
   align-items: center;
-  min-height: 24px;
-  padding: 0.125rem 0.625rem;
+  padding: 2px 8px;
   border: 1px solid var(--border-strong, #86868b);
   border-radius: 999px;
-  font-size: 0.875rem;
+  background: var(--paper, #ffffff);
+  color: var(--ink, #1d1d1f);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
   text-transform: capitalize;
   white-space: nowrap;
+}
+
+/* Kind tint only reinforces the written label; meaning never relies
+   on colour alone. Created/added reads green, deleted/removed red,
+   conflict uses the danger treatment. */
+.dx-kind--created,
+.dx-kind--added {
+  border-color: var(--success-ink, #166534);
+  color: var(--success-ink, #166534);
+}
+
+.dx-kind--deleted,
+.dx-kind--removed {
+  border-color: var(--danger-ink, #b3261e);
+  color: var(--danger-ink, #b3261e);
+}
+
+.dx-kind--conflict {
+  border-color: var(--danger-ink, #b3261e);
+  background: var(--danger-bg, #fdecea);
+  color: var(--danger-ink, #b3261e);
 }
 
 .dx-change-path {
   flex: 1 1 8rem;
   min-width: 0;
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.875rem;
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
 
 .dx-size {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.875rem;
+  font-size: 12.5px;
   color: var(--muted, #515154);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.dx-change-status { font-size: 0.875rem; color: var(--muted, #515154); }
+/* The signed delta keeps its +/- glyphs, so colour only reinforces
+   what the text already says (growth green, shrinkage red). */
+.dx-size-delta--up {
+  color: var(--success-ink, #166534);
+  font-weight: 600;
+}
+
+.dx-size-delta--down {
+  color: var(--danger-ink, #b3261e);
+  font-weight: 600;
+}
+
+.dx-size-delta--flat { color: var(--muted, #515154); }
+
+/* Exact +adds/-dels line counts, shown only when the host supplied
+   real diff lines for the row (never derived from byte sizes). */
+.dx-diff-counts {
+  display: inline-flex;
+  gap: 0.375rem;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dx-diff-add-count {
+  color: var(--success-ink, #166534);
+  font-weight: 600;
+}
+
+.dx-diff-del-count {
+  color: var(--danger-ink, #b3261e);
+  font-weight: 600;
+}
+
+.dx-change-status { font-size: 12.5px; color: var(--muted, #515154); }
 
 .dx-diff {
   margin: 0 0 0.75rem;
-  padding: 0.625rem;
+  padding: 8px;
   background: var(--inset, #f5f5f7);
   border: 1px solid var(--border, #d2d2d7);
-  border-radius: 6px;
+  border-radius: 8px;
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.875rem;
+  font-size: 12px;
   line-height: 1.5;
   max-height: 16rem;
   overflow-y: auto;
+  scroll-behavior: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .dx-diff-empty { color: var(--muted, #515154); }
-.dx-diff-line { display: block; overflow-wrap: anywhere; }
-.dx-diff-add { background: var(--success-bg, #e6f4ea); }
-.dx-diff-del { background: var(--danger-bg, #fdecea); }
-.dx-diff-hunk { color: var(--muted, #515154); font-weight: 600; }
+.dx-diff-line { display: block; padding: 0 0.375rem; border-radius: 4px; overflow-wrap: anywhere; }
+
+/* Add/del rows: tinted fill plus an inset edge bar (no layout shift).
+   The leading +/- glyph in the text itself carries the meaning. */
+.dx-diff-add {
+  background: var(--success-bg, #e6f4ea);
+  box-shadow: inset 3px 0 0 var(--success-ink, #166534);
+}
+
+.dx-diff-del {
+  background: var(--danger-bg, #fdecea);
+  box-shadow: inset 3px 0 0 var(--danger-ink, #b3261e);
+}
+
+.dx-diff-hunk {
+  background: var(--paper, #ffffff);
+  color: var(--muted, #515154);
+  font-weight: 600;
+}
 
 .dx-diff-note {
   display: block;
   margin-top: 0.25rem;
   color: var(--muted, #515154);
-  font-size: 0.875rem;
+  font-size: 12px;
+}
+
+/* Dark theme: ui.ts defines no success or danger-bg vars, so the light
+   fallback tints above would sit under light dark-theme ink (contrast
+   about 1.0 to 2.4). These fragment-local overrides use dark tints that
+   keep the same text readable; light rules above are unchanged. */
+:root[data-theme="dark"] .dx-diff-add {
+  background: #17301f;
+  color: var(--ink, #f5f5f7);
+  box-shadow: inset 3px 0 0 #86efac;
+}
+:root[data-theme="dark"] .dx-diff-del {
+  background: #331c1c;
+  color: var(--ink, #f5f5f7);
+  box-shadow: inset 3px 0 0 var(--danger-ink, #ff8a80);
+}
+:root[data-theme="dark"] .dx-kind--created,
+:root[data-theme="dark"] .dx-kind--added,
+:root[data-theme="dark"] .dx-size-delta--up,
+:root[data-theme="dark"] .dx-diff-add-count {
+  border-color: #86efac;
+  color: #86efac;
+}
+:root[data-theme="dark"] .dx-kind--conflict {
+  background: #331c1c;
+  color: var(--danger-ink, #ff8a80);
+}
+:root[data-theme="dark"] .dx-protected {
+  border-left-color: #f5c86b;
+  background: #33270f;
+  color: #f5c86b;
 }
 
 .dx-conflicts {
@@ -174,6 +325,11 @@ export const FRAGMENT = {
 }
 
 .dx-conflict-reason { display: block; color: var(--danger-ink, #b3261e); }
+
+@media (prefers-reduced-motion: reduce) {
+  .dx-diff { scroll-behavior: auto; }
+  .dx-undo-button { transition: none; }
+}
 `,
   js: `"use strict";
 
@@ -233,6 +389,57 @@ function dxSizeText(change) {
   return "";
 }
 
+function dxDeltaModifier(delta) {
+  if (delta > 0) return "dx-size-delta--up";
+  if (delta < 0) return "dx-size-delta--down";
+  return "dx-size-delta--flat";
+}
+
+/* Size row as spans whose texts concatenate to exactly dxSizeText(change),
+   so the signed delta can carry the green/red treatment without changing
+   the readable text ("1.0 KiB -> 2.0 KiB (+1.0 KiB)" shown with an arrow). */
+function dxSizeParts(change) {
+  var parts = [];
+  if (!change || typeof change !== "object") return parts;
+  var hasBefore = dxIsFiniteNumber(change.beforeSize);
+  var hasAfter = dxIsFiniteNumber(change.afterSize);
+  var kind = dxKindLabel(change).toLowerCase();
+  if (hasBefore && hasAfter) {
+    var delta = change.afterSize - change.beforeSize;
+    parts.push({ text: dxFormatBytes(change.beforeSize) + " ", cls: "dx-size-before" });
+    parts.push({ text: DX_ARROW + " ", cls: "dx-size-arrow" });
+    parts.push({ text: dxFormatBytes(change.afterSize) + " ", cls: "dx-size-after" });
+    parts.push({ text: "(" + dxSignedDelta(delta) + ")", cls: "dx-size-delta " + dxDeltaModifier(delta) });
+    return parts;
+  }
+  if (hasAfter) {
+    if (kind === "created" || kind === "create" || kind === "added" || kind === "add") {
+      parts.push({ text: dxSignedDelta(change.afterSize), cls: "dx-size-delta " + dxDeltaModifier(change.afterSize) });
+    } else {
+      parts.push({ text: dxFormatBytes(change.afterSize), cls: "dx-size-after" });
+    }
+    return parts;
+  }
+  if (hasBefore) {
+    if (kind === "deleted" || kind === "delete" || kind === "removed" || kind === "remove") {
+      parts.push({ text: dxSignedDelta(-change.beforeSize), cls: "dx-size-delta " + dxDeltaModifier(-change.beforeSize) });
+    } else {
+      parts.push({ text: dxFormatBytes(change.beforeSize), cls: "dx-size-before" });
+    }
+    return parts;
+  }
+  return parts;
+}
+
+function dxKindSuffix(change) {
+  var kind = dxKindLabel(change).toLowerCase();
+  var known = ["created", "added", "modified", "changed", "deleted", "removed", "conflict", "renamed"];
+  for (var i = 0; i < known.length; i += 1) {
+    if (kind === known[i]) return known[i];
+  }
+  return "";
+}
+
 function dxClassifyDiffLine(line) {
   var first = line.charAt(0);
   if (first === "+" && line.indexOf("+++") !== 0) return "add";
@@ -273,6 +480,18 @@ function dxDiffLinesFor(change) {
   return lines;
 }
 
+/* Exact add/del line counts from supplied diff lines only. A change
+   without diff/lines data counts 0/0 and the row shows no counts. */
+function dxDiffLineCounts(change) {
+  var counts = { add: 0, del: 0 };
+  var lines = dxDiffLinesFor(change);
+  for (var i = 0; i < lines.length; i += 1) {
+    if (lines[i].kind === "add") counts.add += 1;
+    else if (lines[i].kind === "del") counts.del += 1;
+  }
+  return counts;
+}
+
 function dxRenderDiffPre(change) {
   var pre = document.createElement("pre");
   var lines = dxDiffLinesFor(change);
@@ -308,6 +527,11 @@ function dxFind(el, selector) {
   } catch (err) {
     return null;
   }
+}
+
+function dxSetSummaryChanged(summaryEl, hasChanges) {
+  if (!summaryEl || !summaryEl.classList || typeof summaryEl.classList.toggle !== "function") return;
+  summaryEl.classList.toggle("dx-changes-summary--has-changes", hasChanges === true);
 }
 
 function dxConflictItem(item) {
@@ -366,7 +590,8 @@ function dxAppendChange(listEl, change) {
   summary.className = "dx-change-summary";
 
   var kindEl = document.createElement("span");
-  kindEl.className = "dx-kind";
+  var kindSuffix = dxKindSuffix(change);
+  kindEl.className = kindSuffix.length > 0 ? "dx-kind dx-kind--" + kindSuffix : "dx-kind";
   kindEl.textContent = dxKindLabel(change);
   summary.appendChild(kindEl);
 
@@ -380,8 +605,29 @@ function dxAppendChange(listEl, change) {
   if (sizeText.length > 0) {
     var sizeEl = document.createElement("span");
     sizeEl.className = "dx-size";
-    sizeEl.textContent = sizeText;
+    dxSizeParts(change).forEach(function (part) {
+      var partEl = document.createElement("span");
+      partEl.className = part.cls;
+      partEl.textContent = part.text;
+      sizeEl.appendChild(partEl);
+    });
     summary.appendChild(sizeEl);
+  }
+
+  /* Codex-style "+adds -dels" row counts, only from real diff lines. */
+  var lineCounts = dxDiffLineCounts(change);
+  if (lineCounts.add > 0 || lineCounts.del > 0) {
+    var countsEl = document.createElement("span");
+    countsEl.className = "dx-diff-counts";
+    var addEl = document.createElement("span");
+    addEl.className = "dx-diff-add-count";
+    addEl.textContent = "+" + lineCounts.add;
+    countsEl.appendChild(addEl);
+    var delEl = document.createElement("span");
+    delEl.className = "dx-diff-del-count";
+    delEl.textContent = "-" + lineCounts.del;
+    countsEl.appendChild(delEl);
+    summary.appendChild(countsEl);
   }
 
   if (typeof change.status === "string" && change.status.trim().length > 0) {
@@ -450,6 +696,7 @@ function dxRenderChanges(el, journalRun) {
 
   if (!hasRun) {
     if (summaryEl) summaryEl.textContent = "Change history isn't available for this run.";
+    dxSetSummaryChanged(summaryEl, false);
     if (undoButton) undoButton.disabled = true;
     return;
   }
@@ -461,6 +708,7 @@ function dxRenderChanges(el, journalRun) {
       var countText = changes.length === 1 ? "1 file changed." : changes.length + " files changed.";
       summaryEl.textContent = runId.length > 0 ? "Run " + runId + ": " + countText : countText;
     }
+    dxSetSummaryChanged(summaryEl, changes.length > 0);
   }
 
   var protectedCount = 0;

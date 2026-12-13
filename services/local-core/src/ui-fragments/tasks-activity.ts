@@ -11,11 +11,19 @@
  *   (src/server.ts:1120-1121).
  *
  * This fragment replaces the static "Recent tasks" block in ui.ts
- * (loadTasks, src/ui.ts:1156-1196) with a live list: status dot + text,
- * elapsed time while running / ended time + duration after, truncated
- * task text, agentEntry basename, a short-session link that dispatches
- * dx-resume-session, a Stop button only while running, a Refresh
- * button, and a running-count chip.
+ * (loadTasks, src/ui.ts:1156-1196) with a live list grouped Codex-style
+ * under "Running" / "Finished" headings (each heading rendered only
+ * when its group is non-empty): status dot + text, elapsed time while
+ * running / ended time + duration after, truncated task text,
+ * agentEntry basename, mode when present, a short-session link that
+ * dispatches dx-resume-session, a Stop button only while running, a
+ * Refresh button, and a running-count chip with polite aria-live.
+ * There is no automations backend, so no create/run controls are shown;
+ * the empty state is this fragment's own plain markup (copy matching
+ * the shell empty-states "no-tasks" preset), never a dependency on
+ * empty-states.ts being wired. Server errors shaped {code, message}
+ * (sendError in server.ts) surface their plain-language message,
+ * including 409 busy and 403 policy refusals.
  *
  * Token acquisition mirrors ui.ts (src/ui.ts:549-615 and the
  * agents-view fragment): desktop bridge getCoreToken() first (sync
@@ -48,7 +56,11 @@ const HTML = `<section class="ta-root" id="tasks-activity" data-fragment="tasks-
     <button type="button" class="ta-btn ta-refresh" id="ta-refresh">Refresh</button>
   </div>
   <p class="ta-state" id="ta-state" role="status" aria-live="polite">Loading tasks…</p>
-  <ul class="ta-list agent-list" id="ta-list"></ul>
+  <div class="ta-groups" id="ta-groups"></div>
+  <div class="ta-empty" id="ta-empty" role="status" aria-live="polite" hidden>
+    <p class="ta-empty-title">No tasks yet</p>
+    <p class="ta-empty-body">No tasks have been started on this device yet.</p>
+  </div>
 </section>`;
 
 const CSS = `.ta-root {
@@ -62,20 +74,23 @@ const CSS = `.ta-root {
   gap: 0.5rem;
 }
 .ta-title {
-  font-size: 1rem;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0;
 }
 .ta-chip {
   display: inline-flex;
   align-items: center;
-  min-height: 28px;
-  padding: 0.125rem 0.625rem;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
   border: 1px solid var(--border-strong, #86868b);
   border-radius: 999px;
   background: var(--paper, #ffffff);
   color: var(--ink, #1d1d1f);
-  font-size: 0.875rem;
+  font-size: 11.5px;
   font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
 }
 .ta-chip--active {
@@ -84,15 +99,46 @@ const CSS = `.ta-root {
   color: var(--accent-hover, #004f9f);
 }
 .ta-state {
-  margin: 0.5rem 0 0;
+  margin: 6px 0 0;
+  color: var(--muted, #515154);
+  font-size: 12.5px;
+}
+.ta-root [hidden] {
+  display: none !important;
+}
+.ta-groups {
+  margin-top: 8px;
+}
+.ta-group + .ta-group {
+  margin-top: 12px;
+}
+.ta-group-title {
+  margin: 0 0 4px;
+  color: var(--muted, #515154);
+  font-size: 12px;
+  font-weight: 600;
 }
 .ta-list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
+.ta-empty {
+  margin: 0.5rem 0 0;
+}
+.ta-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ta-empty-body {
+  margin: 2px 0 0;
+  color: var(--muted, #515154);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
 .ta-item {
-  padding: 0.625rem 0;
+  padding: 8px 0;
   border-top: 1px solid var(--border, #d2d2d7);
   overflow-wrap: anywhere;
 }
@@ -109,7 +155,9 @@ const CSS = `.ta-root {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.3;
 }
 .ta-dot {
   display: inline-block;
@@ -141,10 +189,13 @@ const CSS = `.ta-root {
 }
 .ta-time {
   color: var(--muted, #515154);
-  font-size: 0.875rem;
+  font-size: 12px;
 }
 .ta-task {
-  margin: 0.375rem 0 0;
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
   overflow-wrap: anywhere;
   overflow: hidden;
   display: -webkit-box;
@@ -157,9 +208,10 @@ const CSS = `.ta-root {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.375rem 0.5rem;
-  margin-top: 0.375rem;
+  margin-top: 4px;
   color: var(--muted, #515154);
-  font-size: 0.875rem;
+  font-size: 12px;
+  line-height: 1.4;
 }
 .ta-meta > * + *:not(.ta-btn)::before {
   content: "·";
@@ -170,7 +222,14 @@ const CSS = `.ta-root {
   overflow-wrap: anywhere;
 }
 .ta-session {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  min-width: 44px;
+  padding: 0 4px;
   color: var(--accent, #0066cc);
+  font-size: 12.5px;
+  line-height: 1.3;
   text-decoration: underline;
   overflow-wrap: anywhere;
 }
@@ -178,14 +237,19 @@ const CSS = `.ta-root {
   color: var(--accent-hover, #004f9f);
 }
 .ta-btn {
-  min-height: 44px;
-  padding: 0.5rem 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 14px;
   border: 1px solid var(--ink, #1d1d1f);
-  border-radius: 10px;
+  border-radius: 999px;
   background: var(--paper, #ffffff);
   color: var(--ink, #1d1d1f);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: 12.5px;
+  line-height: 1;
   cursor: pointer;
 }
 .ta-btn:hover {
@@ -199,10 +263,13 @@ const CSS = `.ta-root {
   margin-left: auto;
 }
 .ta-stop {
-  min-height: 44px;
-  padding: 0.375rem 0.75rem;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
   border-color: var(--danger-ink, #b3261e);
   color: var(--danger-ink, #b3261e);
+  font-size: 12.5px;
 }
 .ta-stop:hover {
   background: var(--inset, #f5f5f7);
@@ -305,14 +372,23 @@ const JS = `"use strict";
   }
 
   function friendlyError(payload, status) {
+    var code = payload && typeof payload === "object" && typeof payload.code === "string" ? payload.code : "";
+    /* Server sendError shape is {code, message}: prefer its plain-language
+       message verbatim (covers 409 busy and 403 policy refusals). */
     if (payload && typeof payload === "object") {
       if (typeof payload.message === "string" && payload.message.length > 0) return payload.message;
-      if (payload.error && typeof payload.error === "object" && typeof payload.error.message === "string") {
+      if (payload.error && typeof payload.error === "object" && typeof payload.error.message === "string" && payload.error.message.length > 0) {
         return payload.error.message;
       }
-      if (payload.code === "core_token_required") return "Enter the Local Core token to continue.";
-      if (payload.code === "core_token_invalid") return "That Local Core token was not accepted. Enter the Local Core token again.";
     }
+    if (code === "busy" || status === 409) return "This device is busy right now. Wait a moment and try again.";
+    if (code === "core_token_required") return "Enter the Local Core token to continue.";
+    if (code === "core_token_invalid") return "That Local Core token was not accepted. Enter the Local Core token again.";
+    if (code === "not_paired") return "Local Core is not paired. Pair it with a portal token first.";
+    if (code === "device_revoked") return "This device was removed, so tasks cannot run or be stopped here. Reconnect it from a paired device.";
+    if (code === "kill_switch") return "Runs are paused by your workspace admin (kill switch on). Nothing will run until it is turned off.";
+    if (code === "policy_expired") return "This device permission has expired. Reconnect this device, then try again.";
+    if (status === 403) return "This device is not allowed to do that right now. Check its pairing and permission, then try again.";
     return "Request failed (" + status + ").";
   }
 
@@ -332,6 +408,7 @@ const JS = `"use strict";
     if (!response.ok) {
       var error = new Error(friendlyError(payload, response.status));
       error.status = response.status;
+      error.code = payload && typeof payload === "object" && typeof payload.code === "string" ? payload.code : "";
       throw error;
     }
     return payload;
@@ -478,6 +555,8 @@ const JS = `"use strict";
         body: "{}",
       });
     } catch (err) {
+      /* err.message already carries the server plain-language text for
+         409 busy / 403 policy errors (see friendlyError). */
       setText(q(root, ".ta-state"), "Could not stop task: " + errorMessage(err));
       button.disabled = false;
       button.textContent = "Stop";
@@ -488,20 +567,7 @@ const JS = `"use strict";
 
   /* ------------------------------ render + load ------------------------------ */
 
-  function renderTasks(root, tasks) {
-    var list = q(root, ".ta-list");
-    var chip = q(root, ".ta-running-chip");
-    var state = q(root, ".ta-state");
-    if (!list) return;
-    list.textContent = "";
-    elapsedNodes = [];
-    var running = 0;
-    var rendered = 0;
-
-    tasks.forEach(function (item) {
-      if (!item || typeof item !== "object") return;
-      rendered += 1;
-      if (item.status === "running") running += 1;
+  function buildRow(root, item) {
       var cls = statusClass(item.status);
 
       var li = document.createElement("li");
@@ -587,14 +653,47 @@ const JS = `"use strict";
       }
 
       li.appendChild(meta);
-      list.appendChild(li);
-    });
+      return li;
+  }
 
-    if (rendered === 0) {
-      setText(state, "No tasks have been started on this device yet.");
-    } else {
-      setText(state, rendered === 1 ? "1 recent task:" : rendered + " recent tasks:");
-    }
+  function appendGroup(root, container, title, items) {
+    if (items.length === 0) return;
+    var group = document.createElement("div");
+    group.className = "ta-group";
+    var heading = document.createElement("h4");
+    heading.className = "ta-group-title";
+    heading.textContent = title;
+    group.appendChild(heading);
+    var list = document.createElement("ul");
+    list.className = "ta-list agent-list";
+    items.forEach(function (item) {
+      list.appendChild(buildRow(root, item));
+    });
+    group.appendChild(list);
+    container.appendChild(group);
+  }
+
+  function renderTasks(root, tasks) {
+    var container = q(root, ".ta-groups");
+    var chip = q(root, ".ta-running-chip");
+    var state = q(root, ".ta-state");
+    var empty = q(root, ".ta-empty");
+    if (!container) return;
+    container.textContent = "";
+    elapsedNodes = [];
+    var runningItems = [];
+    var finishedItems = [];
+    tasks.forEach(function (item) {
+      if (!item || typeof item !== "object") return;
+      if (item.status === "running") runningItems.push(item);
+      else finishedItems.push(item);
+    });
+    var running = runningItems.length;
+    var rendered = running + finishedItems.length;
+    appendGroup(root, container, "Running", runningItems);
+    appendGroup(root, container, "Finished", finishedItems);
+    if (empty) empty.hidden = rendered !== 0;
+    setText(state, "");
     if (chip) {
       chip.textContent = running === 1 ? "1 running" : running + " running";
       if (typeof chip.classList.toggle === "function") {
@@ -607,7 +706,9 @@ const JS = `"use strict";
   async function loadTasks(root) {
     var state = q(root, ".ta-state");
     var refresh = q(root, ".ta-refresh");
+    var empty = q(root, ".ta-empty");
     if (refresh) refresh.disabled = true;
+    if (empty) empty.hidden = true;
     setText(state, "Loading tasks…");
     stopTick();
     elapsedNodes = [];
@@ -625,8 +726,9 @@ const JS = `"use strict";
       }
       renderTasks(root, tasks);
     } catch (err) {
-      var list = q(root, ".ta-list");
-      if (list) list.textContent = "";
+      var groups = q(root, ".ta-groups");
+      if (groups) groups.textContent = "";
+      if (empty) empty.hidden = true;
       var chip = q(root, ".ta-running-chip");
       if (chip) chip.textContent = "Running count unavailable";
       if (chip && typeof chip.classList.toggle === "function") chip.classList.toggle("ta-chip--active", false);
