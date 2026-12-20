@@ -2,6 +2,13 @@
 
 Read this first at the start of every session. Update after every meaningful unit of work.
 
+## 2026-12-20 — NEXUS cinematic site added to the repo
+
+- **Asked:** owner supplied `C:\Users\DELL\Desktop\App Store\nexus-cinematic-website-design.zip` ("use it and commit it to the keepflow").
+- **Added:** extracted contents under `nexus/` in this repo (the one with remote `keepflow` → `https://github.com/MITfellow/Keepflow.git`). Standalone Vite + React 19 + TypeScript + Tailwind v4 + Three.js single-file site ("NEXUS ∞ — 3D Design & Engineering") with its own npm `package-lock.json`, `server.mjs` (static/JSON API + `/api/requests` early-access storage), 35 source files including 12 concept images. Kept outside the pnpm workspace globs so the root install is untouched. No existing app was replaced.
+- **Verified:** `npm ci` (112 packages) · `npx tsc --noEmit` exit 0 · `npm run build` exit 0 (`dist/index.html` 882.52 kB, gzip 271.15 kB) · Node server on 4411: `GET /` and `/product` 200, empty `POST /api/requests` 422, valid POST 201 written to temp `requests.jsonl` (temp DATA_DIR; server stopped) · Playwright 1280×800/375×812: one `h1`, no horizontal overflow, zero page errors; screenshots in `%TEMP%\opencode\nexus-ref\`.
+- **Honest limits:** the site's own copy says it is an engineering preview with generated concept imagery, not an authenticated product; no mail is sent and no auth/billing exists. `.webp`/`.jpg` assets and content are third-party-supplied; rights/legal review stays with the owner. Not deployed anywhere by this change.
+
 ## 2026-12-13 — Exact-UI program: Wave 1 built and verified (coordinator direct)
 
 - **Program:** `docs/design/exact-ui-program.md` (commit `bdb4175`). Thirty work packages, six per wave: W1 page foundations, W2 chat surfaces, W3 deep states, W4 verification, W5 cross-cutting. Each package owns disjoint fragment files; `ui.ts`, server, and tests stay coordinator-owned in W1–W4.
